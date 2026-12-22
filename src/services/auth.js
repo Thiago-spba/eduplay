@@ -1,12 +1,22 @@
-import { auth } from "./firebase";
+import { app } from "./firebaseApp";
 import {
+  getAuth,
+  setPersistence,
+  browserLocalPersistence,
   GoogleAuthProvider,
   signInWithPopup,
-  signInWithEmailAndPassword,
-  createUserWithEmailAndPassword,
   signOut,
+  signInAnonymously,
   onAuthStateChanged,
 } from "firebase/auth";
+
+// Só Auth aqui (sem Firestore/Storage/Functions): quem importa este módulo
+// — /login, checagem de sessão na landing — não baixa os outros serviços.
+// getAuth(app) devolve a mesma instância que services/firebase.js exporta.
+export const auth = getAuth(app);
+setPersistence(auth, browserLocalPersistence).catch((error) => {
+  console.error("Instituto do Saber - Falha ao definir diretrizes de persistência da sessão:", error);
+});
 
 // Login com Google — abre popup
 export const loginComGoogle = async () => {
@@ -33,16 +43,13 @@ export const loginComGoogle = async () => {
   }
 };
 
-// Login com email e senha
-export const loginComEmail = (email, senha) =>
-  signInWithEmailAndPassword(auth, email, senha);
-
-// Cadastro com email e senha
-export const cadastrarComEmail = (email, senha) =>
-  createUserWithEmailAndPassword(auth, email, senha);
+// (login/cadastro por email e senha foram removidos: sem uso no app,
+// custavam ~2 KB gzip no chunk de Auth baixado no /login)
 
 // Logout
 export const logout = () => signOut(auth);
 
 // Escuta mudanças de auth — chama cb(user) quando logar/deslogar
 export const onAuthChange = (cb) => onAuthStateChanged(auth, cb);
+// Login anônimo da criança/demo
+export const loginAnonimo = () => signInAnonymously(auth);

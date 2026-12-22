@@ -7,7 +7,8 @@ import { gerarMissaoIA } from "../services/ia";
 import { httpsCallable } from "firebase/functions";
 import NovidadesPainel from "../components/NovidadesPainel";
 import { ConfigResumo, CaixaResumos } from "../components/ResumoPais";
-import { functions, auth } from "../services/firebase";
+import { functions } from "../services/firebaseFunctions";
+import { auth } from "../services/auth";
 import {
   getResponsavel,
   getResponsavelPorEmail,
@@ -15,6 +16,7 @@ import {
   salvarResponsavel,
   getCriancaPorPai,
   criarCrianca,
+  renovarAcessoLiberado,
   atualizarCrianca,
   salvarMissao,
   getTodasMissoes,
@@ -549,11 +551,19 @@ async function gerarHash(texto) {
 }
 
 function gerarCodigo() {
-  const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
-  return Array.from(
-    { length: 6 },
-    () => chars[Math.floor(Math.random() * chars.length)],
-  ).join("");
+  // 12 caracteres de alfabeto sem ambiguidade (sem 0/O/1/l/I), gerados com
+  // crypto — o código é a credencial de acesso da criança (auditoria B3).
+  // Códigos antigos de 6 caracteres continuam funcionando.
+  const chars = "abcdefghjkmnpqrstuvwxyz23456789";
+  let codigo = "";
+  while (codigo.length < 12) {
+    const sorteio = new Uint8Array(24);
+    crypto.getRandomValues(sorteio);
+    for (const n of sorteio) {
+      if (n < 248 && codigo.length < 12) codigo += chars[n % chars.length];
+    }
+  }
+  return codigo;
 }
 
 function formatarHora(timestamp) {
@@ -3532,6 +3542,7 @@ export default function PaisPage({ userPai, timer }) {
   const [erroFilho, setErroFilho] = useState("");
   const [codigoCopiado, setCodigoCopiado] = useState(false);
   const [linkCopiado, setLinkCopiado] = useState(false);
+  const [acessoRenovado, setAcessoRenovado] = useState(false);
   const [avatarFilho, setAvatarFilho] = useState("🧑‍🚀");
   const [mostrarAvatares, setMostrarAvatares] = useState(false);
 
@@ -3710,7 +3721,7 @@ export default function PaisPage({ userPai, timer }) {
           orderBy: oby,
           onSnapshot: ons,
         } = await import("firebase/firestore");
-        const { db: dbFs } = await import("../services/firebase");
+        const { db: dbFs } = await import("../services/firebaseDb");
         const qSessoes = qry(
           col(dbFs, "quizSessions"),
           whr("codigoAcesso", "==", crianca.id),
@@ -5329,6 +5340,31 @@ export default function PaisPage({ userPai, timer }) {
                   WhatsApp
                 </button>
               </div>
+              <button
+                onClick={async () => {
+                  try {
+                    await renovarAcessoLiberado(filho.id, userPai.uid);
+                    setAcessoRenovado(true);
+                  } catch {
+                    setAcessoRenovado(false);
+                  }
+                }}
+                style={{
+                  width: "100%",
+                  marginTop: 8,
+                  padding: "10px",
+                  borderRadius: 10,
+                  border: `2px solid ${c.borda}`,
+                  background: "transparent",
+                  color: c.textoSub,
+                  fontWeight: 800,
+                  fontSize: "0.82rem",
+                  cursor: "pointer",
+                  fontFamily: "'Nunito', sans-serif",
+                }}
+              >
+                {acessoRenovado ? "Acesso renovado por 180 dias ✓" : "Renovar acesso da criança (180 dias)"}
+              </button>
             </div>
 
             {/* Banner motivacional - filho inativo hoje */}
@@ -5482,7 +5518,7 @@ export default function PaisPage({ userPai, timer }) {
                             setMostrarAvatares(false);
                             try {
                               const { db } =
-                                await import("../services/firebase");
+                                await import("../services/firebaseDb");
                               const { doc, setDoc } =
                                 await import("firebase/firestore");
                               await setDoc(
@@ -6641,7 +6677,7 @@ export default function PaisPage({ userPai, timer }) {
                       setConfig({ ...config, serie: s.id });
                       localStorage.setItem("eduplay_config_serie", s.id);
                       try {
-                        const { db } = await import("../services/firebase");
+                        const { db } = await import("../services/firebaseDb");
                         const { doc, setDoc } =
                           await import("firebase/firestore");
                         await setDoc(
@@ -7850,7 +7886,7 @@ export default function PaisPage({ userPai, timer }) {
                         const novo = Math.max(30, config.tempoEstudo - 15);
                         setConfig((p) => ({ ...p, tempoEstudo: novo }));
                         try {
-                          const { db } = await import("../services/firebase");
+                          const { db } = await import("../services/firebaseDb");
                           const { doc, setDoc } =
                             await import("firebase/firestore");
                           await setDoc(
@@ -7881,7 +7917,7 @@ export default function PaisPage({ userPai, timer }) {
                         const novo = Math.min(120, config.tempoEstudo + 15);
                         setConfig((p) => ({ ...p, tempoEstudo: novo }));
                         try {
-                          const { db } = await import("../services/firebase");
+                          const { db } = await import("../services/firebaseDb");
                           const { doc, setDoc } =
                             await import("firebase/firestore");
                           await setDoc(
@@ -8005,7 +8041,7 @@ export default function PaisPage({ userPai, timer }) {
                         const novo = Math.max(3, limiteMissoes - 1);
                         setLimiteMissoes(novo);
                         try {
-                          const { db } = await import("../services/firebase");
+                          const { db } = await import("../services/firebaseDb");
                           const { doc, setDoc } =
                             await import("firebase/firestore");
                           await setDoc(
@@ -8036,7 +8072,7 @@ export default function PaisPage({ userPai, timer }) {
                         const novo = Math.min(7, limiteMissoes + 1);
                         setLimiteMissoes(novo);
                         try {
-                          const { db } = await import("../services/firebase");
+                          const { db } = await import("../services/firebaseDb");
                           const { doc, setDoc } =
                             await import("firebase/firestore");
                           await setDoc(
@@ -8160,7 +8196,7 @@ export default function PaisPage({ userPai, timer }) {
                     const novo = !autoMissoes;
                     setAutoMissoes(novo);
                     try {
-                      const { db } = await import("../services/firebase");
+                      const { db } = await import("../services/firebaseDb");
                       const { doc, setDoc } =
                         await import("firebase/firestore");
                       await setDoc(
@@ -8593,7 +8629,7 @@ export default function PaisPage({ userPai, timer }) {
                 <button
                   onClick={async () => {
                     try {
-                      const { db } = await import("../services/firebase");
+                      const { db } = await import("../services/firebaseDb");
                       const { doc, setDoc } =
                         await import("firebase/firestore");
                       if (!userPai?.uid) {
@@ -8753,7 +8789,7 @@ export default function PaisPage({ userPai, timer }) {
                         if (!confirm("Excluir o prêmio salvo?")) return;
                         try {
                           const { db, storage } =
-                            await import("../services/firebase");
+                            await import("../services/firebaseDb");
                           const { doc, setDoc } =
                             await import("firebase/firestore");
                           const { ref, deleteObject } =
@@ -8881,7 +8917,7 @@ export default function PaisPage({ userPai, timer }) {
                           setUploadingFoto(true);
                           try {
                             const { storage } =
-                              await import("../services/firebase");
+                              await import("../services/firebaseDb");
                             const { ref, uploadBytes, getDownloadURL } =
                               await import("firebase/storage");
                             const storageRef = ref(

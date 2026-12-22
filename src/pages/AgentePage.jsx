@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { signInAnonymously } from "firebase/auth";
-import { auth } from "../services/firebase";
+import { auth } from "../services/auth";
 import {
   getCrianca,
   verificarTrial,

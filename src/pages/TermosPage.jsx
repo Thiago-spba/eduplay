@@ -271,6 +271,27 @@ export default function TermosPage() {
             ocorre ap&#243;s contrata&#231;&#227;o expressa pelo
             respons&#225;vel.
           </P>
+          <P>
+            <strong style={{ color: cor.titulo }}>
+              Garantia de 30 dias:
+            </strong>{" "}
+            se, nos primeiros 30 dias corridos ap&#243;s o primeiro pagamento,
+            a crian&#231;a concluir as 3 miss&#245;es di&#225;rias em todos
+            os dias &#250;teis desse per&#237;odo e o respons&#225;vel n&#227;o
+            notar evolu&#231;&#227;o, ele pode pedir o reembolso integral do
+            valor pago nesse per&#237;odo. O pedido deve ser feito em
+            at&#233; 7 dias corridos ap&#243;s o fim dos 30 dias, pelo e-mail{" "}
+            <a href="mailto:contato@olloapp.com.br" style={{ color: cor.link }}>
+              contato@olloapp.com.br
+            </a>
+            , informando o e-mail da conta. A conclus&#227;o das miss&#245;es
+            &#233; conferida nos registros da plataforma. Confirmadas as
+            condi&#231;&#245;es, o reembolso &#233; feito pelo mesmo meio de
+            pagamento, em at&#233; 10 dias &#250;teis, e a assinatura &#233;
+            cancelada. Esta garantia n&#227;o limita os direitos do consumidor
+            previstos em lei, incluindo o direito de arrependimento em
+            compras online.
+          </P>
         </Section>
 
         {/* Seção 4 — inalterada */}

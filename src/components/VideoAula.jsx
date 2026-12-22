@@ -1,13 +1,13 @@
 import { useState } from "react";
 import { httpsCallable } from "firebase/functions";
-import { functions } from "../services/firebase";
+import { functions } from "../services/firebaseFunctions";
 
 // 🎬 Vídeo-aula DENTRO do app: busca até 3 vídeos (safeSearch rigoroso) e toca aqui mesmo,
 // no player do YouTube sem cookies. Se a busca falhar, cai no link de busca do YouTube (como antes).
 // Busca padrão: Cloud Function buscarVideoAula (pode ser trocada por "buscar" em testes)
 async function buscarNoServidor(busca) {
   const fn = httpsCallable(functions, "buscarVideoAula");
-  const r = await fn({ busca });
+  const r = await fn({ busca, codigoAcesso: localStorage.getItem("eduplay_codigo_acesso") });
   return r.data?.videos || [];
 }
 

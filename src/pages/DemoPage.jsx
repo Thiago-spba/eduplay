@@ -4,7 +4,8 @@ import { useTema } from "../context/ThemeContext";
 import { gerarMissaoIA } from "../services/ia";
 import { signInAnonymously } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
-import { auth, db } from "../services/firebase";
+import { auth } from "../services/auth";
+import { db } from "../services/firebaseDb";
 
 // ── Fingerprint de device ──
 async function gerarFingerprint() {
@@ -566,7 +567,7 @@ export default function DemoPage() {
         const fp = sessionStorage.getItem("demo_fp");
         if (fp) {
           const { setDoc, doc: fsDoc } = await import("firebase/firestore");
-          const { db: fsDb } = await import("../services/firebase");
+          const { db: fsDb } = await import("../services/firebaseDb");
           await setDoc(fsDoc(fsDb, "demos_fp", fp), {
             usada: true,
             disciplina: disc.label,

@@ -10,17 +10,19 @@ import {
 import { usePlayer } from "./hooks/usePlayer";
 import { useTimer } from "./hooks/useTimer";
 import { useParentLock } from "./hooks/useParentLock";
-import { onAuthChange } from "./services/auth";
-import { ehFimDeSemanaSP } from "./services/db";
+import { ehFimDeSemanaSP } from "./utils/datas";
+import { podeTerSessaoResponsavel } from "./utils/sessaoResponsavel";
 
-// ── Estáticos — carregam sempre no boot ──
-import CodigoPage from "./pages/CodigoPage";
+// ── Estáticos — carregam sempre no boot (sem Firebase) ──
 import LandingPage from "./pages/LandingPage";
-import LoginPage from "./pages/LoginPage";
 import LockScreen from "./components/LockScreen";
 import FooterEduPlay from "./components/FooterEduPlay";
 
 // ── Lazy — carregam só quando a rota é acessada ──
+// Login e Código importam o Firebase: fora do boot, a landing de visitante
+// deslogado não baixa nenhum chunk firebase-*.
+const LoginPage = lazy(() => import("./pages/LoginPage"));
+const CodigoPage = lazy(() => import("./pages/CodigoPage"));
 const HomePage = lazy(() => import("./pages/HomePage"));
 const SubjectPage = lazy(() => import("./pages/SubjectPage"));
 const AgentePage = lazy(() => import("./pages/AgentePage"));
@@ -64,15 +66,6 @@ export default function App() {
   const [paisUser, setPaisUser] = useState(null);
   const [authChecked, setAuthChecked] = useState(false);
 
-  useEffect(() => {
-    const unsub = onAuthChange((user) => {
-      // Sessão anônima é da criança/demo — nunca conta como responsável logado
-      setPaisUser(user && !user.isAnonymous ? user : null);
-      setAuthChecked(true);
-    });
-    return unsub;
-  }, []);
-
   const { pathname } = location;
   const isRotaPublica = ROTAS_PUBLICAS.includes(pathname);
   const isRotaLogin = pathname === "/login";
@@ -80,6 +73,67 @@ export default function App() {
   const isRotaPais = pathname === "/pais";
   const isRotaAdmin = pathname === "/admin";
   const isRotaAgente = pathname.startsWith("/agente/");
+
+  // ── Auth sob demanda ──
+  // O Firebase Auth só é baixado quando a rota exige (/login, /pais, /admin)
+  // ou quando pode haver responsável logado para redirecionar da landing.
+  // Na landing, uma dica barata (IndexedDB, sem baixar o Firebase) evita o
+  // download para visitante deslogado; se a dica for inconclusiva, carrega
+  // em idle para não prender a landing nem perder o redirecionamento.
+  const rotaExigeAuth = isRotaLogin || isRotaPais || isRotaAdmin;
+  const podeRedirecionarResponsavel =
+    !playerName && !isRotaPublica && !isRotaDemo && !isRotaAgente && !rotaExigeAuth;
+
+  useEffect(() => {
+    if (!rotaExigeAuth && !podeRedirecionarResponsavel) return;
+    let cancelado = false;
+    let unsub = null;
+    let idleId = null;
+    let timeoutId = null;
+
+    const iniciarAuth = () => {
+      import("./services/auth")
+        .then(({ onAuthChange }) => {
+          if (cancelado) return;
+          unsub = onAuthChange((user) => {
+            // Sessão anônima é da criança/demo — nunca conta como responsável logado
+            setPaisUser(user && !user.isAnonymous ? user : null);
+            setAuthChecked(true);
+          });
+        })
+        .catch((err) => {
+          console.error("Erro ao carregar o Auth:", err);
+          // Sem travar /pais e /admin numa tela vazia para sempre
+          if (!cancelado) setAuthChecked(true);
+        });
+    };
+
+    if (rotaExigeAuth) {
+      iniciarAuth();
+    } else {
+      podeTerSessaoResponsavel().then((podeTer) => {
+        if (cancelado) return;
+        if (podeTer === true) {
+          iniciarAuth();
+        } else if (podeTer === false) {
+          setAuthChecked(true);
+        } else if (typeof requestIdleCallback === "function") {
+          idleId = requestIdleCallback(iniciarAuth, { timeout: 2000 });
+        } else {
+          timeoutId = setTimeout(iniciarAuth, 1200);
+        }
+      });
+    }
+
+    return () => {
+      cancelado = true;
+      if (unsub) unsub();
+      if (idleId !== null && typeof cancelIdleCallback === "function") {
+        cancelIdleCallback(idleId);
+      }
+      if (timeoutId !== null) clearTimeout(timeoutId);
+    };
+  }, [rotaExigeAuth, podeRedirecionarResponsavel]);
 
   // ── 1. Páginas legais ──
   if (isRotaPublica) {
@@ -107,7 +161,11 @@ export default function App() {
   // ── 2. Login ──
   if (isRotaLogin) {
     if (authChecked && paisUser) return <Navigate to="/pais" replace />;
-    return <LoginPage />;
+    return (
+      <Suspense fallback={PageLoader}>
+        <LoginPage />
+      </Suspense>
+    );
   }
 
   // ── 3. Demo ──
@@ -185,7 +243,9 @@ export default function App() {
       );
     }
     return (
-      <CodigoPage onRegister={saveName} onVoltar={() => setViaLanding(false)} />
+      <Suspense fallback={PageLoader}>
+        <CodigoPage onRegister={saveName} onVoltar={() => setViaLanding(false)} />
+      </Suspense>
     );
   }
 

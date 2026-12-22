@@ -1,5 +1,5 @@
 import { httpsCallable } from "firebase/functions";
-import { functions } from "./firebase";
+import { functions } from "./firebaseFunctions";
 
 // Instância conectada à nuvem do Firebase
 // 160s: a geração ficou maior (quiz reserva, atividade variada, "explique") — o padrão de 70s cortaria

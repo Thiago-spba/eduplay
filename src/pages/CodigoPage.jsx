@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { useTema } from "../context/ThemeContext";
 import { getCrianca } from "../services/db";
 import { signInAnonymously } from "firebase/auth";
-import { auth } from "../services/firebase";
+import { auth } from "../services/auth";
 
 function PlantaCodigo() {
   const rastro = Array.from({ length: 2 });

@@ -1,1 +1,1 @@
-[{"origin": ["*"],"method": ["GET", "POST", "PUT", "DELETE"],"maxAgeSeconds": 3600}]
+[{"maxAgeSeconds":3600,"method":["GET","HEAD","POST","PUT","DELETE"],"origin":["https://eduplay.olloapp.com.br"],"responseHeader":["Content-Type"]}]

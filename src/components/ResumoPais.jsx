@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { doc, getDoc, setDoc, collection, query, orderBy, limit, getDocs } from "firebase/firestore";
-import { db } from "../services/firebase";
+import { db } from "../services/firebaseDb";
 
 // ─────────────────────────────────────────────────────────────
 // Resumo para os pais: escolha da frequência (Config) e caixa de resumos (Visão).

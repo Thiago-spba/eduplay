@@ -16,7 +16,8 @@ import {
   orderBy,
   query,
 } from "firebase/firestore";
-import { db, storage } from "../services/firebase";
+import { db } from "../services/firebaseDb";
+import { storage } from "../services/firebaseStorage";
 import { getFunctions, httpsCallable } from "firebase/functions";
 import { useTema } from "../context/ThemeContext";
 import { useEffect } from "react";

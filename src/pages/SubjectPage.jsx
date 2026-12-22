@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { httpsCallable } from "firebase/functions";
-import { functions } from "../services/firebase";
+import { functions } from "../services/firebaseFunctions";
 import { useParams, useNavigate } from "react-router-dom";
 import { useTema } from "../context/ThemeContext";
 import { disciplinas } from "../utils/content";
@@ -21,7 +21,7 @@ import { AtividadeExtra, Explique, INFO_ATIVIDADE, ComoFazer } from "../componen
 import VideoAula from "../components/VideoAula";
 import { gerarMissaoIA } from "../services/ia";
 import { signInAnonymously } from "firebase/auth";
-import { auth } from "../services/firebase";
+import { auth } from "../services/auth";
 
 function useCores(tema) {
   const e = tema === "escuro";
@@ -964,7 +964,7 @@ export default function SubjectPage() {
       try {
         await signInAnonymously(auth).catch(() => {});
         const { collection, query, where, orderBy, onSnapshot } = await import("firebase/firestore");
-        const { db: dbFs } = await import("../services/firebase");
+        const { db: dbFs } = await import("../services/firebaseDb");
 
         const q = query(
           collection(dbFs, "missoes", codigoAcesso, "geradas"),
@@ -1101,6 +1101,7 @@ export default function SubjectPage() {
       pontosChave: moduloSelecionado?.atividades?.explique?.pontosChave || [],
       resumo: moduloSelecionado?.resumo || "",
       resposta: texto,
+      codigoAcesso,
       serie: localStorage.getItem("eduplay_serie") || "6ano",
     });
     return r.data?.ok ? { nota: r.data.nota, comentario: r.data.comentario, versaoMelhorada: r.data.versaoMelhorada || "" } : null;
@@ -1143,7 +1144,8 @@ export default function SubjectPage() {
             topicos: missaoFeita.topicos || [],
             acertos,
             total,
-            percentual: total > 0 ? Math.round((acertos / total) * 100) : 0,
+            codigoAcesso,
+        percentual: total > 0 ? Math.round((acertos / total) * 100) : 0,
             // Para o painel dos pais: como a missão foi feita de verdade
             tentativas,
             notaPrimeiraTentativa: notaPrimeiraRef.current,
@@ -1210,6 +1212,7 @@ export default function SubjectPage() {
       const fn = httpsCallable(functions, "perguntarAssistente");
       const r = await fn({
         pergunta,
+        codigoAcesso,
         tema: arquivoSecreto?.titulo || moduloSelecionado?.titulo || "",
         disciplina: disciplinaId,
         resumo: moduloSelecionado?.resumo || "",

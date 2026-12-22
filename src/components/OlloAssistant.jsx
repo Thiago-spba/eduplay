@@ -117,6 +117,7 @@ export default function OlloAssistant({ missao, c, tema, compacto = false }) {
       );
       const result = await fn({
         pergunta: texto,
+        codigoAcesso: localStorage.getItem("eduplay_codigo_acesso"),
         tema: missao?.titulo || "",
         disciplina: missao?.disciplina || "",
         resumo: missao?.resumo || missao?.roteiroPodcast || "",
@@ -231,7 +232,7 @@ export default function OlloAssistant({ missao, c, tema, compacto = false }) {
         getFunctions(undefined, "us-central1"),
         "gerarAudioAssistente",
       );
-      const r = await fn({ texto: resposta.slice(0, 500) });
+      const r = await fn({ texto: resposta.slice(0, 500), codigoAcesso: localStorage.getItem("eduplay_codigo_acesso") });
       const audio = new Audio(`data:audio/mp3;base64,${r.data.audioBase64}`);
       audioRef.current = audio;
       audio.onended = () => setTocandoAudio(false);

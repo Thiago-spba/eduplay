@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { useTema } from "../context/ThemeContext";
 import BottomNav from "../components/BottomNav";
 import { signInAnonymously, signOut } from "firebase/auth";
-import { auth } from "../services/firebase";
+import { auth } from "../services/auth";
 import {
   getTodasMissoes,
   getProgresso,
