@@ -550,20 +550,40 @@ async function gerarHash(texto) {
   return hashArray.map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-function gerarCodigo() {
-  // 12 caracteres de alfabeto sem ambiguidade (sem 0/O/1/l/I), gerados com
-  // crypto — o código é a credencial de acesso da criança (auditoria B3).
-  // Códigos antigos de 6 caracteres continuam funcionando.
-  const chars = "abcdefghjkmnpqrstuvwxyz23456789";
-  let codigo = "";
-  while (codigo.length < 12) {
-    const sorteio = new Uint8Array(24);
+const PALAVRAS_INCENTIVO = [
+  "CORAJOSO", "CAMPEAO", "BRILHANTE", "VALENTE", "GENIO",
+  "ESTRELA", "FERA", "HEROI", "VELOZ", "MESTRE",
+];
+
+function gerarCodigo(nomeCrianca) {
+  // Código personalizado: NOME-INCENTIVO-SUFIXO (ex.: ENZO-CORAJOSO-7K9P4M).
+  // Nome e incentivo são para a criança reconhecer/decorar; a segurança
+  // está no sufixo aleatório criptográfico de 6 caracteres de alfabeto sem
+  // ambiguidade (sem 0/O/1/I/L). Códigos antigos (6 e 12 caracteres)
+  // continuam funcionando.
+  const primeiroNome = (nomeCrianca || "")
+    .trim()
+    .split(/\s+/)[0]
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toUpperCase()
+    .replace(/[^A-Z]/g, "")
+    .slice(0, 12);
+  const nome = primeiroNome.length >= 2 ? primeiroNome : "AGENTE";
+  const incentivo =
+    PALAVRAS_INCENTIVO[
+      crypto.getRandomValues(new Uint8Array(1))[0] % PALAVRAS_INCENTIVO.length
+    ];
+  const chars = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+  let sufixo = "";
+  while (sufixo.length < 6) {
+    const sorteio = new Uint8Array(12);
     crypto.getRandomValues(sorteio);
     for (const n of sorteio) {
-      if (n < 248 && codigo.length < 12) codigo += chars[n % chars.length];
+      if (n < 248 && sufixo.length < 6) sufixo += chars[n % chars.length];
     }
   }
-  return codigo;
+  return `${nome}-${incentivo}-${sufixo}`;
 }
 
 function formatarHora(timestamp) {
@@ -3845,7 +3865,7 @@ export default function PaisPage({ userPai, timer }) {
     setSalvandoFilho(true);
     setErroFilho("");
     try {
-      const codigo = gerarCodigo();
+      const codigo = gerarCodigo(nomeFilho);
       const dados = {
         parentId: userPai.uid,
         nome: nomeFilho.trim(),

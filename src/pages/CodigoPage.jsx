@@ -197,9 +197,16 @@ export default function CodigoPage() {
   };
 
   const entrar = async () => {
-    const cod = codigo.trim().toLowerCase().slice(-6);
+    // Aceita os três formatos, em maiúsculas ou minúsculas: legado de 6,
+    // legado de 12 e personalizado NOME-INCENTIVO-SUFIXO. Se a criança
+    // colar o slug do link (nome-codigo), extrai o código dele.
+    const bruto = codigo.trim().replace(/\s+/g, "-");
+    const personalizado = bruto
+      .toUpperCase()
+      .match(/[A-Z]{2,12}-(?:CORAJOSO|CAMPEAO|BRILHANTE|VALENTE|GENIO|ESTRELA|FERA|HEROI|VELOZ|MESTRE)-[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{6}$/);
+    const cod = personalizado ? personalizado[0] : bruto.toLowerCase().split("-").pop();
     if (cod.length < 6) {
-      setErro("Digite o código de 6 letras que seu responsável enviou.");
+      setErro("Digite o código que seu responsável enviou.");
       return;
     }
     setErro("");
@@ -331,14 +338,14 @@ export default function CodigoPage() {
         >
           <input
             type="text"
-            placeholder="Ex: abc123"
+            placeholder="Ex: ENZO-CORAJOSO-7K9P4M"
             value={codigo}
             onChange={(ev) => {
-              setCodigo(ev.target.value.toLowerCase());
+              setCodigo(ev.target.value.toUpperCase());
               setErro("");
             }}
             onKeyDown={(ev) => ev.key === "Enter" && entrar()}
-            maxLength={30}
+            maxLength={40}
             style={{
               width: "100%",
               padding: "14px 16px",

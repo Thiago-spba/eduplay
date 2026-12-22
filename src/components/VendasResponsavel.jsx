@@ -131,7 +131,7 @@ export default function VendasResponsavel({ tema, onComecar, onDemo }) {
         <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
           <span style={{ fontSize: "2rem" }}>👩‍🏫</span>
           <p style={{ margin: 0, fontSize: "0.82rem", color: p.texto, lineHeight: 1.5 }}>
-            As missões são <strong>revisadas toda semana por uma pedagoga pós-graduada</strong>, com 20 anos de experiência em sala de aula.
+            As missões são <strong>revisadas por uma pedagoga pós-graduada</strong>.
           </p>
         </div>
       </Secao>

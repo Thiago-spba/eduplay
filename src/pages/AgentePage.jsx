@@ -772,7 +772,13 @@ function MissoesPausadas({ nomeFilho, navigate, pausaMotivo, materiaAtual }) {
 
 export default function AgentePage() {
   const { codigo: slug } = useParams();
-  const codigo = slug.split("-").pop();
+  // Link = slug do nome + código. Código personalizado tem hífens
+  // (NOME-INCENTIVO-SUFIXO), então extrai pelo formato; legado (6/12
+  // caracteres) é o último pedaço do slug.
+  const personalizado = (slug || "")
+    .toUpperCase()
+    .match(/[A-Z]{2,12}-(?:CORAJOSO|CAMPEAO|BRILHANTE|VALENTE|GENIO|ESTRELA|FERA|HEROI|VELOZ|MESTRE)-[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{6}$/);
+  const codigo = personalizado ? personalizado[0] : (slug || "").split("-").pop();
   const navigate = useNavigate();
   const { tema, alternarTema } = useTema();
   const e = tema === "escuro";

@@ -169,6 +169,15 @@ test("B1: criação legítima de criança é permitida", async () => {
 test("B3: código novo de 12 caracteres sem ambiguidade é aceito na criação", async () => {
   await assertSucceeds(setDoc(doc(paiEmail(), "criancas/abcdefghjkmn"), criancaLegitima()));
 });
+test("código personalizado NOME-INCENTIVO-SUFIXO é aceito na criação", async () => {
+  await assertSucceeds(setDoc(doc(paiEmail(), "criancas/ENZO-CORAJOSO-7K9P4M"), criancaLegitima()));
+});
+test("código personalizado inválido é negado na criação", async () => {
+  // minúsculas, incentivo fora da lista, sufixo curto, sufixo com caractere ambíguo (0)
+  for (const invalido of ["enzo-corajoso-7k9p4m", "ENZO-RAPIDO-7K9P4M", "ENZO-CORAJOSO-7K9P", "ENZO-CORAJOSO-7K9P40"]) {
+    await assertFails(setDoc(doc(paiEmail(), `criancas/${invalido}`), criancaLegitima()));
+  }
+});
 test("B1: criar criança com assinaturaAtiva/plano/trial/pix é negado", async () => {
   for (const extra of [
     { assinaturaAtiva: true }, { assinaturaStatus: "ativa" }, { plano: "premium" },
