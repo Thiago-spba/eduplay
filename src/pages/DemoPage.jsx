@@ -350,7 +350,7 @@ function TelaConversao({ c, e, alternarTema, demoInfo, navigate }) {
                 margin: "0 0 4px",
               }}
             >
-              Depois, <strong style={{ color: c.texto }}>R$ 19,90/mês</strong>
+              Depois, <strong style={{ color: c.texto }}>R$ 20,00/mês</strong>
             </p>
             <p
               style={{
