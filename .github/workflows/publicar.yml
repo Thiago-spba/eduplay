@@ -1,0 +1,46 @@
+name: Publicar EduPlay
+
+on:
+  workflow_dispatch:
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Montar o site
+        env:
+          VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ vars.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ vars.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ vars.VITE_FIREBASE_STORAGE_BUCKET }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ vars.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_APP_ID: ${{ vars.VITE_FIREBASE_APP_ID }}
+          VITE_APPCHECK_SITE_KEY: ${{ vars.VITE_APPCHECK_SITE_KEY }}
+        run: |
+          if [ -z "$VITE_FIREBASE_API_KEY" ] || [ -z "$VITE_FIREBASE_PROJECT_ID" ] || [ -z "$VITE_FIREBASE_APP_ID" ]; then
+            echo "ERRO: faltam as variaveis VITE_FIREBASE_* no GitHub. Nada foi publicado."
+            exit 1
+          fi
+          npm run build
+      - name: Preparar a chave
+        env:
+          CHAVE: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          if [ -z "$CHAVE" ]; then
+            echo "ERRO: falta o segredo FIREBASE_SERVICE_ACCOUNT. Nada foi publicado."
+            exit 1
+          fi
+          printf '%s' "$CHAVE" > "$RUNNER_TEMP/chave-firebase.json"
+          echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/chave-firebase.json" >> "$GITHUB_ENV"
+      - name: Publicar na ordem segura
+        run: |
+          npx -y firebase-tools@13 deploy --only firestore:rules,storage --project eduplay-saber --non-interactive
+          npx -y firebase-tools@13 deploy --only functions --project eduplay-saber --non-interactive
+          npx -y firebase-tools@13 target:apply hosting eduplay eduplay-saber --project eduplay-saber
+          npx -y firebase-tools@13 deploy --only hosting:eduplay --project eduplay-saber --non-interactive
