@@ -18,10 +18,9 @@ test('assinaturaAtiva sozinha (forjável) não basta', () => {
   assert.equal(planoValido(null, SEG), false)
 })
 
-test('cartão ativo com preapproval é válido, mesmo após trial expirado', () => {
+test('cartão ativo é válido sem ID no doc da criança (IDs fora dela)', () => {
   const dados = {
-    assinaturaAtiva: true, assinaturaStatus: 'ativa',
-    mpPreapprovalId: 'abc', plano: 'expirado',
+    assinaturaAtiva: true, assinaturaStatus: 'ativa', plano: 'expirado',
   }
   assert.equal(planoValido(dados, SEG), true)
   assert.equal(planoValido({ ...dados, assinaturaStatus: 'cancelled' }, SEG), false)
@@ -45,4 +44,14 @@ test('trial: 5 dias úteis a partir do início (seg a sex)', () => {
 test('trial sem trialInicio conta da criação do perfil', () => {
   assert.equal(planoValido({ criadoEm: ts(SEG) }, dias(SEG, 2)), true)
   assert.equal(planoValido({ criadoEm: ts(dias(SEG, -30)) }, SEG), false)
+})
+
+test('cancelamento/reembolso não ressuscita pelo trial', () => {
+  assert.equal(planoValido({ assinaturaStatus: 'cancelled', trialInicio: ts(SEG) }, SEG), false)
+  assert.equal(planoValido({ pixStatus: 'refunded', trialInicio: ts(SEG) }, SEG), false)
+  // mas Pix vigente sobrevive ao cancelamento do cartão e vice-versa
+  const pix = { plano: 'pix', pixStatus: 'pago', assinaturaInicio: ts(SEG), assinaturaStatus: 'cancelled' }
+  assert.equal(planoValido(pix, SEG), true)
+  const cartao = { assinaturaAtiva: true, assinaturaStatus: 'ativa', pixStatus: 'refunded' }
+  assert.equal(planoValido(cartao, SEG), true)
 })

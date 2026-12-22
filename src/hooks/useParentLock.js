@@ -1,5 +1,5 @@
 import { useState, useCallback, useRef } from "react";
-import { hashPin } from "../utils/pinParental";
+import { verificarPin } from "../utils/pinParental";
 
 // PIN parental sem padrão: o responsável define no painel (exigido para
 // ativar o bloqueio) e só o hash fica guardado, no documento da criança.
@@ -37,8 +37,7 @@ export function useParentLock() {
     if (emCooldown) return { ok: false, motivo: "cooldown" };
     const { hash, codigo } = pinRef.current;
     if (!hash) return { ok: false, motivo: "sem_pin" };
-    const digitadaHash = await hashPin(codigo, digitada);
-    if (digitadaHash === hash) {
+    if (await verificarPin(codigo, digitada, hash)) {
       salvar({ tentativas: 0, bloqueadoAte: null });
       return { ok: true };
     }

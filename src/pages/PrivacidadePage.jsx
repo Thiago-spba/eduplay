@@ -4,7 +4,6 @@ import { useTema } from "../context/ThemeContext";
 export default function PrivacidadePage() {
   const { tema } = useTema();
   const escuro = tema === "escuro";
-  const Y = new Date().getFullYear();
 
   const cor = {
     bg: escuro ? "#0D1820" : "#F5F9FF",
@@ -130,7 +129,7 @@ export default function PrivacidadePage() {
             style={{ fontSize: "13px", color: cor.texto, marginBottom: "12px" }}
           >
             EduPlay &#8212; Instituto do Saber &#183; &#218;ltima
-            atualiza&#231;&#227;o: maio de {Y}
+            atualiza&#231;&#227;o: dezembro de 2026
           </p>
           <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
             <span
@@ -212,24 +211,39 @@ export default function PrivacidadePage() {
         {/* ── SEÇÃO 1 — ATUALIZADA ── */}
         <Section titulo="1. Quem somos">
           <P>
-            O EduPlay &#233; uma plataforma educacional gamificada do Instituto do Saber, revisada por uma pedagoga p&#243;s-graduada e um professor, nas disciplinas de{" "}
+            O EduPlay &#233; uma plataforma educacional gamificada do Instituto
+            do Saber. As miss&#245;es s&#227;o revisadas por uma pedagoga
+            p&#243;s-graduada e um professor, nas disciplinas de{" "}
             <strong style={{ color: cor.titulo }}>
               Hist&#243;ria, Geografia, Matem&#225;tica, Ci&#234;ncias e
               L&#237;ngua Portuguesa
             </strong>
-            , e desenvolvedor de tecnologia web. Nosso objetivo &#233; oferecer
-            um ambiente seguro e estimulante para estudantes do Ensino
-            Fundamental II.
+            . Nosso objetivo &#233; oferecer um ambiente seguro e estimulante
+            para estudantes do Ensino Fundamental II.
           </P>
-          <P>
-            Contato:{" "}
-            <a
-              href="mailto:contato@olloapp.com.br"
-              style={{ color: cor.destaque }}
-            >
-              contato@olloapp.com.br
-            </a>
-          </P>
+          <ul style={{ paddingLeft: "20px", marginBottom: "12px" }}>
+            <Li>
+              <strong style={{ color: cor.titulo }}>Controlador dos dados:</strong>{" "}
+Thiago Fernando, respons&#225;vel pelo EduPlay (eduplay.olloapp.com.br)
+            </Li>
+            <Li>
+              <strong style={{ color: cor.titulo }}>
+                Encarregado pelo tratamento de dados (DPO):
+              </strong>{" "}
+              Thiago Fernando
+            </Li>
+            <Li>
+              <strong style={{ color: cor.titulo }}>
+                Contato do encarregado:
+              </strong>{" "}
+              <a
+                href="mailto:contato@olloapp.com.br"
+                style={{ color: cor.destaque }}
+              >
+                contato@olloapp.com.br
+              </a>
+            </Li>
+          </ul>
         </Section>
 
         {/* Seção 2 — inalterada */}
@@ -324,7 +338,7 @@ export default function PrivacidadePage() {
         <Section titulo="4. Assinatura e Freemium">
           <P>
             O EduPlay oferece{" "}
-            <strong style={{ color: cor.titulo }}>5 dias gratuitos</strong>{" "}
+            <strong style={{ color: cor.titulo }}>5 dias &#250;teis gratuitos</strong>{" "}
             (freemium) para que o respons&#225;vel avalie a plataforma antes de
             contratar.
           </P>

@@ -18,7 +18,7 @@ const FRASES = {
     "Currículo Paulista. Em casa.",
     "Acompanhe cada passo em tempo real.",
     "Diversão que virou aprendizado.",
-    "Resultado garantido ou seu dinheiro de volta.",
+    "Garantia de 30 dias, com condições claras.",
     "A escola continua em casa.",
   ],
 };
@@ -438,6 +438,8 @@ export default function LandingPage({ onComecar, onResponsavel }) {
         boxSizing: "border-box",
         transition: "background 0.3s",
         overflow: "hidden",
+        // Reserva espaço para a barra fixa inferior não cobrir o rodapé
+        paddingBottom: "calc(76px + env(safe-area-inset-bottom))",
       }}
     >
       {/* Decoração fundo */}
@@ -626,7 +628,7 @@ export default function LandingPage({ onComecar, onResponsavel }) {
               textAlign: "center",
             }}
           >
-            5 dias grátis · Sem compromisso · Cancele quando quiser
+            5 dias úteis grátis · Sem compromisso · Cancele quando quiser
           </p>
 
           {/* Garantia de resultado — condições visíveis para o responsável */}
@@ -640,9 +642,15 @@ export default function LandingPage({ onComecar, onResponsavel }) {
                 lineHeight: 1.5,
               }}
             >
-              🛡️ <strong>Resultado garantido:</strong> se seu filho fizer as 3
-              missões diárias em todos os dias úteis e, em 30 dias, você não
-              notar evolução, devolvemos seu dinheiro.
+              🛡️ <strong>Garantia de 30 dias:</strong> se seu filho fizer as 3
+              missões diárias em todos os dias úteis dos primeiros 30 dias
+              após o primeiro pagamento e você não notar evolução, peça o
+              reembolso em até 7 dias após o fim desse período e devolvemos o
+              valor pago em até 10 dias úteis.{" "}
+              <a href="/termos" style={{ color: "inherit", fontWeight: 800 }}>
+                Condições nos Termos de Uso
+              </a>
+              .
             </p>
           )}
 
@@ -666,7 +674,7 @@ export default function LandingPage({ onComecar, onResponsavel }) {
               : "rgba(255,255,255,0.95)",
           borderTop: `1px solid ${c.borda}`,
           backdropFilter: "blur(12px)",
-          padding: "10px 20px",
+          padding: "10px 20px calc(10px + env(safe-area-inset-bottom))",
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
@@ -682,7 +690,8 @@ export default function LandingPage({ onComecar, onResponsavel }) {
         <button
           onClick={() => navigate("/pais")}
           style={{
-            padding: "6px 16px",
+            padding: "10px 16px",
+            minHeight: 44,
             borderRadius: 20,
             border: "2px solid #3B82F6",
             background: "transparent",

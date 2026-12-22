@@ -7330,7 +7330,7 @@ export default function PaisPage({ userPai, timer }) {
         {/* Já assinante: mostra o status em vez da oferta (evita assinar duas vezes).
             PIX com 5 dias ou menos volta a mostrar a oferta, para renovar. */}
         {secao === "assinar" && filho?.assinaturaAtiva &&
-        !(filho?.pixPaymentId && pixDiasRestantes !== null && pixDiasRestantes <= 5) ? (
+        !(pixDiasRestantes !== null && pixDiasRestantes <= 5) ? (
           <div
             style={{
               background: c.card,
@@ -7347,7 +7347,7 @@ export default function PaisPage({ userPai, timer }) {
             </p>
             <p style={{ fontSize: "0.88rem", color: c.textoSub, margin: "0 0 12px", lineHeight: 1.6 }}>
               {filho?.nome?.split(" ")[0] || "Seu filho"} tem acesso completo ao EduPlay.
-              {filho?.pixPaymentId && pixDiasRestantes !== null
+              {pixDiasRestantes !== null
                 ? ` Seu PIX vale por mais ${pixDiasRestantes} ${pixDiasRestantes === 1 ? "dia" : "dias"} — renove antes de acabar.`
                 : filho?.assinaturaStatus === "ativa"
                   ? " A renovação é automática todo mês no cartão."

@@ -6,6 +6,7 @@ import { signInAnonymously } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
 import { auth } from "../services/auth";
 import { db } from "../services/firebaseDb";
+import EsperaMissao from "../components/EsperaMissao";
 
 // ── Fingerprint de device ──
 async function gerarFingerprint() {
@@ -39,13 +40,6 @@ const SERIES = [
   { id: "7ano", label: "7º ano" },
   { id: "8ano", label: "8º ano" },
   { id: "9ano", label: "9º ano" },
-];
-
-const FRASES_LOADING = [
-  "Preparando sua missão especial...",
-  "Analisando o currículo do seu ano...",
-  "Criando desafios feitos para você...",
-  "Quase pronto, Agente...",
 ];
 
 // ── Quiz ──
@@ -222,7 +216,7 @@ function TelaConversao({ c, e, alternarTema, demoInfo, navigate }) {
     const link = "https://eduplay.olloapp.com.br";
     const opcoes = [
       `EduPlay — Instituto do Saber\n\nSeu filho completou uma missão de ${demoInfo.disciplina || "uma disciplina"} sobre ${demoInfo.assunto || "um conteúdo incrível"} hoje.\n\nMissões revisadas por uma pedagoga pós-graduada e um professor, baseadas no currículo escolar. Um momento que faz diferença real.\n\nComece hoje. Sem compromisso.\n${link}`,
-      `Meu filho acabou de completar uma missão de ${demoInfo.disciplina || "uma disciplina"} no EduPlay 🎓\n\nÉ incrível ver ele aprendendo de verdade. Você deveria testar com o seu também!\n\n5 dias grátis. ${link}`,
+      `Meu filho acabou de completar uma missão de ${demoInfo.disciplina || "uma disciplina"} no EduPlay 🎓\n\nÉ incrível ver ele aprendendo de verdade. Você deveria testar com o seu também!\n\n5 dias úteis grátis. ${link}`,
       `${demoInfo.disciplina || "Uma disciplina"} nunca foi tão envolvente 🚀\n\nO EduPlay criou uma missão personalizada pro meu filho e ele adorou. Missões baseadas no currículo da escola.\n\nTesta grátis: ${link}`,
     ];
     const msg = encodeURIComponent(
@@ -341,7 +335,7 @@ function TelaConversao({ c, e, alternarTema, demoInfo, navigate }) {
                 fontWeight: 700,
               }}
             >
-              5 dias grátis
+              5 dias úteis grátis
             </p>
             <p
               style={{
@@ -488,7 +482,6 @@ export default function DemoPage() {
   const [disciplinaSel, setDisciplinaSel] = useState(null);
   const [serieSel, setSerieSel] = useState("6ano");
   const [missao, setMissao] = useState(null);
-  const [fraseIdx, setFraseIdx] = useState(0);
   const [acertos, setAcertos] = useState(0);
   const [total, setTotal] = useState(0);
 
@@ -531,16 +524,6 @@ export default function DemoPage() {
     };
     verificar();
   }, []);
-
-  // ── Frases loading rotativas ──
-  useEffect(() => {
-    if (etapa !== "gerando") return;
-    const iv = setInterval(
-      () => setFraseIdx((f) => (f + 1) % FRASES_LOADING.length),
-      2500,
-    );
-    return () => clearInterval(iv);
-  }, [etapa]);
 
   // ── Gerar missão ──
   const handleGerar = async () => {
@@ -585,6 +568,9 @@ export default function DemoPage() {
       console.error("Erro na demo:", err);
       if (err.message === "DEMO_JA_USADA") {
         setEtapa("limite"); // Servidor confirmou: demo já foi usada
+      } else if (String(err.message || "").includes("LIMITE")) {
+        alert("Muitas demonstrações hoje. Tente novamente amanhã — sua demonstração gratuita continua guardada.");
+        setEtapa("escolha");
       } else {
         setEtapa("escolha");
       }
@@ -612,7 +598,7 @@ export default function DemoPage() {
           justifyContent: "center",
         }}
       >
-        <div style={{ textAlign: "center" }}>
+        <div style={{ textAlign: "center", fontFamily: "'Nunito', sans-serif" }}>
           <div
             style={{
               fontSize: "2.5rem",
@@ -621,6 +607,9 @@ export default function DemoPage() {
           >
             🔬
           </div>
+          <p role="status" style={{ color: c.textoSub, fontWeight: 700, fontSize: "0.9rem" }}>
+            Carregando a demonstração...
+          </p>
         </div>
         <style>{`
           @keyframes pulsar { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.2); } }
@@ -907,6 +896,8 @@ export default function DemoPage() {
             }}
           >
             🎯 1 missão gratuita · Sem cadastro necessário
+            <br />
+            A criação da missão pela IA pode levar até 1 minuto.
           </p>
         </div>
 
@@ -933,59 +924,10 @@ export default function DemoPage() {
           fontFamily: "'Nunito', sans-serif",
         }}
       >
-        <div style={{ textAlign: "center", animation: "fadeIn 0.4s ease" }}>
-          <div
-            style={{
-              fontSize: "3.5rem",
-              marginBottom: 16,
-              animation: "pulsar 1.5s ease-in-out infinite",
-            }}
-          >
-            🧠
-          </div>
-          <h2
-            style={{
-              fontFamily: "'Fredoka', sans-serif",
-              fontSize: "1.4rem",
-              color: "#00D4AA",
-              margin: "0 0 8px",
-            }}
-          >
-            Preparando sua missão...
-          </h2>
-          <p
-            style={{
-              fontSize: "0.9rem",
-              color: c.textoSub,
-              margin: "0 0 24px",
-              minHeight: "2em",
-              transition: "all 0.3s",
-            }}
-          >
-            {FRASES_LOADING[fraseIdx]}
-          </p>
-          <div style={{ display: "flex", gap: 8, justifyContent: "center" }}>
-            {[0, 1, 2].map((i) => (
-              <div
-                key={i}
-                style={{
-                  width: 10,
-                  height: 10,
-                  borderRadius: "50%",
-                  background: "#00D4AA",
-                  animation: `bounce 1.2s ease-in-out ${i * 0.2}s infinite`,
-                }}
-              />
-            ))}
-          </div>
-        </div>
-
-        <style>{`
-          @import url('https://fonts.googleapis.com/css2?family=Fredoka:wght@400;600;700&family=Nunito:wght@400;600;700;800;900&display=swap');
-          @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
-          @keyframes pulsar { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.15); } }
-          @keyframes bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-12px); } }
-        `}</style>
+        <EsperaMissao
+          c={c}
+          subtitulo="A IA está criando sua missão do zero: isso pode levar até 1 minuto. Não feche esta tela — sua missão aparece aqui assim que ficar pronta."
+        />
       </div>
     );
   }

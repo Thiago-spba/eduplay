@@ -10,9 +10,23 @@ export default function FooterEduPlay() {
   const cor = {
     bg: e ? "#080f16" : "#F8FAFB",
     borda: e ? "#1A2B3C" : "#E0EEF5",
-    label: e ? "#4A6A7A" : "#A0B8C8",
+    label: e ? "#8AA8B8" : "#5A7A8A",
     texto: e ? "#6B8A9A" : "#7A9AAA",
-    link: e ? "#6B8A9A" : "#4A6A7A",
+    link: e ? "#A8C4D4" : "#33566B",
+  };
+
+  const estiloLink = {
+    fontSize: 13,
+    color: cor.link,
+    textDecoration: "underline",
+    textUnderlineOffset: 3,
+    fontWeight: 700,
+    // Área de toque confortável (mínimo ~44px de altura)
+    display: "inline-flex",
+    alignItems: "center",
+    minHeight: 44,
+    padding: "6px 8px",
+    boxSizing: "border-box",
   };
 
   return (
@@ -25,32 +39,70 @@ export default function FooterEduPlay() {
       }}
     >
       <div style={{ maxWidth: 900, margin: "0 auto", padding: "0 16px" }}>
-        {/* ── Toggle ── */}
-        <button
-          onClick={() => setAberto(!aberto)}
-          aria-expanded={aberto}
-          aria-label={aberto ? "Recolher" : "Expandir"}
+        {/* ── Links legais — sempre visíveis, mesmo com o rodapé recolhido ── */}
+        <nav
+          aria-label="Links legais"
           style={{
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
-            gap: 6,
+            flexWrap: "wrap",
+            gap: 4,
+            paddingTop: 6,
+          }}
+        >
+          <a href="/termos" style={estiloLink}>
+            Termos de Uso
+          </a>
+          <span aria-hidden="true" style={{ color: cor.borda }}>
+            ·
+          </span>
+          <a href="/privacidade" style={estiloLink}>
+            Privacidade
+          </a>
+          <span aria-hidden="true" style={{ color: cor.borda }}>
+            ·
+          </span>
+          <a
+            href="mailto:contato@olloapp.com.br"
+            style={{ ...estiloLink, color: "#00A57A" }}
+          >
+            contato@olloapp.com.br
+          </a>
+        </nav>
+
+        {/* ── Toggle Expandir/Recolher — área de toque ampla e rótulo visível ── */}
+        <button
+          type="button"
+          onClick={() => setAberto(!aberto)}
+          aria-expanded={aberto}
+          aria-controls="rodape-detalhes"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 8,
             width: "100%",
-            padding: "10px 0",
+            minHeight: 48,
+            padding: "12px 16px",
             background: "transparent",
             border: "none",
             cursor: "pointer",
             color: cor.label,
-            fontSize: 11,
-            fontWeight: 700,
-            letterSpacing: 1,
+            fontSize: 12,
+            fontWeight: 800,
+            letterSpacing: 0.5,
+            fontFamily: "'Nunito', sans-serif",
+            boxSizing: "border-box",
           }}
         >
           <span style={{ flex: 1, height: 1, background: cor.borda }} />
+          <span style={{ whiteSpace: "nowrap" }}>
+            {aberto ? "Recolher rodapé" : "Expandir rodapé"}
+          </span>
           <span
+            aria-hidden="true"
             style={{
-              whiteSpace: "nowrap",
-              padding: "0 10px",
               transition: "transform 0.3s",
               transform: aberto ? "rotate(180deg)" : "rotate(0)",
               display: "inline-block",
@@ -61,16 +113,16 @@ export default function FooterEduPlay() {
           <span style={{ flex: 1, height: 1, background: cor.borda }} />
         </button>
 
-        {/* ── Conteúdo expandido — justificado ── */}
+        {/* ── Conteúdo expandido ── */}
         {aberto && (
           <div
+            id="rodape-detalhes"
             style={{
               padding: "12px 0 16px",
               borderTop: `1px solid ${cor.borda}`,
               animation: "fadeInUp 0.3s ease",
             }}
           >
-            {/* Linha 1: Logo à esquerda, links à direita */}
             <div
               style={{
                 display: "flex",
@@ -78,7 +130,6 @@ export default function FooterEduPlay() {
                 justifyContent: "space-between",
                 flexWrap: "wrap",
                 gap: 10,
-                marginBottom: 12,
               }}
             >
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -104,55 +155,6 @@ export default function FooterEduPlay() {
                 </span>
               </div>
 
-              <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
-                <a
-                  href="/termos"
-                  style={{
-                    fontSize: 12,
-                    color: cor.link,
-                    textDecoration: "none",
-                    fontWeight: 600,
-                  }}
-                >
-                  Termos de Uso
-                </a>
-                <span style={{ color: cor.borda }}>·</span>
-                <a
-                  href="/privacidade"
-                  style={{
-                    fontSize: 12,
-                    color: cor.link,
-                    textDecoration: "none",
-                    fontWeight: 600,
-                  }}
-                >
-                  Privacidade
-                </a>
-                <span style={{ color: cor.borda }}>·</span>
-                <a
-                  href="mailto:contato@olloapp.com.br"
-                  style={{
-                    fontSize: 12,
-                    color: "#00C896",
-                    textDecoration: "none",
-                    fontWeight: 600,
-                  }}
-                >
-                  contato@olloapp.com.br
-                </a>
-              </div>
-            </div>
-
-            {/* Linha 2: Selos à esquerda, copyright à direita */}
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                flexWrap: "wrap",
-                gap: 10,
-              }}
-            >
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                 {[
                   { texto: "ECA 8.069/1990", cor: "#00D4AA" },
