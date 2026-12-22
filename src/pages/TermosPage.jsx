@@ -4,7 +4,6 @@ import { useTema } from "../context/ThemeContext";
 export default function TermosPage() {
   const { tema } = useTema();
   const escuro = tema === "escuro";
-  const Y = new Date().getFullYear();
 
   const cor = {
     bg: escuro ? "#0D1820" : "#F5F9FF",
@@ -128,7 +127,7 @@ export default function TermosPage() {
           </h1>
           <p style={{ fontSize: "13px", color: cor.texto }}>
             EduPlay &#8212; Instituto do Saber &#183; &#218;ltima
-            atualiza&#231;&#227;o: maio de {Y}
+            atualiza&#231;&#227;o: dezembro de 2026
           </p>
         </div>
       </div>
@@ -173,7 +172,7 @@ export default function TermosPage() {
             da crian&#231;a do in&#237;cio ao fim do Ensino Fundamental,
             auxiliando na aprendizagem e fixa&#231;&#227;o dos conte&#250;dos
             por meio de miss&#245;es geradas por Intelig&#234;ncia Artificial,
-            baseadas no Curr&#237;culo Municipal de S&#227;o Paulo. A plataforma
+            baseadas no Curr&#237;culo Paulista. A plataforma
             prepara o aluno para processos seletivos de escolas de
             excel&#234;ncia, como o{" "}
             <strong style={{ color: cor.titulo }}>Vestibulinho da ETEC</strong>,{" "}
@@ -193,7 +192,7 @@ export default function TermosPage() {
             O EduPlay opera sob o modelo{" "}
             <strong style={{ color: cor.titulo }}>freemium</strong>: o acesso
             inicial &#233; gratuito por um per&#237;odo de teste de{" "}
-            <strong style={{ color: cor.titulo }}>5 dias</strong>, iniciado
+            <strong style={{ color: cor.titulo }}>5 dias &#250;teis</strong>, iniciado
             ap&#243;s o cadastro do respons&#225;vel via{" "}
             <strong style={{ color: cor.titulo }}>Google Login</strong> — sem
             exig&#234;ncia de cart&#227;o de cr&#233;dito. A continuidade do
@@ -203,18 +202,9 @@ export default function TermosPage() {
               assinatura mensal paga
             </strong>
             , contratada e gerenciada exclusivamente pelo respons&#225;vel
-            legal. Consulte nossa{" "}
-            <Link
-              to="/privacidade"
-              style={{
-                color: cor.destaque,
-                textDecoration: "none",
-                fontWeight: 700,
-              }}
-            >
-              Pol&#237;tica de Privacidade
-            </Link>{" "}
-            para detalhes sobre cobran&#231;a e cancelamento.
+            legal. O pre&#231;o vigente e as condi&#231;&#245;es de
+            cobran&#231;a e cancelamento est&#227;o na se&#231;&#227;o 3
+            destes Termos.
           </P>
         </Section>
 
@@ -254,6 +244,9 @@ export default function TermosPage() {
         {/* Seção 3 — inalterada */}
         <Section titulo="3. Assinatura e cancelamento">
           <P>
+            A assinatura custa{" "}
+            <strong style={{ color: cor.titulo }}>R$ 20,00 por m&#234;s</strong>
+            , valor exibido ao respons&#225;vel antes da contrata&#231;&#227;o.
             A assinatura &#233;{" "}
             <strong style={{ color: cor.titulo }}>
               mensal e renovada automaticamente
@@ -266,7 +259,7 @@ export default function TermosPage() {
           </P>
           <P>
             O per&#237;odo de{" "}
-            <strong style={{ color: cor.titulo }}>5 dias gratuitos</strong>{" "}
+            <strong style={{ color: cor.titulo }}>5 dias &#250;teis gratuitos</strong>{" "}
             n&#227;o exige cadastro de cart&#227;o. A cobran&#231;a s&#243;
             ocorre ap&#243;s contrata&#231;&#227;o expressa pelo
             respons&#225;vel.
@@ -342,7 +335,7 @@ export default function TermosPage() {
             <strong style={{ color: cor.titulo }}>hashing SHA-256</strong> para
             proteger a identidade digital dos usu&#225;rios e mantemos{" "}
             <strong style={{ color: cor.titulo }}>
-              logs de consentimento im&#250;t&#225;veis
+              logs de consentimento imut&#225;veis
             </strong>{" "}
             conforme exigido pela legisla&#231;&#227;o vigente.
           </P>

@@ -332,3 +332,40 @@ test("bloqueio por tempo: pai configura limite/PIN; criança e estranho não", a
   await assertFails(updateDoc(doc(crianca(), "criancas/abc123"), { pinParentalHash: hash }));
   await assertFails(updateDoc(doc(estranho(), "criancas/abc123"), { tempoEstudoMin: 120 }));
 });
+
+// ── Pós-publicação: admin verificado, conta real, missão allowlist, PIN forte ──
+test("admin sem email_verified não apaga criança nem escreve podcast", async () => {
+  const adminFalso = env.authenticatedContext("adm1", { email: "thiago.rpba@gmail.com", email_verified: false }).firestore();
+  await assertFails(deleteDoc(doc(adminFalso, "criancas/abc123")));
+  await assertFails(setDoc(doc(adminFalso, "podcasts/p1"), { titulo: "x" }));
+  const adminReal = env.authenticatedContext("adm2", { email: "thiago.rpba@gmail.com", email_verified: true }).firestore();
+  await assertSucceeds(setDoc(doc(adminReal, "podcasts/p1"), { titulo: "x" }));
+});
+test("login anônimo não cria responsável nem criança (trial exige conta real)", async () => {
+  const anon = env.authenticatedContext("anonNovo", { firebase: { sign_in_provider: "anonymous" } }).firestore();
+  await assertFails(setDoc(doc(anon, "responsaveis/anonNovo"), {
+    email: "a@exemplo.com", nomeResponsavel: "Anon", plano: "trial", status: "ativo",
+  }));
+  const d = criancaLegitima(); d.parentId = "anonNovo";
+  d.acessoLiberado = { liberadoPor: "anonNovo", liberadoEm: Timestamp.now(), expiraEm: Timestamp.fromMillis(Date.now() + 180 * 864e5) };
+  await assertFails(setDoc(doc(anon, "criancas/anon001"), d));
+});
+test("missão criada pelo cliente: formato real passa, falsa é negada", async () => {
+  const missaoOk = {
+    disciplina: "matematica", serie: "6ano", bimestre: "1bimestre",
+    titulo: "Frações", perguntaCentral: "O que é?", resumo: "texto",
+    topicos: ["a"], roteiroPodcast: "", video: {}, atividades: {},
+    feita: false, criadoEm: serverTimestamp(),
+  };
+  await assertSucceeds(addDoc(collection(paiEmail(), "missoes/abc123/geradas"), missaoOk));
+  await assertFails(addDoc(collection(crianca(), "missoes/ONZE/geradas"), { ...missaoOk, campoExtra: 1 }));
+  await assertFails(addDoc(collection(crianca(), "missoes/ONZE/geradas"), { ...missaoOk, feita: true }));
+  await assertFails(addDoc(collection(crianca(), "missoes/ONZE/geradas"), { titulo: "falsa" }));
+  await assertFails(addDoc(collection(crianca(), "missoes/ONZE/geradas"), { ...missaoOk, disciplina: "ingles" }));
+});
+test("PIN formato PBKDF2 é aceito; formato fraco é negado", async () => {
+  const ref = doc(paiEmail(), "criancas/abc123");
+  const forte = `pbkdf2$210000$${"a".repeat(32)}$${"b".repeat(64)}`;
+  await assertSucceeds(updateDoc(ref, { pinParentalHash: forte, atualizadoEm: serverTimestamp() }));
+  await assertFails(updateDoc(ref, { pinParentalHash: "pbkdf2$10$aa$bb" }));
+});

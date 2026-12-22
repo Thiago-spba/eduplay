@@ -1,0 +1,195 @@
+const { test } = require('node:test')
+const assert = require('node:assert')
+const crypto = require('crypto')
+const {
+  validarAssinaturaWebhookMP,
+  montarManifestMP,
+  decidirPagamento,
+  decidirPreapproval,
+  refMascarada,
+} = require('./pagamentos')
+
+const AGORA = new Date('2026-12-22T15:00:00Z')
+const ts = (d) => ({ toDate: () => d })
+
+function assinar(secret, dataId, xRequestId, tsValor) {
+  const manifest = montarManifestMP({ dataId, xRequestId, ts: tsValor })
+  const v1 = crypto.createHmac('sha256', secret).update(manifest).digest('hex')
+  return `ts=${tsValor},v1=${v1}`
+}
+
+test('manifest segue o formato do Mercado Pago', () => {
+  assert.equal(
+    montarManifestMP({ dataId: '123', xRequestId: 'req-1', ts: '1700000000000' }),
+    'id:123;request-id:req-1;ts:1700000000000;'
+  )
+})
+
+test('x-signature válida é aceita; adulterada/sem secret é recusada (fail-closed)', () => {
+  const secret = 'segredo-de-teste'
+  const xSignature = assinar(secret, '999', 'req-1', '1700000000000')
+  const base = { secret, xSignature, xRequestId: 'req-1', dataId: '999' }
+  assert.equal(validarAssinaturaWebhookMP(base), true)
+  // outro payment id com a mesma assinatura (replay trocando o alvo)
+  assert.equal(validarAssinaturaWebhookMP({ ...base, dataId: '1000' }), false)
+  assert.equal(validarAssinaturaWebhookMP({ ...base, xRequestId: 'outro' }), false)
+  assert.equal(validarAssinaturaWebhookMP({ ...base, secret: '' }), false)
+  assert.equal(validarAssinaturaWebhookMP({ ...base, secret: undefined }), false)
+  assert.equal(validarAssinaturaWebhookMP({ ...base, xSignature: '' }), false)
+  assert.equal(validarAssinaturaWebhookMP({ ...base, xSignature: 'ts=1,v1=zz' }), false)
+})
+
+test('refMascarada não contém o código da criança', () => {
+  const codigo = 'ENZO-ESTRELA-AB12'
+  assert.ok(!refMascarada(codigo).includes('ENZO'))
+  assert.equal(refMascarada(codigo), refMascarada(codigo))
+})
+
+const pixAprovado = {
+  id: 111, status: 'approved', payment_method_id: 'pix',
+  transaction_amount: 20, currency_id: 'BRL',
+}
+
+test('Pix aprovado vinculado, R$ 20/BRL, ativa 30 dias', () => {
+  const d = decidirPagamento({
+    pagamento: pixAprovado, dadosCrianca: {}, idAtualPix: null,
+    vinculado: true, statusProcessado: null, agora: AGORA,
+  })
+  assert.equal(d.acao, 'ativar_pix')
+  assert.equal(d.camposCrianca.plano, 'pix')
+  assert.equal(d.camposCrianca.pixStatus, 'pago')
+  assert.equal(d.idAtualPix, 111)
+})
+
+test('anti-replay: Pix aprovado já processado NÃO reinicia o período', () => {
+  const d = decidirPagamento({
+    pagamento: pixAprovado, dadosCrianca: { plano: 'pix', pixStatus: 'pago' },
+    idAtualPix: 111, vinculado: true, statusProcessado: 'approved', agora: AGORA,
+  })
+  assert.equal(d.acao, 'ignorar')
+  assert.equal(d.motivo, 'ja_processado')
+  assert.equal(d.camposCrianca, undefined)
+})
+
+test('Pix sem vínculo, valor errado ou cartão não ativa', () => {
+  const base = { dadosCrianca: {}, idAtualPix: null, statusProcessado: null, agora: AGORA }
+  assert.equal(decidirPagamento({ ...base, pagamento: pixAprovado, vinculado: false }).motivo, 'sem_vinculo')
+  assert.equal(decidirPagamento({
+    ...base, vinculado: true,
+    pagamento: { ...pixAprovado, transaction_amount: 1 },
+  }).motivo, 'valor_moeda_divergente')
+  assert.equal(decidirPagamento({
+    ...base, vinculado: true,
+    pagamento: { ...pixAprovado, currency_id: 'USD' },
+  }).motivo, 'valor_moeda_divergente')
+  assert.equal(decidirPagamento({
+    ...base, vinculado: true,
+    pagamento: { ...pixAprovado, payment_method_id: 'visa', payment_type_id: 'credit_card' },
+  }).motivo, 'nao_e_pix')
+})
+
+test('reembolso/chargeback do Pix atual derruba; de Pix antigo não derruba cartão', () => {
+  const criancaPix = { plano: 'pix', pixStatus: 'pago', assinaturaAtiva: true, assinaturaInicio: ts(AGORA) }
+  for (const status of ['refunded', 'charged_back', 'cancelled']) {
+    const d = decidirPagamento({
+      pagamento: { ...pixAprovado, status }, dadosCrianca: criancaPix,
+      idAtualPix: 111, vinculado: true, statusProcessado: 'approved', agora: AGORA,
+    })
+    assert.equal(d.acao, 'derrubar_pix', status)
+    assert.equal(d.camposCrianca.assinaturaAtiva, false)
+    assert.equal(d.camposCrianca.plano, 'expirado')
+  }
+  // Pix antigo reembolsado com cartão ativo: não toca no plano
+  const criancaCartao = { assinaturaAtiva: true, assinaturaStatus: 'ativa', plano: 'assinatura' }
+  const antigo = decidirPagamento({
+    pagamento: { ...pixAprovado, id: 55, status: 'refunded' }, dadosCrianca: criancaCartao,
+    idAtualPix: null, vinculado: true, statusProcessado: null, agora: AGORA,
+  })
+  assert.equal(antigo.acao, 'registrar')
+  assert.equal(antigo.camposCrianca, undefined)
+  // Reembolso do Pix atual com cartão também ativo: cartão sobrevive
+  const ambos = decidirPagamento({
+    pagamento: { ...pixAprovado, status: 'refunded' },
+    dadosCrianca: { ...criancaPix, assinaturaStatus: 'ativa' },
+    idAtualPix: 111, vinculado: true, statusProcessado: 'approved', agora: AGORA,
+  })
+  assert.equal(ambos.camposCrianca.assinaturaAtiva, true)
+  assert.equal(ambos.camposCrianca.plano, 'assinatura')
+})
+
+test('checkout Pix abandonado (rejected/expired) não sobrescreve plano pago', () => {
+  const d = decidirPagamento({
+    pagamento: { ...pixAprovado, id: 222, status: 'expired' },
+    dadosCrianca: { plano: 'pix', pixStatus: 'pago', assinaturaAtiva: true, assinaturaInicio: ts(AGORA) },
+    idAtualPix: 111, vinculado: true, statusProcessado: null, agora: AGORA,
+  })
+  assert.equal(d.acao, 'registrar')
+  assert.equal(d.camposCrianca, undefined)
+})
+
+const preapprovalOk = {
+  id: 'pre-1', status: 'authorized',
+  auto_recurring: { transaction_amount: 20, currency_id: 'BRL' },
+}
+
+test('preapproval authorized vinculado R$ 20/BRL ativa cartão (sem ID na criança)', () => {
+  const d = decidirPreapproval({
+    assinatura: preapprovalOk, dadosCrianca: {}, idAtualPreapproval: null,
+    vinculado: true, statusProcessado: null, agora: AGORA,
+  })
+  assert.equal(d.acao, 'ativar_cartao')
+  assert.equal(d.camposCrianca.assinaturaStatus, 'ativa')
+  assert.equal(d.camposCrianca.mpPreapprovalId, undefined)
+  // replay do mesmo authorized: idempotente
+  const replay = decidirPreapproval({
+    assinatura: preapprovalOk, dadosCrianca: { assinaturaAtiva: true, assinaturaStatus: 'ativa' },
+    idAtualPreapproval: 'pre-1', vinculado: true, statusProcessado: 'authorized', agora: AGORA,
+  })
+  assert.equal(replay.acao, 'ignorar')
+  // sem valor/moeda ou divergente: não ativa
+  assert.equal(decidirPreapproval({
+    assinatura: { id: 'pre-1', status: 'authorized' }, dadosCrianca: {},
+    idAtualPreapproval: null, vinculado: true, statusProcessado: null, agora: AGORA,
+  }).motivo, 'valor_moeda_divergente')
+  assert.equal(decidirPreapproval({
+    assinatura: preapprovalOk, dadosCrianca: {}, idAtualPreapproval: null,
+    vinculado: false, statusProcessado: null, agora: AGORA,
+  }).motivo, 'sem_vinculo')
+})
+
+test('cancelamento do preapproval atual derruba; replay antigo não derruba o novo', () => {
+  const crianca = { assinaturaAtiva: true, assinaturaStatus: 'ativa', plano: 'assinatura' }
+  const atual = decidirPreapproval({
+    assinatura: { id: 'pre-1', status: 'cancelled' }, dadosCrianca: crianca,
+    idAtualPreapproval: 'pre-1', vinculado: true, statusProcessado: 'authorized', agora: AGORA,
+  })
+  assert.equal(atual.acao, 'derrubar_cartao')
+  assert.equal(atual.camposCrianca.assinaturaAtiva, false)
+
+  const antigo = decidirPreapproval({
+    assinatura: { id: 'pre-velha', status: 'cancelled' }, dadosCrianca: crianca,
+    idAtualPreapproval: 'pre-1', vinculado: true, statusProcessado: null, agora: AGORA,
+  })
+  assert.equal(antigo.acao, 'registrar')
+  assert.equal(antigo.camposCrianca, undefined)
+
+  // cancelar cartão com Pix vigente mantém acesso pelo Pix
+  const comPix = decidirPreapproval({
+    assinatura: { id: 'pre-1', status: 'cancelled' },
+    dadosCrianca: { ...crianca, plano: 'pix', pixStatus: 'pago', assinaturaInicio: ts(AGORA) },
+    idAtualPreapproval: 'pre-1', vinculado: true, statusProcessado: 'authorized', agora: AGORA,
+  })
+  assert.equal(comPix.camposCrianca.assinaturaAtiva, true)
+  assert.equal(comPix.camposCrianca.plano, 'pix')
+})
+
+test('segundo preapproval autorizado não troca cartão já ativo', () => {
+  const d = decidirPreapproval({
+    assinatura: { ...preapprovalOk, id: 'pre-2' },
+    dadosCrianca: { assinaturaAtiva: true, assinaturaStatus: 'ativa', plano: 'assinatura' },
+    idAtualPreapproval: 'pre-1', vinculado: true, statusProcessado: null, agora: AGORA,
+  })
+  assert.equal(d.acao, 'registrar')
+  assert.equal(d.motivo, 'cartao_ja_ativo')
+  assert.equal(d.camposCrianca, undefined)
+})

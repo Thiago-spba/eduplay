@@ -4,7 +4,11 @@ const { defineSecret } = require('firebase-functions/params')
 const Anthropic = require('@anthropic-ai/sdk')
 const admin = require('firebase-admin')
 const crypto = require('crypto')
-const { planoValido } = require('./plano')
+const { planoValido, cartaoAtivo, pixValido, diasUteisTrial } = require('./plano')
+const {
+  validarAssinaturaWebhookMP, decidirPagamento, decidirPreapproval,
+  refMascarada, hashCodigo,
+} = require('./pagamentos')
 
 const ANTHROPIC_KEY = defineSecret('ANTHROPIC_API_KEY')
 const GOOGLE_TTS_KEY = defineSecret('GOOGLE_TTS_KEY')
@@ -422,21 +426,71 @@ async function exigirResponsavelComAcessoValido(uid) {
 const ehAnonimo = (request) =>
   request.auth?.token?.firebase?.sign_in_provider === 'anonymous'
 
-// Rate limit diário atômico (transação): chamadas paralelas não furam o teto.
-async function consumirRateLimit(nome, uid, limite) {
-  const hoje = new Date().toISOString().slice(0, 10)
-  const ref = db.collection('rateLimits').doc(`${nome}_${uid}_${hoje}`)
-  const total = await db.runTransaction(async (tx) => {
+// Dia no fuso de São Paulo (contadores viram à meia-noite local).
+const hojeSP = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
+
+// Incremento atômico com teto (transação): chamadas paralelas não furam.
+// Retorna o novo total se consumiu uma vaga; false se o teto estava cheio.
+async function tentarConsumirContador(ref, limite) {
+  return db.runTransaction(async (tx) => {
     const snap = await tx.get(ref)
-    const atual = snap.exists ? (snap.data().total || 0) : 0
-    if (atual >= limite) return limite + 1
+    const atual = snap.exists ? (Number(snap.data().total) || 0) : 0
+    if (atual >= limite) return false
     tx.set(ref, { total: atual + 1, atualizadoEm: admin.firestore.FieldValue.serverTimestamp() }, { merge: true })
     return atual + 1
   })
-  if (total > limite) {
+}
+
+// Rate limit diário por chave. A chave pode ser uid ou hash do código da
+// criança — nunca o código em si (ele é credencial e não vai para IDs
+// de documento nem logs). Limitar também por criança fecha o truque de
+// trocar de login anônimo para zerar o limite por uid.
+async function consumirRateLimit(nome, chave, limite) {
+  const ref = db.collection('rateLimits').doc(`${nome}_${chave}_${hojeSP()}`)
+  const total = await tentarConsumirContador(ref, limite)
+  if (total === false) {
     throw new HttpsError('resource-exhausted', 'LIMITE_DIARIO')
   }
   return total
+}
+const consumirRateLimitCrianca = (nome, codigoAcesso, limite) =>
+  consumirRateLimit(nome, 'c' + hashCodigo(codigoAcesso.trim()).slice(0, 24), limite)
+
+// ── Tetos globais diários (auditoria pós-publicação) ──────────────────
+// Contas anônimas descartáveis furam limite por usuário; o teto global
+// limita o custo total do dia mesmo sob abuso (Sybil). Valores pensados
+// para o piloto fechado (dezenas de famílias) com folga — revisar ao
+// abrir venda: missão é a chamada de IA mais cara (resposta longa).
+const TETO_DEMO_DIA = 100        // demos gratuitas/dia no site inteiro
+const TETO_IA_MISSOES_DIA = 600  // gerarMissao + autoGerarMissoes/dia
+const TETO_IA_GERAL_DIA = 2000   // assistente, avaliação, orientação etc./dia
+const TETO_TTS_DIA = 1000        // áudios novos (fora de cache)/dia
+
+async function tentarConsumirTetoGlobal(nome, limite) {
+  const ref = db.collection('limitesGlobais').doc(`${nome}_${hojeSP()}`)
+  return tentarConsumirContador(ref, limite)
+}
+async function consumirTetoGlobal(nome, limite) {
+  if (!(await tentarConsumirTetoGlobal(nome, limite))) {
+    throw new HttpsError('resource-exhausted', 'LIMITE_GLOBAL_DIARIO')
+  }
+}
+
+// Demo: reivindica a demo única do uid E uma vaga do teto global na
+// MESMA transação — teto cheio não queima a demo de quem chegou, e
+// demo já usada não consome vaga do teto (anti-DoS do contador).
+async function reivindicarDemo(uid) {
+  const demoRef = db.collection('demos').doc(uid)
+  const tetoRef = db.collection('limitesGlobais').doc(`demo_${hojeSP()}`)
+  return db.runTransaction(async (tx) => {
+    const [demoSnap, tetoSnap] = await Promise.all([tx.get(demoRef), tx.get(tetoRef)])
+    if (demoSnap.exists && demoSnap.data().usada === true) return 'ja_usada'
+    const total = tetoSnap.exists ? (Number(tetoSnap.data().total) || 0) : 0
+    if (total >= TETO_DEMO_DIA) return 'teto_global'
+    tx.set(tetoRef, { total: total + 1, atualizadoEm: admin.firestore.FieldValue.serverTimestamp() }, { merge: true })
+    tx.set(demoRef, { usada: true, usadaEm: admin.firestore.FieldValue.serverTimestamp() }, { merge: true })
+    return 'ok'
+  })
 }
 
 // Criança com plano válido, chamada pela criança (login anônimo + código)
@@ -518,39 +572,38 @@ exports.migrarResponsavel = onCall(
 // ═══════════════════════════════════════════════════════════════════════
 exports.gerarMissao = onCall(
   // 150s: a missão agora inclui quiz reserva, atividade variada e "explique" (resposta maior da IA)
-  { secrets: [ANTHROPIC_KEY], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 150 },
+  { secrets: [ANTHROPIC_KEY], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 150, maxInstances: 10 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso Negado: Agente não identificado.')
 
-    // Rate limit de seguranca — teto generoso, acima do maximo que a
-    // configuracao do responsavel permite (7/dia), so pra barrar abuso
-    const uidMissao = request.auth.uid
-    await consumirRateLimit('gerarMissao', uidMissao, 10)
-
-    const { disciplina, serie, bimestre, tema, contextoTemporal, isDemo, titulosJaGerados, codigoAcesso } = request.data
-    if (isDemo === true) {
-      const uid = request.auth.uid
-      // Demo única reivindicada no servidor (transação): o cliente não
-      // consegue resetar `usada` para gerar missões grátis em série.
-      const demoRef = db.collection('demos').doc(uid)
-      const jaUsada = await db.runTransaction(async (tx) => {
-        const snap = await tx.get(demoRef)
-        if (snap.exists && snap.data().usada === true) return true
-        tx.set(demoRef, { usada: true, usadaEm: admin.firestore.FieldValue.serverTimestamp() }, { merge: true })
-        return false
-      })
-      if (jaUsada) throw new HttpsError('already-exists', 'Demo já utilizada.')
-    } else {
-      // Fora da demo gratuita, só gera missão pra quem tem um filho com
-      // trial ativo ou assinatura em dia — ver planoValido() acima.
-      await exigirAcessoValido(uidMissao, codigoAcesso)
-      await exigirVagaDeMissao(uidMissao, codigoAcesso.trim())
-    }
+    const { disciplina, serie, bimestre, tema, contextoTemporal, isDemo, titulosJaGerados, codigoAcesso } = request.data || {}
+    // Valida ANTES de consumir demo/rate limit: entrada inválida não
+    // pode queimar a demo única nem vagas dos tetos.
     if (!DISCIPLINAS_PERMITIDAS.includes(disciplina)) throw new HttpsError('invalid-argument', 'Disciplina inválida.')
     if (!SERIES_PERMITIDAS.includes(serie))           throw new HttpsError('invalid-argument', 'Série inválida.')
     if (!BIMESTRES_PERMITIDOS.includes(bimestre))     throw new HttpsError('invalid-argument', 'Bimestre inválido.')
     if (!tema || typeof tema !== 'string' || tema.length > TEMA_MAX_CHARS) throw new HttpsError('invalid-argument', 'Tema inválido.')
-    
+
+    const uidMissao = request.auth.uid
+    if (isDemo === true) {
+      // Demo única + teto global diário, atômicos (ver reivindicarDemo).
+      const resultadoDemo = await reivindicarDemo(uidMissao)
+      if (resultadoDemo === 'ja_usada') throw new HttpsError('already-exists', 'Demo já utilizada.')
+      if (resultadoDemo === 'teto_global') throw new HttpsError('resource-exhausted', 'DEMO_LIMITE_DIARIO')
+    } else {
+      // Rate limit de seguranca — teto generoso, acima do maximo que a
+      // configuracao do responsavel permite (7/dia), so pra barrar abuso.
+      // Por uid E por criança (hash do código): trocar de login não zera.
+      await consumirRateLimit('gerarMissao', uidMissao, 10)
+      // Fora da demo gratuita, só gera missão pra quem tem um filho com
+      // trial ativo ou assinatura em dia — ver planoValido() acima.
+      await exigirAcessoValido(uidMissao, codigoAcesso)
+      await consumirRateLimitCrianca('gerarMissaoCrianca', codigoAcesso, 10)
+      await exigirVagaDeMissao(uidMissao, codigoAcesso.trim())
+      // Teto global de custo de IA do dia (missões manuais + automáticas).
+      await consumirTetoGlobal('iaMissoes', TETO_IA_MISSOES_DIA)
+    }
+
     // Sanitização contra caracteres de injeção direta de scripts
     const temaSanitizado = tema.replace(/[<>{}[\]\\\/]/g, '').trim()
     if (temaSanitizado.length < 3) throw new HttpsError('invalid-argument', 'Tema muito curto.')
@@ -684,7 +737,7 @@ REGRAS INVIOLÁVEIS:
         })
         resposta = msg.content[0].text
       } catch (err) {
-        console.error('[ERRO ANTHROPIC DETALHADO]:', err)
+        console.error('[gerarMissao] erro Anthropic:', err.message)
         throw new HttpsError('internal', `Falha de comunicação com a IA: ${err.message}`)
       }
       let candidata
@@ -692,7 +745,7 @@ REGRAS INVIOLÁVEIS:
         const jsonStr = resposta.substring(resposta.indexOf('{'), resposta.lastIndexOf('}') + 1)
         candidata = JSON.parse(jsonStr)
       } catch (err) {
-        console.error(`Erro parse JSON (tentativa ${tentativa}):`, resposta)
+        console.error(`[gerarMissao] parse JSON falhou (tentativa ${tentativa}), ${resposta?.length || 0} chars`)
         continue
       }
       // Validacao de conteudo — garante que quiz, forca e textos fazem sentido
@@ -740,7 +793,11 @@ exports.gerarAudio = onCall(
       const bucket = admin.storage().bucket()
       const file = bucket.file(nomeArquivo)
       const [jaExiste] = await file.exists()
-      if (!jaExiste) await consumirRateLimit('gerarAudio', request.auth.uid, 40)
+      if (!jaExiste) {
+        await consumirRateLimit('gerarAudio', request.auth.uid, 40)
+        await consumirRateLimitCrianca('gerarAudioCrianca', codigoAcesso, 40)
+        await consumirTetoGlobal('tts', TETO_TTS_DIA)
+      }
       if (jaExiste) {
         const audioUrl = `https://storage.googleapis.com/${bucket.name}/${nomeArquivo}`
         return { ok: true, audioUrl, cache: true }
@@ -791,7 +848,11 @@ exports.gerarAudioAssistente = onCall(
       const bucketAssist = admin.storage().bucket()
       const fileAssist = bucketAssist.file(nomeArquivoAssist)
       const [jaExisteAssist] = await fileAssist.exists()
-      if (!jaExisteAssist) await consumirRateLimit('gerarAudioAssistente', request.auth.uid, 30)
+      if (!jaExisteAssist) {
+        await consumirRateLimit('gerarAudioAssistente', request.auth.uid, 30)
+        await consumirRateLimitCrianca('gerarAudioAssistenteCrianca', codigoAcesso, 30)
+        await consumirTetoGlobal('tts', TETO_TTS_DIA)
+      }
       if (jaExisteAssist) {
         const [bufferCache] = await fileAssist.download()
         return { ok: true, audioBase64: bufferCache.toString('base64'), cache: true }
@@ -840,6 +901,7 @@ exports.gerarMetadadosPodcast = onCall(
     if (!DISCIPLINAS_PERMITIDAS.includes(disciplina) || !BIMESTRES_PERMITIDOS.includes(bimestre) || !SERIES_PERMITIDAS.includes(serie)) {
       throw new HttpsError('invalid-argument', 'Dados inválidos.')
     }
+    await consumirTetoGlobal('iaGeral', TETO_IA_GERAL_DIA)
     const curriculoEspecifico = CURRICULO[disciplina]?.[serie]?.[bimestre] || ''
     const nomeDisc = NOMES.disciplina[disciplina] || disciplina
     const nomeSerie = NOMES.serie[serie] || serie
@@ -868,10 +930,12 @@ exports.perguntarAssistente = onCall(
     const { pergunta, tema: temaBruto, disciplina: disciplinaBruta, resumo, codigoAcesso } = request.data || {}
     await exigirCriancaComPlano(request, codigoAcesso)
     const totalHoje = await consumirRateLimit('perguntarAssistente', request.auth.uid, 15)
+    await consumirRateLimitCrianca('perguntarAssistenteCrianca', codigoAcesso, 15)
     const tema = typeof temaBruto === 'string' ? temaBruto.slice(0, 120) : ''
     const disciplina = typeof disciplinaBruta === 'string' ? disciplinaBruta.slice(0, 40) : ''
     if (!pergunta || typeof pergunta !== 'string') throw new HttpsError('invalid-argument', 'Pergunta vazia.')
     if (pergunta.length > 500) throw new HttpsError('invalid-argument', 'Pergunta muito longa.')
+    await consumirTetoGlobal('iaGeral', TETO_IA_GERAL_DIA)
     const client = new Anthropic({ apiKey: ANTHROPIC_KEY.value() })
     
     // 🛠️ MODELO ATUALIZADO
@@ -898,10 +962,12 @@ exports.avaliarExplicacao = onCall(
     const { pergunta, pontosChave, resumo, resposta, serie, codigoAcesso } = request.data || {}
     await exigirCriancaComPlano(request, codigoAcesso)
     await consumirRateLimit('avaliarExplicacao', request.auth.uid, 40)
+    await consumirRateLimitCrianca('avaliarExplicacaoCrianca', codigoAcesso, 40)
     if (typeof pergunta !== 'string' || !pergunta.trim()) throw new HttpsError('invalid-argument', 'Pergunta vazia.')
     if (typeof resposta !== 'string' || !resposta.trim()) throw new HttpsError('invalid-argument', 'Resposta vazia.')
     const pontos = (Array.isArray(pontosChave) ? pontosChave : []).filter(p => typeof p === 'string').slice(0, 4).map(p => p.slice(0, 200))
     const nomeSerie = NOMES.serie[serie] || '6º ao 9º ano'
+    await consumirTetoGlobal('iaGeral', TETO_IA_GERAL_DIA)
 
     const client = new Anthropic({ apiKey: ANTHROPIC_KEY.value() })
     const msg = await client.messages.create({
@@ -963,6 +1029,7 @@ exports.buscarVideoAula = onCall(
 
     // Rate limit só para buscas novas (o cache é de graça)
     await consumirRateLimit('buscarVideoAula', request.auth.uid, 15)
+    await consumirRateLimitCrianca('buscarVideoAulaCrianca', codigoAcesso, 15)
 
     const params = new URLSearchParams({
       // Os "-" pedem ao YouTube para evitar vídeos de ENEM/vestibular (são para alunos mais velhos)
@@ -973,7 +1040,7 @@ exports.buscarVideoAula = onCall(
     })
     const resp = await fetch(`https://www.googleapis.com/youtube/v3/search?${params}`)
     if (!resp.ok) {
-      console.error('[buscarVideoAula] YouTube respondeu', resp.status, await resp.text().catch(() => ''))
+      console.error('[buscarVideoAula] YouTube respondeu', resp.status)
       throw new HttpsError('unavailable', 'Busca de vídeos indisponível.')
     }
     const data = await resp.json()
@@ -1130,11 +1197,11 @@ async function processarResumos(agora = new Date()) {
           body: JSON.stringify({ from: cfg.remetente, to: [resp.email], subject: `${periodo.titulo} — ${nome} | EduPlay`, html: htmlDoResumo(periodo.titulo, nome, linhas) }),
         })
         if (r.ok) enviados++
-        else console.warn('[resumos] e-mail falhou', respDoc.id, r.status, await r.text().catch(() => ''))
+        else console.warn('[resumos] e-mail falhou', refMascarada(respDoc.id), r.status)
       }
       await respDoc.ref.set({ ultimoResumoChave: periodo.chave, ultimoResumoEm: admin.firestore.FieldValue.serverTimestamp() }, { merge: true })
     } catch (err) {
-      console.error('[resumos] erro', respDoc.id, err.message)
+      console.error('[resumos] erro', refMascarada(respDoc.id), err.message)
     }
   }
   console.log(`[resumos] gerados ${gerados}, e-mails enviados ${enviados}${cfg?.resendApiKey ? '' : ' (envio de e-mail nao configurado)'}`)
@@ -1155,7 +1222,7 @@ exports.gerarMensagemMotivacional = onCall(
 
     if (ehAnonimo(request)) throw new HttpsError('permission-denied', 'Acesso restrito ao responsável.')
     await exigirResponsavelComAcessoValido(request.auth.uid)
-    await consumirRateLimit('gerarMensagemMotivacional', request.auth.uid, 20)
+    await consumirRateLimit('gerarMensagemMotivacional', request.auth.uid, 10)
 
     const { nomeFilho: nomeBruto, serie, totalMissoes, ultimoPercentual, diasAtivos, tituloMissao: tituloBruto, topicos } = request.data || {}
     if (!nomeBruto || typeof nomeBruto !== 'string') throw new HttpsError('invalid-argument', 'Nome do filho obrigatorio.')
@@ -1176,6 +1243,7 @@ exports.gerarMensagemMotivacional = onCall(
       ruim:      nomeFilho + ' acertou ' + ultimoPercentual + '% na ultima atividade — esta com dificuldades.',
     }[nivelDesempenho]
 
+    await consumirTetoGlobal('iaGeral', TETO_IA_GERAL_DIA)
     const topicosTexto = Array.isArray(topicos) ? topicos.filter(t => typeof t === 'string').slice(0, 3).map(t => t.slice(0, 80)).join(', ') : ''
     const missaoTexto = tituloMissao ? 'Titulo da missao: ' + tituloMissao + '. Topicos estudados: ' + topicosTexto : ''
 
@@ -1207,11 +1275,30 @@ exports.gerarMensagemMotivacional = onCall(
 )
 
 // ═══════════════════════════════════════════════════════════════════════
-// MERCADO PAGO — Assinaturas
+// MERCADO PAGO — Assinaturas e Pix
+//
+// Segurança (auditoria pós-publicação 22/12/2026):
+// - Webhook valida x-signature (HMAC-SHA256) com MP_WEBHOOK_SECRET e é
+//   FAIL-CLOSED: sem o secret, recusa tudo. ⚠️ ANTES DE PUBLICAR esta
+//   versão, Thiago precisa: (1) no painel do Mercado Pago, em Webhooks,
+//   copiar a "chave secreta" da aplicação; (2) cadastrar essa chave no
+//   Secret Manager do Firebase com o nome MP_WEBHOOK_SECRET. Sem isso
+//   nenhum pagamento confirma (por desenho — nunca aceitar sem validar).
+// - Só ativa plano pagamento/preapproval VINCULADO: criado por um
+//   checkout nosso para esta criança (registro em checkoutPendentes),
+//   ou ID atual/legado gravado (doc do responsável ou, legado, criança).
+// - Idempotência em pagamentosProcessados (mesma transação que mexe no
+//   plano): replay de Pix aprovado não reinicia os 30 dias; replay de
+//   cancelamento/reembolso antigo não derruba plano vigente.
+// - Abrir checkout novo NÃO toca nos campos de plano da criança: o
+//   pendente fica em checkoutPendentes + campos *Pendente* no doc do
+//   responsável. IDs de pagamento não são gravados na criança (o
+//   código dela lê esse documento; ID/PIN ficam fora dele).
 // ═══════════════════════════════════════════════════════════════════════
 const { onRequest } = require('firebase-functions/v2/https')
 const MP_ACCESS_TOKEN = defineSecret('MP_ACCESS_TOKEN')
 const MP_PUBLIC_KEY   = defineSecret('MP_PUBLIC_KEY')
+const MP_WEBHOOK_SECRET = defineSecret('MP_WEBHOOK_SECRET')
 
 // Pagamento só para criança existente e do próprio responsável (B4):
 // antes, qualquer autenticado sobrescrevia campos de pagamento de outra
@@ -1229,15 +1316,41 @@ async function exigirCriancaDoResponsavel(request, codigoAcesso) {
   return snap.data()
 }
 
+// Registra o checkout pendente FORA do documento da criança: coleção só
+// do servidor (vínculo do webhook) + campo pendente no responsável.
+// Não altera nenhum campo de plano — plano ativo continua valendo até
+// o webhook confirmar o pagamento novo.
+async function registrarCheckoutPendente({ tipo, id, codigoAcesso, parentId, validadeDias }) {
+  const agora = new Date()
+  const batch = db.batch()
+  batch.set(db.collection('checkoutPendentes').doc(`${tipo}_${id}`), {
+    tipo,
+    // Hash, não o código: o vínculo confere o external_reference sem
+    // espalhar a credencial da criança por mais uma coleção.
+    codigoHash: hashCodigo(codigoAcesso),
+    parentId,
+    criadoEm: admin.firestore.Timestamp.fromDate(agora),
+    expiraEm: admin.firestore.Timestamp.fromDate(
+      new Date(agora.getTime() + validadeDias * 24 * 60 * 60 * 1000)),
+  })
+  const campoPendente = tipo === 'pix' ? 'pixPaymentPendenteId' : 'mpPreapprovalPendenteId'
+  batch.set(db.collection('responsaveis').doc(parentId), {
+    [campoPendente]: id,
+    atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+  }, { merge: true })
+  await batch.commit()
+}
+
 /** Cria link de checkout de assinatura no Mercado Pago */
 exports.criarAssinatura = onCall(
   { secrets: [MP_ACCESS_TOKEN], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
-    const { codigoAcesso, emailResponsavel, nomeResponsavel } = request.data
+    const { codigoAcesso, emailResponsavel, nomeResponsavel } = request.data || {}
 
     await exigirCriancaDoResponsavel(request, codigoAcesso)
     await consumirRateLimit('criarAssinatura', request.auth.uid, 5)
+    await consumirRateLimit('criarCheckout', request.auth.uid, 6)
 
     try {
       const response = await fetch('https://api.mercadopago.com/preapproval', {
@@ -1261,23 +1374,27 @@ exports.criarAssinatura = onCall(
         }),
       })
 
-      const data = await response.json()
+      const data = await response.json().catch(() => ({}))
 
-      if (!response.ok || !data.init_point) {
-        console.error('Erro MP:', data)
+      if (!response.ok || !data.id || !data.init_point) {
+        // Nunca logar a resposta inteira: pode conter external_reference
+        // (= código da criança, que é credencial).
+        console.error('[criarAssinatura] MP recusou:', response.status, data.message || data.error || '')
         throw new HttpsError('internal', 'Erro ao criar assinatura no Mercado Pago.')
       }
 
-      // Salva referência no Firestore usando a string tratada
-      await db.collection('criancas').doc(codigoAcesso.trim()).set({
-        mpPreapprovalId: data.id,
-        assinaturaStatus: 'pendente',
-        atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
-      }, { merge: true })
+      // Pendente fora da criança; plano ativo (Pix/cartão/trial) intacto
+      // até o webhook confirmar. Link de checkout pode ser usado dias
+      // depois: vínculo válido por 30 dias.
+      await registrarCheckoutPendente({
+        tipo: 'preapproval', id: data.id, codigoAcesso: codigoAcesso.trim(),
+        parentId: request.auth.uid, validadeDias: 30,
+      })
 
       return { ok: true, checkoutUrl: data.init_point, preapprovalId: data.id }
     } catch (err) {
-      console.error('Erro criarAssinatura:', err)
+      if (err instanceof HttpsError) throw err
+      console.error('[criarAssinatura] erro:', err.message)
       throw new HttpsError('internal', 'Falha ao criar assinatura.')
     }
   }
@@ -1291,10 +1408,11 @@ exports.criarPagamentoPix = onCall(
   { secrets: [MP_ACCESS_TOKEN], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
-    const { codigoAcesso, emailResponsavel, nomeResponsavel } = request.data
+    const { codigoAcesso, emailResponsavel, nomeResponsavel } = request.data || {}
 
     await exigirCriancaDoResponsavel(request, codigoAcesso)
     await consumirRateLimit('criarPagamentoPix', request.auth.uid, 5)
+    await consumirRateLimit('criarCheckout', request.auth.uid, 6)
 
     try {
       const response = await fetch('https://api.mercadopago.com/v1/payments', {
@@ -1302,7 +1420,9 @@ exports.criarPagamentoPix = onCall(
         headers: {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${MP_ACCESS_TOKEN.value()}`,
-          'X-Idempotency-Key': `pix-${codigoAcesso.trim()}-${Date.now()}`,
+          // Hash em vez do código: a chave de idempotência não precisa
+          // carregar a credencial da criança.
+          'X-Idempotency-Key': `pix-${hashCodigo(codigoAcesso.trim()).slice(0, 24)}-${Date.now()}`,
         },
         body: JSON.stringify({
           transaction_amount: 20.00,
@@ -1317,18 +1437,19 @@ exports.criarPagamentoPix = onCall(
         }),
       })
 
-      const data = await response.json()
+      const data = await response.json().catch(() => ({}))
 
-      if (!response.ok || !data.point_of_interaction?.transaction_data) {
-        console.error('Erro MP PIX:', data)
+      if (!response.ok || !data.id || !data.point_of_interaction?.transaction_data) {
+        console.error('[criarPagamentoPix] MP recusou:', response.status, data.message || data.error || '')
         throw new HttpsError('internal', 'Erro ao gerar PIX.')
       }
 
-      await db.collection('criancas').doc(codigoAcesso.trim()).set({
-        pixPaymentId: data.id,
-        pixStatus: 'pendente',
-        atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
-      }, { merge: true })
+      // Pendente fora da criança (QR vale 30 min; vínculo por 7 dias
+      // cobre atraso de webhook). Plano ativo intacto até confirmar.
+      await registrarCheckoutPendente({
+        tipo: 'pix', id: data.id, codigoAcesso: codigoAcesso.trim(),
+        parentId: request.auth.uid, validadeDias: 7,
+      })
 
       return {
         ok: true,
@@ -1338,125 +1459,197 @@ exports.criarPagamentoPix = onCall(
         expiracao: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
       }
     } catch (err) {
-      console.error('Erro criarPagamentoPix:', err)
+      if (err instanceof HttpsError) throw err
+      console.error('[criarPagamentoPix] erro:', err.message)
       throw new HttpsError('internal', 'Falha ao gerar PIX.')
     }
   }
 )
 
+// IDs atuais/pendentes conhecidos, de qualquer geração do esquema:
+// doc do responsável (atual) ou documento da criança (legado, de antes
+// de os IDs saírem de lá). Compatibilidade sem voltar a gravar na criança.
+function idsConhecidos(dadosCrianca, dadosResponsavel) {
+  const resp = dadosResponsavel || {}
+  const cri = dadosCrianca || {}
+  return {
+    pixAtual: resp.pixPaymentAtualId ?? resp.pixPaymentId ?? cri.pixPaymentId ?? null,
+    pixPendente: resp.pixPaymentPendenteId ?? null,
+    preapprovalAtual: resp.mpPreapprovalAtualId ?? resp.mpPreapprovalId ?? cri.mpPreapprovalId ?? null,
+    preapprovalPendente: resp.mpPreapprovalPendenteId ?? null,
+  }
+}
+const idIgual = (a, b) => a != null && b != null && String(a) === String(b)
+
+/**
+ * Aplica um evento já buscado na API do MP, numa única transação:
+ * lê criança + responsável + checkout pendente + registro de
+ * idempotência, decide (pagamentos.js) e grava plano + IDs atuais
+ * (no responsável) + pagamentosProcessados juntos — ou nada.
+ */
+async function aplicarEventoMP({ tipo, recurso }) {
+  const codigo = typeof recurso.external_reference === 'string'
+    ? recurso.external_reference.trim() : ''
+  if (!codigo || codigo.includes('/')) return 'sem_codigo'
+
+  const criancaRef = db.collection('criancas').doc(codigo)
+  const pendenteRef = db.collection('checkoutPendentes').doc(`${tipo}_${recurso.id}`)
+  const processadoRef = db.collection('pagamentosProcessados').doc(`${tipo}_${recurso.id}`)
+
+  // parentId para localizar o responsável (revalidado dentro da transação)
+  const criancaSnap0 = await criancaRef.get()
+  if (!criancaSnap0.exists) return 'crianca_inexistente'
+  const parentId = criancaSnap0.data().parentId
+  const respRef = parentId ? db.collection('responsaveis').doc(parentId) : null
+
+  return db.runTransaction(async (tx) => {
+    const [criancaSnap, pendenteSnap, processadoSnap, respSnap] = await Promise.all([
+      tx.get(criancaRef),
+      tx.get(pendenteRef),
+      tx.get(processadoRef),
+      respRef ? tx.get(respRef) : Promise.resolve(null),
+    ])
+    if (!criancaSnap.exists) return 'crianca_inexistente'
+    const dadosCrianca = criancaSnap.data()
+    if (dadosCrianca.parentId !== parentId) return 'responsavel_mudou'
+    const dadosResp = respSnap?.exists ? respSnap.data() : {}
+    const ids = idsConhecidos(dadosCrianca, dadosResp)
+    const agora = new Date()
+
+    // Vínculo: checkout pendente nosso (não expirado, mesmo código) OU
+    // ID atual/pendente já gravado para esta família.
+    const pendente = pendenteSnap.exists ? pendenteSnap.data() : null
+    const pendenteValido = !!pendente &&
+      pendente.codigoHash === hashCodigo(codigo) &&
+      (!pendente.expiraEm || pendente.expiraEm.toDate() > agora)
+    const vinculado = pendenteValido || (tipo === 'pix'
+      ? idIgual(recurso.id, ids.pixAtual) || idIgual(recurso.id, ids.pixPendente)
+      : idIgual(recurso.id, ids.preapprovalAtual) || idIgual(recurso.id, ids.preapprovalPendente))
+
+    const statusProcessado = processadoSnap.exists
+      ? processadoSnap.data().ultimoStatus : null
+
+    const decisao = tipo === 'pix'
+      ? decidirPagamento({
+          pagamento: recurso, dadosCrianca, idAtualPix: ids.pixAtual,
+          vinculado, statusProcessado, agora,
+        })
+      : decidirPreapproval({
+          assinatura: recurso, dadosCrianca, idAtualPreapproval: ids.preapprovalAtual,
+          vinculado, statusProcessado, agora,
+        })
+
+    if (decisao.acao === 'ignorar' && decisao.motivo === 'ja_processado') {
+      return decisao.motivo
+    }
+
+    // Registro de idempotência (sem o código da criança, só hash).
+    tx.set(processadoRef, {
+      tipo,
+      ultimoStatus: recurso.status || null,
+      codigoHash: hashCodigo(codigo),
+      resultado: decisao.acao,
+      motivo: decisao.motivo,
+      processadoEm: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true })
+
+    if (decisao.camposCrianca) {
+      const campos = { ...decisao.camposCrianca }
+      for (const k of Object.keys(campos)) {
+        if (campos[k] instanceof Date) campos[k] = admin.firestore.Timestamp.fromDate(campos[k])
+      }
+      campos.atualizadoEm = admin.firestore.FieldValue.serverTimestamp()
+      tx.set(criancaRef, campos, { merge: true })
+    }
+
+    // ID atual mora no doc do responsável, nunca no da criança.
+    if (respRef && (decisao.idAtualPix !== undefined || decisao.idAtualPreapproval !== undefined)) {
+      const camposResp = { atualizadoEm: admin.firestore.FieldValue.serverTimestamp() }
+      if (decisao.idAtualPix !== undefined) {
+        camposResp.pixPaymentAtualId = decisao.idAtualPix
+        camposResp.pixPaymentId = decisao.idAtualPix
+      }
+      if (decisao.idAtualPreapproval !== undefined) {
+        camposResp.mpPreapprovalAtualId = decisao.idAtualPreapproval
+        camposResp.mpPreapprovalId = decisao.idAtualPreapproval
+      }
+      tx.set(respRef, camposResp, { merge: true })
+    }
+
+    return `${decisao.acao}:${decisao.motivo}`
+  })
+}
+
 /** Webhook do Mercado Pago — chamado quando pagamento é confirmado */
 exports.webhookMP = onRequest(
-  { secrets: [MP_ACCESS_TOKEN], region: 'us-central1', cors: true },
+  { secrets: [MP_ACCESS_TOKEN, MP_WEBHOOK_SECRET], region: 'us-central1', cors: true, maxInstances: 10 },
   async (req, res) => {
     if (req.method !== 'POST') { res.status(405).send('Method Not Allowed'); return; }
 
+    // Fail-closed: sem MP_WEBHOOK_SECRET cadastrado (painel MP +
+    // Secret Manager), nenhum webhook é processado. 503 faz o MP
+    // reenviar depois que o secret for configurado.
+    let webhookSecret = ''
+    try { webhookSecret = MP_WEBHOOK_SECRET.value() || '' } catch { webhookSecret = '' }
+    if (!webhookSecret.trim()) {
+      console.error('[webhookMP] MP_WEBHOOK_SECRET ausente — recusando (fail-closed)')
+      res.status(503).send('Webhook secret not configured'); return
+    }
+
+    const tipoBruto = req.body?.type || req.body?.topic || req.query?.type || req.query?.topic
+    const dataId = req.query?.['data.id'] ?? req.body?.data?.id ?? req.query?.id
+    const xSignature = req.headers['x-signature']
+    const xRequestId = req.headers['x-request-id']
+
+    if (!validarAssinaturaWebhookMP({ secret: webhookSecret, xSignature, xRequestId, dataId })) {
+      console.warn('[webhookMP] assinatura invalida — recusado')
+      res.status(401).send('Invalid signature'); return
+    }
+
+    // Tópicos aceitos: payment (Pix) e preapproval (cartão). Configurar
+    // estes dois no painel do MP apontando para esta função.
+    const tipo = tipoBruto === 'payment' ? 'pix'
+      : (tipoBruto === 'preapproval' || tipoBruto === 'subscription_preapproval') ? 'preapproval'
+      : null
+    if (!tipo || dataId == null || String(dataId) === '') {
+      res.status(200).send('OK'); return
+    }
+
+    let recurso = null
     try {
-      const { type, data } = req.body
-
-      // ── PIX: notificacao de pagamento avulso ──
-      if (type === 'payment') {
-        const paymentId = data?.id
-        if (!paymentId) { res.status(200).send('OK'); return; }
-
-        // Nunca confiar no corpo da notificacao — confere direto na API do MP
-        const payResp = await fetch(`https://api.mercadopago.com/v1/payments/${paymentId}`, {
-          headers: { 'Authorization': `Bearer ${MP_ACCESS_TOKEN.value()}` },
-        })
-        if (!payResp.ok) { res.status(200).send('OK'); return; }
-        const pagamento = await payResp.json()
-
-        const codigoPix = pagamento.external_reference
-        if (!codigoPix || typeof codigoPix !== 'string' || codigoPix.includes('/')) {
-          res.status(200).send('OK'); return;
-        }
-        const cleanPix = codigoPix.trim()
-        const criancaPixSnap = await db.collection('criancas').doc(cleanPix).get()
-        if (!criancaPixSnap.exists) { res.status(200).send('OK'); return; }
-
-        if (pagamento.status === 'approved') {
-          // Só ativa pelo valor/moeda do plano: pagamento aprovado de outro
-          // valor/produto com o mesmo external_reference não libera acesso.
-          if (Number(pagamento.transaction_amount) !== 20 || pagamento.currency_id !== 'BRL') {
-            console.warn('[pix] valor/moeda divergente, acesso nao liberado')
-            res.status(200).send('OK'); return;
-          }
-          await db.collection('criancas').doc(cleanPix).set({
-            assinaturaAtiva: true,
-            plano: 'pix',
-            pixStatus: 'pago',
-            pixPaymentId: pagamento.id,
-            assinaturaInicio: admin.firestore.FieldValue.serverTimestamp(),
-            atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
-          }, { merge: true })
-          console.log('[pix] aprovado, acesso liberado')
-        } else if (pagamento.status === 'cancelled' || pagamento.status === 'rejected' || pagamento.status === 'expired') {
-          await db.collection('criancas').doc(cleanPix).set({
-            pixStatus: pagamento.status,
-            atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
-          }, { merge: true })
-          console.log(`[pix] status ${pagamento.status}`)
-        }
-        res.status(200).send('OK'); return;
-      }
-
-      // Assinatura recorrente (cartao) — preapproval
-      if (type !== 'preapproval') { res.status(200).send('OK'); return; }
-
-      const preapprovalId = data?.id
-      if (!preapprovalId) { res.status(200).send('OK'); return; }
-
-      // Busca detalhes da assinatura no MP
-      const mpResponse = await fetch(`https://api.mercadopago.com/preapproval/${preapprovalId}`, {
+      // Nunca confiar no corpo da notificação — confere direto na API do MP
+      const url = tipo === 'pix'
+        ? `https://api.mercadopago.com/v1/payments/${encodeURIComponent(dataId)}`
+        : `https://api.mercadopago.com/preapproval/${encodeURIComponent(dataId)}`
+      const mpResp = await fetch(url, {
         headers: { 'Authorization': `Bearer ${MP_ACCESS_TOKEN.value()}` },
       })
-      
-      if (!mpResponse.ok) { res.status(200).send('OK'); return; }
-      const assinatura = await mpResponse.json()
+      if (mpResp.status === 404) { res.status(200).send('OK'); return }
+      if (!mpResp.ok) {
+        // Erro transitório do MP: 500 para ele reenviar a notificação.
+        console.error('[webhookMP] MP respondeu', mpResp.status)
+        res.status(500).send('MP lookup failed'); return
+      }
+      recurso = await mpResp.json()
 
-      const codigoAcesso = assinatura.external_reference
-      const status = assinatura.status // authorized | paused | cancelled
-
-      // Defesa estrita: Garante que o ID de acesso seja uma string limpa antes do Firestore
-      if (!codigoAcesso || typeof codigoAcesso !== 'string' || codigoAcesso.includes('/')) { 
-        res.status(200).send('OK'); 
-        return; 
+      // O recurso buscado tem que ser o mesmo da notificação assinada.
+      if (!idIgual(recurso.id, dataId)) {
+        console.warn('[webhookMP] id do recurso difere da notificacao — ignorado')
+        res.status(200).send('OK'); return
       }
 
-      const cleanCodigo = codigoAcesso.trim()
-      const criancaSnap = await db.collection('criancas').doc(cleanCodigo).get()
-      if (!criancaSnap.exists) { res.status(200).send('OK'); return; }
-
-      if (status === 'authorized') {
-        const valorRecorrente = assinatura.auto_recurring?.transaction_amount
-        const moedaRecorrente = assinatura.auto_recurring?.currency_id
-        if ((valorRecorrente !== undefined && Number(valorRecorrente) !== 20) ||
-            (moedaRecorrente !== undefined && moedaRecorrente !== 'BRL')) {
-          console.warn('[assinatura] valor/moeda divergente, acesso nao liberado')
-          res.status(200).send('OK'); return;
-        }
-        // Pagamento confirmado — ativa acesso
-        await db.collection('criancas').doc(cleanCodigo).set({
-          assinaturaAtiva: true,
-          assinaturaStatus: 'ativa',
-          mpPreapprovalId: preapprovalId,
-          assinaturaInicio: admin.firestore.FieldValue.serverTimestamp(),
-          atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
-        }, { merge: true })
-        console.log('[assinatura] ativada')
-      } else if (status === 'cancelled' || status === 'paused') {
-        // Cancelado — desativa acesso
-        await db.collection('criancas').doc(cleanCodigo).set({
-          assinaturaAtiva: false,
-          assinaturaStatus: status,
-          atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
-        }, { merge: true })
-        console.log(`[assinatura] ${status}`)
-      }
-
+      const resultado = await aplicarEventoMP({ tipo, recurso })
+      console.log(`[webhookMP] ${tipo} ${refMascarada(recurso.external_reference)} -> ${resultado}`)
       res.status(200).send('OK')
     } catch (err) {
-      console.error('Erro webhook MP:', err)
-      res.status(200).send('OK') // sempre retorna 200 para o MP não retentar
+      // Erro nosso/transitório: 500 para o MP reenviar (idempotência
+      // garante que o reenvio não aplica nada em dobro).
+      const codigoErro = recurso?.external_reference
+      const msgErro = codigoErro
+        ? String(err.message || '').split(String(codigoErro)).join(refMascarada(codigoErro))
+        : String(err.message || '')
+      console.error('[webhookMP] erro:', msgErro)
+      res.status(500).send('Error')
     }
   }
 )
@@ -1491,6 +1684,8 @@ exports.orientacaoFamiliar = onCall(
         throw new HttpsError('invalid-argument', 'Mensagem muito longa.')
       }
     }
+
+    await consumirTetoGlobal('iaGeral', TETO_IA_GERAL_DIA)
 
     // Sanitizacao — remove caracteres de controle
     const messagesSanitizadas = messages.map(msg => ({
@@ -1559,7 +1754,9 @@ async function processarLoteAutoMissoes() {
     if (docsDaVaga.length === 0) return
     console.log(`[autoGerarMissoes] vaga ${vagaAtual}/${TOTAL_VAGAS_AUTO}: ${docsDaVaga.length} responsaveis`)
 
+    let tetoGlobalEstourado = false
     for (const respDoc of docsDaVaga) {
+      if (tetoGlobalEstourado) break
       try {
         const resp = respDoc.data()
         const paiId = respDoc.id
@@ -1581,38 +1778,25 @@ async function processarLoteAutoMissoes() {
         const criancaId = crianca.id
         const criancaData = crianca.data()
 
-        // Verifica se tem acesso ativo (assinante ou trial valido)
-        if (criancaData.plano === 'expirado') {
-          console.log(`[auto] pulando ${criancaId} — trial expirado`)
+        // Mesma régua do resto do servidor: planoValido cobre cartão
+        // ativo, Pix dentro dos 30 dias e trial de 5 dias úteis.
+        // Pix reembolsado/expirado, cartão cancelado e trial vencido
+        // NÃO geram missão paga (antes o job tinha regra própria e
+        // gerava para Pix expirado com assinaturaAtiva residual).
+        if (!planoValido(criancaData)) {
+          console.log(`[auto] pulando ${refMascarada(criancaId)} — plano invalido/expirado`)
           continue
-        }
-        if (!criancaData.assinaturaAtiva) {
-          // Verifica dias uteis do trial
-          if (!criancaData.trialInicio) { console.log(`[auto] pulando ${criancaId} — sem trial`); continue }
-          const inicio = criancaData.trialInicio.toDate ? criancaData.trialInicio.toDate() : new Date(criancaData.trialInicio)
-          const agora = new Date()
-          let diasUteis = 0
-          const cursor = new Date(inicio)
-          cursor.setHours(0, 0, 0, 0)
-          const hoje2 = new Date(agora)
-          hoje2.setHours(0, 0, 0, 0)
-          while (cursor < hoje2) {
-            const dia = cursor.getDay()
-            if (dia !== 0 && dia !== 6) diasUteis++
-            cursor.setDate(cursor.getDate() + 1)
-          }
-          if (diasUteis >= 5) { console.log(`[auto] pulando ${criancaId} — trial expirado (${diasUteis} dias)`); continue }
         }
 
         // Respeita a pausa manual do responsavel (recurso "Pausar missoes")
         if (criancaData.missoesPausadas) {
-          console.log(`[auto] pulando ${criancaId} — missoes pausadas manualmente pelo responsavel`)
+          console.log(`[auto] pulando ${refMascarada(criancaId)} — missoes pausadas manualmente pelo responsavel`)
           continue
         }
 
         // Ja pausado automaticamente por inatividade — so volta quando o responsavel reativar
         if (criancaData.autoPausadaPorInatividade) {
-          console.log(`[auto] pulando ${criancaId} — pausado por inatividade, aguardando reativacao manual`)
+          console.log(`[auto] pulando ${refMascarada(criancaId)} — pausado por inatividade, aguardando reativacao manual`)
           continue
         }
 
@@ -1651,7 +1835,7 @@ async function processarLoteAutoMissoes() {
               autoPausadaPorInatividade: true,
               autoPausadaEm: admin.firestore.FieldValue.serverTimestamp(),
             }, { merge: true })
-            console.log(`[auto] ${criancaId} pausado automaticamente — ${diasSemAtividade} dias sem completar missao`)
+            console.log(`[auto] ${refMascarada(criancaId)} pausado automaticamente — ${diasSemAtividade} dias sem completar missao`)
             continue
           }
         }
@@ -1664,7 +1848,7 @@ async function processarLoteAutoMissoes() {
 
         const qtdHoje = missoesHoje.size
         if (qtdHoje >= limiteDia) {
-          console.log(`[auto] ${criancaId} ja tem ${qtdHoje} missoes hoje`)
+          console.log(`[auto] ${refMascarada(criancaId)} ja tem ${qtdHoje} missoes hoje`)
           continue
         }
 
@@ -1676,7 +1860,7 @@ async function processarLoteAutoMissoes() {
           .get()
         const vagasPendentes = limiteDia - pendentesSnap.size
         if (vagasPendentes <= 0) {
-          console.log(`[auto] ${criancaId} ja tem ${pendentesSnap.size} missoes pendentes (limite ${limiteDia})`)
+          console.log(`[auto] ${refMascarada(criancaId)} ja tem ${pendentesSnap.size} missoes pendentes (limite ${limiteDia})`)
           continue
         }
 
@@ -1722,6 +1906,13 @@ async function processarLoteAutoMissoes() {
           const disponiveis = disciplinas.filter(d => !falharamAgora.has(d))
           const disciplina = escolherDisciplinaEquilibrada(disponiveis.length ? disponiveis : disciplinas, stats, ultimaDisciplina)
           const tema = CURRICULO[disciplina]?.[serie]?.[bimestre] || disciplina
+          // Teto global diário de IA (compartilhado com gerarMissao):
+          // estourou, para o lote — não adianta tentar as próximas.
+          if ((await tentarConsumirTetoGlobal('iaMissoes', TETO_IA_MISSOES_DIA)) === false) {
+            console.warn('[auto] teto global diario de IA atingido — encerrando lote')
+            tetoGlobalEstourado = true
+            break
+          }
           try {
             // Gera missao via Anthropic com prompt completo
             const anthropic = new Anthropic({ apiKey: ANTHROPIC_KEY.value() })
@@ -1808,7 +1999,7 @@ REGRAS: quiz com 4 opcoes. Escreva a explicacao ANTES (resolvendo passo a passo)
               const json = texto.substring(texto.indexOf('{'), texto.lastIndexOf('}') + 1)
               missao = JSON.parse(json)
             } catch {
-              console.warn(`[auto] parse falhou para ${disciplina} (${criancaId}) — stop_reason: ${msg.stop_reason}${msg.stop_reason === 'max_tokens' ? ' (resposta cortada no limite de tokens)' : ''}`)
+              console.warn(`[auto] parse falhou para ${disciplina} (${refMascarada(criancaId)}) — stop_reason: ${msg.stop_reason}${msg.stop_reason === 'max_tokens' ? ' (resposta cortada no limite de tokens)' : ''}`)
               falharamAgora.add(disciplina)
               continue
             }
@@ -1817,7 +2008,7 @@ REGRAS: quiz com 4 opcoes. Escreva a explicacao ANTES (resolvendo passo a passo)
             // antes de mostrar pra crianca (quiz, forca, textos de leitura)
             const problema = problemaDaMissao(missao, serie)
             if (problema) {
-              console.warn(`[auto] missao invalida gerada para ${disciplina} (${criancaId}) — descartada: ${problema}`)
+              console.warn(`[auto] missao invalida gerada para ${disciplina} (${refMascarada(criancaId)}) — descartada: ${problema}`)
               falharamAgora.add(disciplina)
               continue
             }
@@ -1843,14 +2034,14 @@ REGRAS: quiz com 4 opcoes. Escreva a explicacao ANTES (resolvendo passo a passo)
             stats[disciplina] = { ...(stats[disciplina] || { feitas: 0 }), ultimaEm: Date.now(), noBimestre: (stats[disciplina]?.noBimestre || 0) + 1 }
             ultimaDisciplina = disciplina
             geradasAgora++
-            console.log(`[auto] missao gerada: ${disciplina} para ${criancaId} (${geradasAgora}/${faltam}, tentativa ${tentativa + 1})`)
+            console.log(`[auto] missao gerada: ${disciplina} para ${refMascarada(criancaId)} (${geradasAgora}/${faltam}, tentativa ${tentativa + 1})`)
           } catch (err) {
-            console.error(`[auto] erro gerando ${disciplina}:`, err.message)
+            console.error(`[auto] erro gerando ${disciplina}:`, String(err.message || '').split(criancaId).join(refMascarada(criancaId)))
             falharamAgora.add(disciplina)
           }
         }
       } catch (err) {
-        console.error('[auto] erro no responsavel', respDoc.id, err.message)
+        console.error('[auto] erro no responsavel', refMascarada(respDoc.id), err.message)
       }
     }
 }
@@ -1881,107 +2072,98 @@ exports.autoGerarMissoes = onSchedule(
 
 
 // ═══════════════════════════════════════════════════════════════════════
-// verificarTrialExpirado — roda todo dia meia-noite, marca trial expirado
+// verificarTrialExpirado — roda todo dia meia-noite (SP)
+// Um passe só, na ordem cartão → Pix → trial, para um vencimento nunca
+// derrubar outro plano vigente: expiração de Pix NÃO derruba cartão
+// ativo, e trial vencido NÃO derruba Pix/cartão pagos. A régua de
+// validade é planoValido/cartaoAtivo/pixValido (plano.js).
 // ═══════════════════════════════════════════════════════════════════════
 exports.verificarTrialExpirado = onSchedule(
   { schedule: '0 0 * * *', timeZone: 'America/Sao_Paulo', region: 'us-central1', timeoutSeconds: 300 },
   async () => {
     const agora = new Date()
     let expirados = 0
+    const snap = await db.collection('criancas').get()
 
-    // 1. Verifica trials gratuitos
-    const snapTrial = await db.collection('criancas')
-      .get()
-
-    for (const doc of snapTrial.docs) {
+    for (const doc of snap.docs) {
       try {
         const dados = doc.data()
-        if (dados.plano === 'expirado') continue
-        if (dados.assinaturaAtiva === true) continue
-        if (!dados.trialInicio) {
-          await db.collection('criancas').doc(doc.id).set({
-            trialInicio: admin.firestore.FieldValue.serverTimestamp(),
-            atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
-          }, { merge: true })
-          console.log(`[trial] iniciado retroativamente: ${doc.id}`)
+        const ref = refMascarada(doc.id)
+        const gravar = (campos) => doc.ref.set({
+          ...campos,
+          atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+        }, { merge: true })
+
+        // 1. Cartão ativo: nada aqui pode derrubá-lo. Só limpa Pix
+        // vencido que tenha ficado marcado junto.
+        if (cartaoAtivo(dados)) {
+          if (dados.plano === 'pix' && !pixValido(dados, agora)) {
+            await gravar({ plano: 'assinatura', pixStatus: 'expirado', pixDiasRestantes: 0 })
+            console.log(`[verificar] pix vencido limpo, cartao mantido: ${ref}`)
+          }
           continue
         }
 
-        const inicio = dados.trialInicio.toDate
+        // 2. Pix pago: expira em 30 dias da confirmação.
+        if (dados.plano === 'pix' && dados.pixStatus === 'pago') {
+          const inicio = dados.assinaturaInicio?.toDate
+            ? dados.assinaturaInicio.toDate()
+            : new Date(dados.assinaturaInicio)
+          if (Number.isNaN(inicio.getTime())) continue
+          const diasRestantes = 30 - Math.floor((agora - inicio) / (24 * 60 * 60 * 1000))
+          if (diasRestantes <= 0) {
+            await gravar({
+              assinaturaAtiva: false,
+              plano: 'pix_expirado',
+              pixStatus: 'expirado',
+              pixDiasRestantes: 0,
+              pixExpiradoEm: admin.firestore.FieldValue.serverTimestamp(),
+            })
+            expirados++
+            console.log(`[pix] expirado: ${ref}`)
+          } else {
+            await gravar({
+              pixDiasRestantes: diasRestantes,
+              ...(diasRestantes <= 5 ? { pixAvisoEnviado: true } : {}),
+            })
+          }
+          continue
+        }
+
+        // 3. Sem plano pago: trial de 5 dias úteis. Cancelado/
+        // reembolsado/expirado não ressuscita; só garante que um
+        // assinaturaAtiva residual não fique ligado sem plano válido.
+        if (['expirado', 'pix_expirado'].includes(dados.plano) ||
+            ['cancelled', 'paused'].includes(dados.assinaturaStatus) ||
+            ['refunded', 'charged_back'].includes(dados.pixStatus)) {
+          if (dados.assinaturaAtiva === true) {
+            await gravar({ assinaturaAtiva: false, plano: 'expirado' })
+          }
+          continue
+        }
+
+        // Trial conta de trialInicio ou, sem ele, da criação do perfil
+        // (mesma régua de planoValido). Nunca "iniciar retroativamente"
+        // com a data de hoje: isso daria 5 dias novos a perfil antigo.
+        let trialInicio = dados.trialInicio?.toDate
           ? dados.trialInicio.toDate()
-          : new Date(dados.trialInicio)
-
-        let diasUteis = 0
-        const cursor = new Date(inicio)
-        cursor.setHours(0, 0, 0, 0)
-        const hoje = new Date(agora)
-        hoje.setHours(0, 0, 0, 0)
-
-        while (cursor < hoje) {
-          const dia = cursor.getDay()
-          if (dia !== 0 && dia !== 6) diasUteis++
-          cursor.setDate(cursor.getDate() + 1)
+          : dados.trialInicio ? new Date(dados.trialInicio) : null
+        if (!trialInicio || Number.isNaN(trialInicio.getTime())) {
+          trialInicio = dados.criadoEm?.toDate ? dados.criadoEm.toDate() : agora
+          await gravar({ trialInicio: admin.firestore.Timestamp.fromDate(trialInicio) })
         }
 
-        if (diasUteis >= 5) {
-          await db.collection('criancas').doc(doc.id).set({
+        if (diasUteisTrial(trialInicio, agora) >= 5) {
+          await gravar({
             plano: 'expirado',
-            trialExpiradoEm: admin.firestore.FieldValue.serverTimestamp(),
-            atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
-          }, { merge: true })
-          expirados++
-          console.log(`[trial] expirado: ${doc.id}`)
-        } else {
-          console.log(`[trial] ativo: ${doc.id} — ${5 - diasUteis} restantes`)
-        }
-      } catch (err) {
-        console.error('[trial] erro:', doc.id, err.message)
-      }
-    }
-
-    // 2. Verifica assinantes PIX — expira em 30 dias
-    const snapPix = await db.collection('criancas')
-      .where('assinaturaAtiva', '==', true)
-      .get()
-
-    for (const doc of snapPix.docs) {
-      try {
-        const dados = doc.data()
-        if (!dados.pixPaymentId) continue
-        if (!dados.assinaturaInicio) continue
-
-        const inicio = dados.assinaturaInicio.toDate
-          ? dados.assinaturaInicio.toDate()
-          : new Date(dados.assinaturaInicio)
-
-        const diffDias = Math.floor((agora - inicio) / (1000 * 60 * 60 * 24))
-        const diasRestantes = 30 - diffDias
-
-        if (diasRestantes <= 0) {
-          await db.collection('criancas').doc(doc.id).set({
             assinaturaAtiva: false,
-            plano: 'pix_expirado',
-            pixExpiradoEm: admin.firestore.FieldValue.serverTimestamp(),
-            atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
-          }, { merge: true })
+            trialExpiradoEm: admin.firestore.FieldValue.serverTimestamp(),
+          })
           expirados++
-          console.log(`[pix] expirado: ${doc.id}`)
-        } else if (diasRestantes <= 5) {
-          await db.collection('criancas').doc(doc.id).set({
-            pixDiasRestantes: diasRestantes,
-            pixAvisoEnviado: true,
-            atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
-          }, { merge: true })
-          console.log(`[pix] aviso: ${doc.id} — ${diasRestantes} dias restantes`)
-        } else {
-          await db.collection('criancas').doc(doc.id).set({
-            pixDiasRestantes: diasRestantes,
-            atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
-          }, { merge: true })
-          console.log(`[pix] ativo: ${doc.id} — ${diasRestantes} dias restantes`)
+          console.log(`[trial] expirado: ${ref}`)
         }
       } catch (err) {
-        console.error('[pix] erro:', doc.id, err.message)
+        console.error('[verificar] erro:', refMascarada(doc.id), String(err.message || '').split(doc.id).join(refMascarada(doc.id)))
       }
     }
 
@@ -2005,6 +2187,8 @@ exports.gerarArquivoSecreto = onCall(
     const tituloMissao = tituloBruto.slice(0, 160)
     await exigirCriancaComPlano(request, codigoAcesso)
     await consumirRateLimit('gerarArquivoSecreto', request.auth.uid, 10)
+    await consumirRateLimitCrianca('gerarArquivoSecretoCrianca', codigoAcesso, 10)
+    await consumirTetoGlobal('iaGeral', TETO_IA_GERAL_DIA)
 
     const nomeDisc = { historia: 'Historia', geografia: 'Geografia', matematica: 'Matematica', ciencias: 'Ciencias', portugues: 'Portugues' }[disciplina] || disciplina
     const topicosTexto = Array.isArray(topicos) && topicos.length > 0 ? topicos.filter(t => typeof t === 'string').slice(0, 3).map(t => t.slice(0, 80)).join(', ') : tituloMissao

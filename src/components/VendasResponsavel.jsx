@@ -56,7 +56,7 @@ const PERGUNTAS = [
   ["Funciona no celular?", "Sim. Funciona no navegador de qualquer celular, tablet ou computador, e pode ser instalado como aplicativo — sem loja."],
   ["Tenho mais de um filho. E agora?", `Fale com a gente pelo e-mail ${CONTATO_EMAIL} que montamos o acesso para os seus filhos.`],
   ["Como cancelo?", "Quando quiser, sem fidelidade e sem multa. No Pix o acesso vale 30 dias e você renova se quiser."],
-  ["Como funciona a garantia?", "Se seu filho fizer as 3 missões diárias em todos os dias úteis e, em 30 dias, você não notar evolução, devolvemos seu dinheiro."],
+  ["Como funciona a garantia?", "Se seu filho fizer as 3 missões diárias em todos os dias úteis dos primeiros 30 dias após o primeiro pagamento e você não notar evolução, peça o reembolso em até 7 dias após o fim desse período: devolvemos o valor pago em até 10 dias úteis, pelo mesmo meio de pagamento. Condições completas nos Termos de Uso."],
 ];
 
 const EM_BREVE = [
@@ -115,13 +115,21 @@ export default function VendasResponsavel({ tema, onComecar, onDemo }) {
       {/* Preço + garantia */}
       <Secao titulo="Plano" p={p}>
         <div style={{ textAlign: "center" }}>
-          <p style={{ margin: 0, fontSize: "0.8rem", color: p.sub }}>Depois de 5 dias grátis, só</p>
+          <p style={{ margin: 0, fontSize: "0.8rem", color: p.sub }}>Depois de 5 dias úteis grátis, só</p>
           <p style={{ margin: "2px 0", fontSize: "2.2rem", fontWeight: 900, color: p.texto, fontFamily: "'Fredoka', sans-serif" }}>
             R$ 20<span style={{ fontSize: "1rem", color: p.sub }}>/mês</span>
           </p>
           <p style={{ margin: "0 0 10px", fontSize: "0.8rem", color: p.sub }}>Menos de R$ 1 por dia · Cartão ou Pix · Sem fidelidade</p>
           <div style={{ background: "#FFD70018", border: "1.5px solid #FFD70066", borderRadius: 12, padding: "8px 10px", fontSize: "0.78rem", color: p.texto, lineHeight: 1.5 }}>
-            🛡️ <strong>Resultado garantido</strong> ou seu dinheiro de volta em 30 dias.
+            🛡️ <strong>Garantia de 30 dias:</strong> se seu filho fizer as 3
+            missões diárias em todos os dias úteis dos primeiros 30 dias após
+            o primeiro pagamento e você não notar evolução, peça o reembolso
+            em até 7 dias após o fim desse período e devolvemos o valor pago
+            em até 10 dias úteis.{" "}
+            <a href="/termos" style={{ color: "inherit", fontWeight: 800 }}>
+              Condições nos Termos de Uso
+            </a>
+            .
           </div>
         </div>
       </Secao>
@@ -131,7 +139,7 @@ export default function VendasResponsavel({ tema, onComecar, onDemo }) {
         <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
           <span style={{ fontSize: "2rem" }}>👩‍🏫</span>
           <p style={{ margin: 0, fontSize: "0.82rem", color: p.texto, lineHeight: 1.5 }}>
-            As missões são <strong>revisadas por uma pedagoga pós-graduada</strong>.
+            As missões são <strong>revisadas por uma pedagoga pós-graduada e um professor</strong>.
           </p>
         </div>
       </Secao>
@@ -168,7 +176,7 @@ export default function VendasResponsavel({ tema, onComecar, onDemo }) {
             <span style={{ fontSize: "1.2rem", flexShrink: 0 }}>{ic}</span>
             <div>
               <p style={{ margin: "0 0 2px", fontSize: "0.82rem", fontWeight: 800, color: p.texto }}>
-                {t} <span style={{ fontSize: "0.62rem", fontWeight: 800, color: "#F5A623", background: "#F5A62322", borderRadius: 6, padding: "1px 6px" }}>EM BREVE</span>
+                {t} <span style={{ display: "inline-block", marginLeft: 6, whiteSpace: "nowrap", verticalAlign: "middle", fontSize: "0.62rem", fontWeight: 800, color: "#F5A623", background: "#F5A62322", borderRadius: 6, padding: "1px 6px" }}>EM BREVE</span>
               </p>
               <p style={{ margin: 0, fontSize: "0.74rem", color: p.sub, lineHeight: 1.4 }}>{d}</p>
             </div>
@@ -184,7 +192,7 @@ export default function VendasResponsavel({ tema, onComecar, onDemo }) {
           color: "#fff", fontWeight: 900, fontSize: "1rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", boxShadow: `0 6px 24px ${p.azul}40`,
         }}
       >
-        Começar 5 dias grátis →
+        Começar 5 dias úteis grátis →
       </button>
       <p style={{ margin: "0 0 70px", fontSize: "0.74rem", color: p.sub, textAlign: "center" }}>
         Dúvidas? {CONTATO_EMAIL}

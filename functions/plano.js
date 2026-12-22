@@ -3,13 +3,18 @@
 // 'pix_expirado' e plano ausente, ou seja, acesso eterno sem pagar.
 // Agora só é válido quem prova uma destas três coisas:
 //   1. assinatura de cartão ativa (webhook grava assinaturaAtiva +
-//      assinaturaStatus 'ativa' + mpPreapprovalId);
+//      assinaturaStatus 'ativa'; o mpPreapprovalId NÃO fica mais no
+//      documento da criança — vai para o doc do responsável/registros
+//      do servidor, pois o código da criança lê esse documento);
 //   2. Pix pago dentro dos 30 dias (plano 'pix', pixStatus 'pago',
 //      assinaturaInicio recente);
 //   3. trial de 5 dias úteis a partir de trialInicio (mesma contagem
 //      do cliente em verificarTrial e do job verificarTrialExpirado).
 // `assinaturaAtiva: true` sozinho NÃO basta: era o campo que um cliente
-// conseguia forjar na criação do documento (item B1).
+// conseguia forjar na criação do documento (item B1). Os campos de plano
+// (assinaturaAtiva/assinaturaStatus/plano/pixStatus) são escritos só
+// pelo servidor (rules bloqueiam o cliente); IDs de pagamento e PIN
+// saíram do documento da criança, então o plano não pode depender deles.
 
 function paraData(valor) {
   if (!valor) return null
@@ -40,29 +45,36 @@ function diasUteisTrial(inicio, agora) {
   return passados
 }
 
+// Cartão ativo: só campos de plano da criança (IDs ficam fora dela).
+function cartaoAtivo(dados) {
+  return !!dados && dados.assinaturaAtiva === true && dados.assinaturaStatus === 'ativa'
+}
+
+// Pix pago e dentro dos 30 dias a partir da confirmação.
+function pixValido(dados, agora = new Date()) {
+  if (!dados || dados.plano !== 'pix' || dados.pixStatus !== 'pago') return false
+  const inicio = paraData(dados.assinaturaInicio)
+  if (!inicio) return false
+  const diffMs = agora.getTime() - inicio.getTime()
+  return diffMs >= 0 && diffMs < 30 * 24 * 60 * 60 * 1000
+}
+
 function planoValido(dados, agora = new Date()) {
   if (!dados || typeof dados !== 'object') return false
 
   // 1. Cartão: assinatura recorrente autorizada no Mercado Pago.
-  if (
-    dados.assinaturaAtiva === true &&
-    dados.assinaturaStatus === 'ativa' &&
-    typeof dados.mpPreapprovalId === 'string' &&
-    dados.mpPreapprovalId.length > 0
-  ) {
-    return true
-  }
+  if (cartaoAtivo(dados)) return true
 
   // 2. Pix: pago e dentro dos 30 dias a partir da confirmação.
-  if (dados.plano === 'pix' && dados.pixStatus === 'pago') {
-    const inicio = paraData(dados.assinaturaInicio)
-    if (!inicio) return false
-    const diffMs = agora.getTime() - inicio.getTime()
-    return diffMs >= 0 && diffMs < 30 * 24 * 60 * 60 * 1000
-  }
+  if (pixValido(dados, agora)) return true
+  // Pix marcado como pago mas vencido não volta a valer pelo trial.
+  if (dados.plano === 'pix' && dados.pixStatus === 'pago') return false
 
   // Plano marcado como expirado nunca volta a valer pelo trial.
   if (dados.plano === 'expirado' || dados.plano === 'pix_expirado') return false
+  // Cancelamento/reembolso registrado também não ressuscita pelo trial.
+  if (['cancelled', 'paused'].includes(dados.assinaturaStatus)) return false
+  if (['refunded', 'charged_back'].includes(dados.pixStatus)) return false
 
   // 3. Trial: 5 dias úteis a partir de trialInicio (carimbado no primeiro
   // acesso da criança). Sem trialInicio, vale a data de criação do perfil
@@ -74,4 +86,4 @@ function planoValido(dados, agora = new Date()) {
   return diasUteisTrial(trialInicio, agora) < 5
 }
 
-module.exports = { planoValido, diasUteisTrial }
+module.exports = { planoValido, diasUteisTrial, cartaoAtivo, pixValido }

@@ -1,0 +1,201 @@
+// Lógica pura do webhook do Mercado Pago (auditoria pós-publicação
+// 22/12/2026): assinatura x-signature, vínculo pagamento/preapproval ↔
+// criança e idempotência/anti-replay. Sem Firestore aqui — o index.js
+// busca os documentos, chama estas funções dentro de uma transação e
+// grava o resultado junto com o registro em `pagamentosProcessados`.
+const crypto = require('crypto')
+const { cartaoAtivo, pixValido } = require('./plano')
+
+const VALOR_PLANO = 20
+const MOEDA_PLANO = 'BRL'
+
+// Referência irreversível para logs: o código da criança é credencial
+// de acesso e nunca pode aparecer em console.* (só este hash curto).
+function refMascarada(valor) {
+  return '#' + crypto.createHash('sha256').update(String(valor || '')).digest('hex').slice(0, 8)
+}
+const hashCodigo = (codigo) =>
+  crypto.createHash('sha256').update(String(codigo || '').trim()).digest('hex')
+
+// ── Assinatura do webhook (documentação MP) ───────────────────────────
+// Header x-signature: "ts=<timestamp>,v1=<hmac hex>"
+// Manifest assinado:  id:<data.id>;request-id:<x-request-id>;ts:<ts>;
+// HMAC-SHA256 com a chave secreta do webhook (painel MP → Webhooks).
+// Se o data.id for alfanumérico, o MP assina em minúsculas.
+function montarManifestMP({ dataId, xRequestId, ts }) {
+  return `id:${String(dataId).toLowerCase()};request-id:${xRequestId};ts:${ts};`
+}
+
+function validarAssinaturaWebhookMP({ secret, xSignature, xRequestId, dataId }) {
+  // Fail-closed: sem secret configurado, nenhum webhook é aceito.
+  if (!secret || typeof secret !== 'string' || !secret.trim()) return false
+  if (!xSignature || typeof xSignature !== 'string') return false
+  if (!xRequestId || typeof xRequestId !== 'string') return false
+  if (dataId === undefined || dataId === null || String(dataId) === '') return false
+
+  let ts = null
+  let v1 = null
+  for (const parte of xSignature.split(',')) {
+    const [chave, ...resto] = parte.split('=')
+    const valor = resto.join('=').trim()
+    if (chave.trim() === 'ts') ts = valor
+    if (chave.trim() === 'v1') v1 = valor
+  }
+  if (!ts || !v1 || !/^[0-9a-fA-F]+$/.test(v1)) return false
+
+  const esperado = crypto
+    .createHmac('sha256', secret.trim())
+    .update(montarManifestMP({ dataId, xRequestId, ts }))
+    .digest('hex')
+  const a = Buffer.from(esperado, 'hex')
+  const b = Buffer.from(v1.toLowerCase(), 'hex')
+  return a.length === b.length && crypto.timingSafeEqual(a, b)
+}
+
+const mesmoId = (a, b) =>
+  a !== undefined && a !== null && b !== undefined && b !== null && String(a) === String(b)
+
+const valorMoedaOk = (valor, moeda) =>
+  Number(valor) === VALOR_PLANO && moeda === MOEDA_PLANO
+
+// ── Decisão: pagamento avulso (Pix) ───────────────────────────────────
+// Entradas já conferidas na API do MP pelo index.js (nunca confiar no
+// corpo da notificação). `vinculado` = o ID consta como checkout
+// pendente criado por nós para esta criança, ou como ID atual/legado
+// gravado (criança legada ou doc do responsável). `statusProcessado`
+// é o último status já aplicado deste payment id (idempotência).
+// Retorna { acao, motivo, camposCrianca?, idAtualPix? }.
+function decidirPagamento({ pagamento, dadosCrianca, idAtualPix, vinculado, statusProcessado, agora = new Date() }) {
+  const status = pagamento?.status
+  const id = pagamento?.id
+
+  // Anti-replay: o mesmo payment id com o mesmo status já foi aplicado.
+  // Reenviar a confirmação de um Pix aprovado antigo NÃO reinicia os
+  // 30 dias; reenviar um reembolso antigo NÃO derruba plano novo.
+  if (statusProcessado && statusProcessado === status) {
+    return { acao: 'ignorar', motivo: 'ja_processado' }
+  }
+  if (!vinculado) return { acao: 'ignorar', motivo: 'sem_vinculo' }
+
+  const ehPix = pagamento.payment_method_id === 'pix' ||
+    pagamento.payment_type_id === 'bank_transfer'
+
+  if (status === 'approved') {
+    // Cobrança recorrente de cartão também gera "payment": não é Pix
+    // e não pode virar plano Pix (quem ativa cartão é o preapproval).
+    if (!ehPix) return { acao: 'ignorar', motivo: 'nao_e_pix' }
+    if (!valorMoedaOk(pagamento.transaction_amount, pagamento.currency_id)) {
+      return { acao: 'ignorar', motivo: 'valor_moeda_divergente' }
+    }
+    return {
+      acao: 'ativar_pix',
+      motivo: 'pix_aprovado',
+      idAtualPix: id,
+      camposCrianca: {
+        assinaturaAtiva: true,
+        plano: 'pix',
+        pixStatus: 'pago',
+        assinaturaInicio: agora,
+        pixDiasRestantes: 30,
+        pixExpiraEm: new Date(agora.getTime() + 30 * 24 * 60 * 60 * 1000),
+      },
+    }
+  }
+
+  if (['refunded', 'charged_back', 'cancelled'].includes(status)) {
+    // Só derruba se este pagamento é o Pix ATUAL da criança. Reembolso/
+    // cancelamento de Pix antigo (já substituído) ou de checkout que
+    // nunca ativou não toca no plano vigente (ex.: cartão ativo).
+    if (!mesmoId(id, idAtualPix)) {
+      return { acao: 'registrar', motivo: 'pagamento_nao_atual' }
+    }
+    const temCartao = cartaoAtivo(dadosCrianca)
+    return {
+      acao: 'derrubar_pix',
+      motivo: `pix_${status}`,
+      idAtualPix: null,
+      camposCrianca: {
+        pixStatus: status,
+        pixDiasRestantes: 0,
+        // Reembolso do Pix não derruba assinatura de cartão ativa.
+        assinaturaAtiva: temCartao,
+        plano: temCartao ? 'assinatura' : 'expirado',
+      },
+    }
+  }
+
+  // pending/in_process/rejected/expired de checkout que não ativou:
+  // só registra. Em especial, NUNCA sobrescrever pixStatus 'pago' de
+  // um plano vigente por causa de um checkout novo abandonado.
+  return { acao: 'registrar', motivo: `status_${status || 'desconhecido'}` }
+}
+
+// ── Decisão: assinatura recorrente (preapproval / cartão) ─────────────
+function decidirPreapproval({ assinatura, dadosCrianca, idAtualPreapproval, vinculado, statusProcessado, agora = new Date() }) {
+  const status = assinatura?.status
+  const id = assinatura?.id
+
+  if (statusProcessado && statusProcessado === status) {
+    return { acao: 'ignorar', motivo: 'ja_processado' }
+  }
+  if (!vinculado) return { acao: 'ignorar', motivo: 'sem_vinculo' }
+
+  if (status === 'authorized') {
+    // Só ativa com valor/moeda exatos do plano, presentes na resposta.
+    const valor = assinatura.auto_recurring?.transaction_amount
+    const moeda = assinatura.auto_recurring?.currency_id
+    if (!valorMoedaOk(valor, moeda)) {
+      return { acao: 'ignorar', motivo: 'valor_moeda_divergente' }
+    }
+    // Já há outro cartão ativo: checkout duplicado autorizado depois
+    // não troca a assinatura vigente (nem reinicia datas).
+    if (cartaoAtivo(dadosCrianca) && idAtualPreapproval && !mesmoId(id, idAtualPreapproval)) {
+      return { acao: 'registrar', motivo: 'cartao_ja_ativo' }
+    }
+    const temPix = pixValido(dadosCrianca, agora)
+    const camposCrianca = {
+      assinaturaAtiva: true,
+      assinaturaStatus: 'ativa',
+      assinaturaCartaoInicio: agora,
+      // Pix vigente mantém plano/início próprios (expiração do Pix é
+      // contada de assinaturaInicio); sem Pix, marca plano de cartão.
+      plano: temPix ? 'pix' : 'assinatura',
+    }
+    if (!temPix) camposCrianca.assinaturaInicio = agora
+    return { acao: 'ativar_cartao', motivo: 'preapproval_authorized', idAtualPreapproval: id, camposCrianca }
+  }
+
+  if (status === 'cancelled' || status === 'paused') {
+    // Replay de assinatura antiga cancelada não derruba a atual:
+    // só derruba se este preapproval é o vigente da criança.
+    if (!mesmoId(id, idAtualPreapproval)) {
+      return { acao: 'registrar', motivo: 'preapproval_nao_atual' }
+    }
+    const temPix = pixValido(dadosCrianca, agora)
+    return {
+      acao: 'derrubar_cartao',
+      motivo: `preapproval_${status}`,
+      idAtualPreapproval: status === 'cancelled' ? null : id,
+      camposCrianca: {
+        assinaturaStatus: status,
+        // Cancelar o cartão não derruba Pix ainda dentro dos 30 dias.
+        assinaturaAtiva: temPix,
+        plano: temPix ? 'pix' : 'expirado',
+      },
+    }
+  }
+
+  // pending etc.: checkout aberto não mexe no plano ativo.
+  return { acao: 'registrar', motivo: `status_${status || 'desconhecido'}` }
+}
+
+module.exports = {
+  VALOR_PLANO,
+  MOEDA_PLANO,
+  refMascarada,
+  hashCodigo,
+  montarManifestMP,
+  validarAssinaturaWebhookMP,
+  decidirPagamento,
+  decidirPreapproval,
+}

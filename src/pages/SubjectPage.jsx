@@ -5,6 +5,7 @@ import { useParams, useNavigate } from "react-router-dom";
 import { useTema } from "../context/ThemeContext";
 import { disciplinas } from "../utils/content";
 import BottomNav from "../components/BottomNav";
+import EsperaMissao from "../components/EsperaMissao";
 import AudioLesson from "../components/AudioLesson";
 import OlloAssistant from "../components/OlloAssistant";
 import {
@@ -1904,44 +1905,48 @@ export default function SubjectPage() {
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
+          padding: "24px 0",
           fontFamily: "'Nunito', sans-serif",
         }}
       >
-        <div style={{ textAlign: "center", padding: "0 24px" }}>
-          <div
-            style={{
-              fontSize: "2.5rem",
-              marginBottom: 14,
-              animation: "girar 2s linear infinite",
-            }}
-          >
-            {gerandoAuto ? "🧠" : disciplinaBase?.icone || "📚"}
-          </div>
-          <p
-            style={{
-              color: c.textoSub,
-              fontWeight: 700,
-              fontSize: "0.95rem",
-              margin: "0 0 8px",
-            }}
-          >
-            {gerandoAuto ? "Preparando sua missão..." : "Carregando..."}
-          </p>
-          {gerandoAuto && (
-            <p
+        {gerandoAuto ? (
+          <EsperaMissao
+            c={c}
+            icone={disciplinaBase?.icone || "🧠"}
+            subtitulo={`A IA está criando uma missão especial de ${disciplinaBase?.label || "estudos"} para você ✨ Pode levar um pouquinho — não feche esta tela.`}
+          />
+        ) : (
+          <div style={{ textAlign: "center", padding: "0 24px" }}>
+            <div
+              aria-hidden="true"
               style={{
-                color: c.textoSub,
-                fontSize: "0.78rem",
-                margin: 0,
-                lineHeight: 1.5,
+                fontSize: "2.5rem",
+                marginBottom: 14,
+                animation: "esperaFlutuar 2.6s ease-in-out infinite",
               }}
             >
-              A IA está criando uma missão especial de {disciplinaBase?.label}{" "}
-              para você ✨
+              {disciplinaBase?.icone || "📚"}
+            </div>
+            <p
+              role="status"
+              aria-live="polite"
+              style={{
+                color: c.textoSub,
+                fontWeight: 700,
+                fontSize: "0.95rem",
+                margin: 0,
+              }}
+            >
+              Carregando...
             </p>
-          )}
-        </div>
-        <style>{`@keyframes girar{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}`}</style>
+            <style>{`
+              @keyframes esperaFlutuar { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-7px); } }
+              @media (prefers-reduced-motion: reduce) {
+                * { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
+              }
+            `}</style>
+          </div>
+        )}
       </div>
     );
   }

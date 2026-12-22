@@ -206,7 +206,9 @@ export default function CodigoPage() {
       .match(/[A-Z]{2,12}-(?:CORAJOSO|CAMPEAO|BRILHANTE|VALENTE|GENIO|ESTRELA|FERA|HEROI|VELOZ|MESTRE)-[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{6}$/);
     const cod = personalizado ? personalizado[0] : bruto.toLowerCase().split("-").pop();
     if (cod.length < 6) {
-      setErro("Digite o código que seu responsável enviou.");
+      setErro(
+        "Digite o código completo que seu responsável enviou, no formato NOME-PALAVRA-XXXXXX.",
+      );
       return;
     }
     setErro("");
@@ -217,14 +219,18 @@ export default function CodigoPage() {
 
       const crianca = await getCrianca(cod);
       if (!crianca) {
-        setErro("Código não encontrado. Verifique com seu responsável.");
+        setErro(
+          "Código não encontrado ou inválido. Confira se digitou igual ao código que seu responsável enviou, sem espaços. Se continuar dando erro, peça um novo código ao seu responsável.",
+        );
         return;
       }
       localStorage.setItem("eduplay_codigo_acesso", cod);
       localStorage.setItem("eduplay_player_name", crianca.nome || "Agente");
       navigate("/");
     } catch {
-      setErro("Erro ao buscar o código. Tente novamente.");
+      setErro(
+        "Não conseguimos verificar o código agora — pode ser a conexão com a internet. Confira a conexão e tente novamente em alguns instantes. Se o problema continuar, peça ajuda ao seu responsável.",
+      );
     } finally {
       setCarregando(false);
     }
@@ -338,7 +344,7 @@ export default function CodigoPage() {
         >
           <input
             type="text"
-            placeholder="Ex: ENZO-CORAJOSO-7K9P4M"
+            placeholder="Ex: NOME-PALAVRA-XXXXXX"
             value={codigo}
             onChange={(ev) => {
               setCodigo(ev.target.value.toUpperCase());
@@ -364,6 +370,8 @@ export default function CodigoPage() {
           />
           {erro && (
             <div
+              role="alert"
+              aria-live="polite"
               style={{
                 background: "#EF444415",
                 border: "1.5px solid #EF444440",
@@ -447,8 +455,8 @@ export default function CodigoPage() {
               lineHeight: 1.5,
             }}
           >
-            Experimente grátis! Jogue 1 missão de cada disciplina e veja como o
-            EduPlay funciona. 🌱
+            Experimente grátis! Jogue 1 missão gratuita em uma das 5
+            disciplinas e veja como o EduPlay funciona. 🌱
           </p>
           <button
             onClick={() => navigate("/demo")}
