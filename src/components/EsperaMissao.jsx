@@ -1,33 +1,34 @@
 import { useEffect, useState } from "react";
 
 // Tela de espera da geração de missão (demo e missão da criança).
-// Animação leve só com CSS, mensagens rotativas encorajadoras e
+// Animação leve só com CSS, mensagens rotativas de pesquisa e elaboração e
 // progresso indeterminado honesto: mostra atividade sem prometer
 // tempo exato nem porcentagem falsa. Respeita prefers-reduced-motion.
 
 const FRASES = [
-  "Preparando sua missão especial...",
-  "Escolhendo um assunto bem legal para você...",
-  "Criando os desafios e as perguntas...",
-  "Montando a leitura e as atividades...",
-  "Caprichando nos detalhes da missão...",
-  "Revisando tudo antes de entregar...",
-  "Quase lá — obrigado pela paciência! 💚",
+  "Pesquisando o conteúdo do seu ano...",
+  "Analisando o tema da missão...",
+  "Escolhendo as melhores perguntas...",
+  "Montando desafios no nível certo para você...",
+  "Elaborando a leitura e as atividades...",
+  "Conferindo as respostas e o gabarito...",
+  "Organizando a missão passo a passo...",
+  "Revisão final: quase pronta para começar!",
 ];
 
 const DICAS = [
-  "💡 Dica de agente: ler a pergunta com calma já é metade da resposta.",
-  "🌟 Você sabia? Errar faz parte — é assim que o cérebro aprende.",
-  "🧠 Respire fundo: missão boa é missão feita sem pressa.",
-  "🚀 Cada missão concluída te deixa mais perto da próxima conquista.",
-  "📚 Preste atenção nas palavras-chave do enunciado.",
-  "💪 Você consegue! Um passo de cada vez.",
+  "🔎 Investigação em andamento: cada pergunta é montada para o seu ano.",
+  "🧩 Os desafios seguem uma ordem: do mais simples ao mais difícil.",
+  "📐 As respostas são conferidas antes de a missão ser entregue.",
+  "🎯 Meta da missão: acertar pelo menos 60% para avançar.",
+  "📚 Leia o enunciado inteiro antes de responder — detalhe muda tudo.",
+  "⚡ Pontos e estrelas esperam no fim da missão. Prepare-se!",
 ];
 
 export default function EsperaMissao({
   c,
   titulo = "Preparando sua missão...",
-  subtitulo = "A IA está criando sua missão do zero. Pode levar um pouquinho — não feche esta tela, sua missão aparece aqui assim que ficar pronta.",
+  subtitulo = "Estamos pesquisando e elaborando sua missão agora. Não feche esta tela — ela aparece aqui assim que ficar pronta.",
   icone = "🧠",
 }) {
   const [fraseIdx, setFraseIdx] = useState(0);
