@@ -66,64 +66,36 @@ service cloud.firestore {
     // cliente; uidMigradoDe/migradoEm/id/ultimoResumo* só entram na criação
     // (migração de uid em migrarResponsavel copia o doc antigo inteiro,
     // inclusive os campos que o servidor grava: ultimoResumoChave/Em).
-    function responsavelCampoValido(d, campo) {
-      return campo in [
-          'email', 'nomeResponsavel', 'photoURL', 'aceitouTermos', 'aceitouECA',
-          'plano', 'status', 'emailMarketing', 'serie', 'tempoEstudo',
-          'limiteMissoes', 'autoMissoes', 'premio', 'premioImagemUrl',
-          'resumoFrequencia', 'uidMigradoDe', 'id', 'ultimoResumoChave',
-          'migradoEm', 'ultimoResumoEm', 'desativadoEm', 'reativadoEm',
-          'atualizadoEm'
-        ] &&
-        (campo != 'email' || (textoEntre(d.email, 3, 254) &&
-          'email' in request.auth.token && d.email == request.auth.token.email)) &&
-        (campo != 'nomeResponsavel' || textoEntre(d.nomeResponsavel, 1, 120)) &&
-        (campo != 'photoURL' || texto(d.photoURL, 2048)) &&
-        (campo != 'aceitouTermos' || d.aceitouTermos == true) &&
-        (campo != 'aceitouECA' || d.aceitouECA == true) &&
-        (campo != 'plano' || d.plano == 'trial') &&
-        (campo != 'status' || d.status in ['ativo', 'inativo']) &&
-        (campo != 'emailMarketing' || d.emailMarketing is bool) &&
-        (campo != 'serie' || serieValida(d.serie)) &&
-        (campo != 'tempoEstudo' || inteiroEntre(d.tempoEstudo, 30, 120)) &&
-        (campo != 'limiteMissoes' || inteiroEntre(d.limiteMissoes, 3, 7)) &&
-        (campo != 'autoMissoes' || d.autoMissoes is bool) &&
-        (campo != 'premio' || texto(d.premio, 500)) &&
-        (campo != 'premioImagemUrl' ||
-          d.premioImagemUrl == null || texto(d.premioImagemUrl, 2048)) &&
-        (campo != 'resumoFrequencia' ||
-          d.resumoFrequencia in ['diario', 'semanal', 'mensal', 'desligado']) &&
-        (campo != 'uidMigradoDe' || textoEntre(d.uidMigradoDe, 1, 128)) &&
-        (campo != 'id' || textoEntre(d.id, 1, 128)) &&
-        (campo != 'ultimoResumoChave' || texto(d.ultimoResumoChave, 32)) &&
-        (!(campo in ['migradoEm', 'ultimoResumoEm', 'desativadoEm',
-                     'reativadoEm', 'atualizadoEm']) ||
-          d[campo] is timestamp);
-    }
+    // Validação campo a campo numa função só (sem chamar uma função de
+    // 23 cláusulas para cada campo presente): a criação legítima, com
+    // 8 campos, estourava o limite de expressões das rules e era negada.
     function responsavelCamposValidos(d, campos) {
-      return (!('email' in campos) || responsavelCampoValido(d, 'email')) &&
-        (!('nomeResponsavel' in campos) || responsavelCampoValido(d, 'nomeResponsavel')) &&
-        (!('photoURL' in campos) || responsavelCampoValido(d, 'photoURL')) &&
-        (!('aceitouTermos' in campos) || responsavelCampoValido(d, 'aceitouTermos')) &&
-        (!('aceitouECA' in campos) || responsavelCampoValido(d, 'aceitouECA')) &&
-        (!('plano' in campos) || responsavelCampoValido(d, 'plano')) &&
-        (!('status' in campos) || responsavelCampoValido(d, 'status')) &&
-        (!('emailMarketing' in campos) || responsavelCampoValido(d, 'emailMarketing')) &&
-        (!('serie' in campos) || responsavelCampoValido(d, 'serie')) &&
-        (!('tempoEstudo' in campos) || responsavelCampoValido(d, 'tempoEstudo')) &&
-        (!('limiteMissoes' in campos) || responsavelCampoValido(d, 'limiteMissoes')) &&
-        (!('autoMissoes' in campos) || responsavelCampoValido(d, 'autoMissoes')) &&
-        (!('premio' in campos) || responsavelCampoValido(d, 'premio')) &&
-        (!('premioImagemUrl' in campos) || responsavelCampoValido(d, 'premioImagemUrl')) &&
-        (!('resumoFrequencia' in campos) || responsavelCampoValido(d, 'resumoFrequencia')) &&
-        (!('uidMigradoDe' in campos) || responsavelCampoValido(d, 'uidMigradoDe')) &&
-        (!('id' in campos) || responsavelCampoValido(d, 'id')) &&
-        (!('ultimoResumoChave' in campos) || responsavelCampoValido(d, 'ultimoResumoChave')) &&
-        (!('migradoEm' in campos) || responsavelCampoValido(d, 'migradoEm')) &&
-        (!('ultimoResumoEm' in campos) || responsavelCampoValido(d, 'ultimoResumoEm')) &&
-        (!('desativadoEm' in campos) || responsavelCampoValido(d, 'desativadoEm')) &&
-        (!('reativadoEm' in campos) || responsavelCampoValido(d, 'reativadoEm')) &&
-        (!('atualizadoEm' in campos) || responsavelCampoValido(d, 'atualizadoEm'));
+      return (!('email' in campos) || (textoEntre(d.email, 3, 254) &&
+          'email' in request.auth.token && d.email == request.auth.token.email)) &&
+        (!('nomeResponsavel' in campos) || textoEntre(d.nomeResponsavel, 1, 120)) &&
+        (!('photoURL' in campos) || texto(d.photoURL, 2048)) &&
+        (!('aceitouTermos' in campos) || d.aceitouTermos == true) &&
+        (!('aceitouECA' in campos) || d.aceitouECA == true) &&
+        (!('plano' in campos) || d.plano == 'trial') &&
+        (!('status' in campos) || d.status in ['ativo', 'inativo']) &&
+        (!('emailMarketing' in campos) || d.emailMarketing is bool) &&
+        (!('serie' in campos) || serieValida(d.serie)) &&
+        (!('tempoEstudo' in campos) || inteiroEntre(d.tempoEstudo, 30, 120)) &&
+        (!('limiteMissoes' in campos) || inteiroEntre(d.limiteMissoes, 3, 7)) &&
+        (!('autoMissoes' in campos) || d.autoMissoes is bool) &&
+        (!('premio' in campos) || texto(d.premio, 500)) &&
+        (!('premioImagemUrl' in campos) ||
+          d.premioImagemUrl == null || texto(d.premioImagemUrl, 2048)) &&
+        (!('resumoFrequencia' in campos) ||
+          d.resumoFrequencia in ['diario', 'semanal', 'mensal', 'desligado']) &&
+        (!('uidMigradoDe' in campos) || textoEntre(d.uidMigradoDe, 1, 128)) &&
+        (!('id' in campos) || textoEntre(d.id, 1, 128)) &&
+        (!('ultimoResumoChave' in campos) || texto(d.ultimoResumoChave, 32)) &&
+        (!('migradoEm' in campos) || d.migradoEm is timestamp) &&
+        (!('ultimoResumoEm' in campos) || d.ultimoResumoEm is timestamp) &&
+        (!('desativadoEm' in campos) || d.desativadoEm is timestamp) &&
+        (!('reativadoEm' in campos) || d.reativadoEm is timestamp) &&
+        (!('atualizadoEm' in campos) || d.atualizadoEm is timestamp);
     }
     function responsavelCriacaoValida(d) {
       return d.keys().hasOnly([
@@ -309,53 +281,32 @@ service cloud.firestore {
     // fora da lista não entra). Sem delete pelo cliente.
     // Residual: os valores são do cliente (a criança pode inflar o próprio
     // progresso dentro dos tetos) — fechar exige cálculo no servidor.
-    function progressoCampoValido(d, campo) {
-      return campo in [
-          'diasAtivos', 'diasSeguidos', 'recordeDias', 'ultimoAcesso',
-          'missoesCompletas', 'missoesFeitas', 'historicoPercentuais',
-          'mediaGeral', 'melhorNota', 'missoesEssaSemana', 'xpBonusTotal',
-          'xpBonusLog', 'desafios', 'badges', 'atualizadoEm'
-        ] &&
-        (campo != 'diasAtivos' ||
+    // Idem: validação campo a campo numa função só, para não estourar o
+    // limite de expressões quando muitos campos vêm na mesma escrita.
+    function progressoCamposValidos(d, campos) {
+      return (!('diasAtivos' in campos) ||
           (d.diasAtivos is list && d.diasAtivos.size() <= 90)) &&
-        (campo != 'diasSeguidos' || inteiroEntre(d.diasSeguidos, 0, 3650)) &&
-        (campo != 'recordeDias' || inteiroEntre(d.recordeDias, 0, 3650)) &&
-        (campo != 'ultimoAcesso' ||
+        (!('diasSeguidos' in campos) || inteiroEntre(d.diasSeguidos, 0, 3650)) &&
+        (!('recordeDias' in campos) || inteiroEntre(d.recordeDias, 0, 3650)) &&
+        (!('ultimoAcesso' in campos) ||
           d.ultimoAcesso == null || d.ultimoAcesso == request.time) &&
-        (campo != 'missoesCompletas' ||
+        (!('missoesCompletas' in campos) ||
           (d.missoesCompletas is list && d.missoesCompletas.size() <= 5000)) &&
-        (campo != 'missoesFeitas' || inteiroEntre(d.missoesFeitas, 0, 100000)) &&
-        (campo != 'historicoPercentuais' ||
+        (!('missoesFeitas' in campos) || inteiroEntre(d.missoesFeitas, 0, 100000)) &&
+        (!('historicoPercentuais' in campos) ||
           (d.historicoPercentuais is list &&
            d.historicoPercentuais.size() <= 100)) &&
-        (campo != 'mediaGeral' || numeroEntre(d.mediaGeral, 0, 100)) &&
-        (campo != 'melhorNota' || numeroEntre(d.melhorNota, 0, 100)) &&
-        (campo != 'missoesEssaSemana' ||
+        (!('mediaGeral' in campos) || numeroEntre(d.mediaGeral, 0, 100)) &&
+        (!('melhorNota' in campos) || numeroEntre(d.melhorNota, 0, 100)) &&
+        (!('missoesEssaSemana' in campos) ||
           inteiroEntre(d.missoesEssaSemana, 0, 100000)) &&
-        (campo != 'xpBonusTotal' || inteiroEntre(d.xpBonusTotal, 0, 1000000)) &&
-        (campo != 'xpBonusLog' ||
+        (!('xpBonusTotal' in campos) || inteiroEntre(d.xpBonusTotal, 0, 1000000)) &&
+        (!('xpBonusLog' in campos) ||
           (d.xpBonusLog is list && d.xpBonusLog.size() <= 150)) &&
-        (campo != 'desafios' ||
+        (!('desafios' in campos) ||
           (d.desafios is map && d.desafios.size() <= 3660)) &&
-        (campo != 'badges' || (d.badges is list && d.badges.size() <= 100)) &&
-        (campo != 'atualizadoEm' || d.atualizadoEm == request.time);
-    }
-    function progressoCamposValidos(d, campos) {
-      return (!('diasAtivos' in campos) || progressoCampoValido(d, 'diasAtivos')) &&
-        (!('diasSeguidos' in campos) || progressoCampoValido(d, 'diasSeguidos')) &&
-        (!('recordeDias' in campos) || progressoCampoValido(d, 'recordeDias')) &&
-        (!('ultimoAcesso' in campos) || progressoCampoValido(d, 'ultimoAcesso')) &&
-        (!('missoesCompletas' in campos) || progressoCampoValido(d, 'missoesCompletas')) &&
-        (!('missoesFeitas' in campos) || progressoCampoValido(d, 'missoesFeitas')) &&
-        (!('historicoPercentuais' in campos) || progressoCampoValido(d, 'historicoPercentuais')) &&
-        (!('mediaGeral' in campos) || progressoCampoValido(d, 'mediaGeral')) &&
-        (!('melhorNota' in campos) || progressoCampoValido(d, 'melhorNota')) &&
-        (!('missoesEssaSemana' in campos) || progressoCampoValido(d, 'missoesEssaSemana')) &&
-        (!('xpBonusTotal' in campos) || progressoCampoValido(d, 'xpBonusTotal')) &&
-        (!('xpBonusLog' in campos) || progressoCampoValido(d, 'xpBonusLog')) &&
-        (!('desafios' in campos) || progressoCampoValido(d, 'desafios')) &&
-        (!('badges' in campos) || progressoCampoValido(d, 'badges')) &&
-        (!('atualizadoEm' in campos) || progressoCampoValido(d, 'atualizadoEm'));
+        (!('badges' in campos) || (d.badges is list && d.badges.size() <= 100)) &&
+        (!('atualizadoEm' in campos) || d.atualizadoEm == request.time);
     }
     match /progresso/{codigoAcesso} {
       allow read: if acessoAtivoParaCrianca(codigoAcesso);
