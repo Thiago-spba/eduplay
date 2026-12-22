@@ -41,9 +41,9 @@ export default function LockScreen({ timer, lock }) {
     return () => clearInterval(intervalo);
   }, [lock.emCooldown]);
 
-  const handleDesbloquear = () => {
+  const handleDesbloquear = async () => {
     if (lock.emCooldown) return;
-    const resultado = lock.verificarSenha(senha);
+    const resultado = await lock.verificarSenha(senha);
     if (resultado.ok) {
       timer.desbloquear();
       setSenha("");
@@ -55,6 +55,8 @@ export default function LockScreen({ timer, lock }) {
       if (resultado.motivo === "bloqueado") {
         setMensagem("Muitas tentativas! Aguarde 60 segundos.");
         setCooldown(60);
+      } else if (resultado.motivo === "sem_pin") {
+        setMensagem("O responsável precisa definir o PIN no painel dos pais.");
       } else if (resultado.motivo === "cooldown") {
         setMensagem(`Aguarde ${cooldown} segundos para tentar novamente.`);
       } else {

@@ -1,0 +1,45 @@
+rules_version = '2';
+// Storage do EduPlay — uso real no app:
+//  - premios/{uid}_{timestamp}: foto do prêmio enviada pelo responsável
+//    (PaisPage, uploadBytes) e apagada pelo próprio dono (deleteObject com
+//    a URL salva). A criança vê a foto pela download URL (token), que não
+//    passa por estas rules; a leitura via SDK fica só para autenticados.
+//  - podcasts/{disciplina}_{serie}_{bimestre}_{timestamp}.mp3: áudio
+//    enviado/apagado só pelo admin (AdminPage); leitura autenticada
+//    (AudioLesson toca pela download URL salva no Firestore).
+// Todo o resto é negado. Aplicar é passo de deploy (firebase deploy
+// --only storage), junto com o cors.json no bucket (gsutil cors set).
+service firebase.storage {
+  match /b/{bucket}/o {
+    function autenticado() {
+      return request.auth != null;
+    }
+    function ehAdmin() {
+      return autenticado() && 'email' in request.auth.token &&
+        request.auth.token.email == "thiago.rpba@gmail.com";
+    }
+
+    match /premios/{arquivo} {
+      allow read: if autenticado();
+      // Escrita só do dono: o nome do arquivo começa com o uid do pai.
+      allow create, update: if autenticado() &&
+        arquivo.matches('^' + request.auth.uid + '_[0-9]+$') &&
+        request.resource.size <= 10 * 1024 * 1024 &&
+        request.resource.contentType.matches('image/.*');
+      allow delete: if autenticado() &&
+        arquivo.matches('^' + request.auth.uid + '_[0-9]+$');
+    }
+
+    match /podcasts/{arquivo} {
+      allow read: if autenticado();
+      allow create, update: if ehAdmin() &&
+        request.resource.size <= 30 * 1024 * 1024 &&
+        request.resource.contentType.matches('audio/.*');
+      allow delete: if ehAdmin();
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

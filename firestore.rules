@@ -2,80 +2,345 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Acesso liberado (B12 fix): confirma que quem esta pedindo e o responsavel
+    // ── Helpers gerais ──────────────────────────────────────────────────────
+    function autenticado() {
+      return request.auth != null;
+    }
+    function ehAdmin() {
+      return autenticado() && 'email' in request.auth.token &&
+        request.auth.token.email == "thiago.rpba@gmail.com";
+    }
+    function texto(v, max) {
+      return v is string && v.size() <= max;
+    }
+    function textoEntre(v, min, max) {
+      return v is string && v.size() >= min && v.size() <= max;
+    }
+    function inteiroEntre(v, min, max) {
+      return v is int && v >= min && v <= max;
+    }
+    function numeroEntre(v, min, max) {
+      return (v is int || v is float) && v >= min && v <= max;
+    }
+    function serieValida(s) {
+      return s in ['6ano', '7ano', '8ano', '9ano'];
+    }
+    // Liberação de acesso do aparelho da criança (B3/B12): criada/renovada só
+    // pelo responsável dono, com teto de 180 dias (+1 dia de tolerância para
+    // diferença de relógio entre o aparelho do pai e o servidor).
+    function acessoLiberadoValido(a, uid) {
+      return a is map &&
+        a.keys().hasOnly(['liberadoPor', 'liberadoEm', 'expiraEm']) &&
+        a.keys().hasAll(['liberadoPor', 'liberadoEm', 'expiraEm']) &&
+        a.liberadoPor == uid &&
+        a.liberadoEm is timestamp &&
+        a.liberadoEm <= request.time + duration.value(1, 'd') &&
+        a.liberadoEm >= request.time - duration.value(1, 'd') &&
+        a.expiraEm is timestamp &&
+        a.expiraEm > request.time &&
+        a.expiraEm <= request.time + duration.value(181, 'd');
+    }
+    function liberacaoVigente(crianca) {
+      return 'acessoLiberado' in crianca &&
+        crianca.acessoLiberado is map &&
+        'expiraEm' in crianca.acessoLiberado &&
+        crianca.acessoLiberado.expiraEm is timestamp &&
+        crianca.acessoLiberado.expiraEm > request.time;
+    }
+
+    // Acesso liberado (B12): confirma que quem esta pedindo e o responsavel
     // dono do codigo de acesso, OU que existe uma liberacao de acesso ativa
     // (dada pelo responsavel) e ainda nao expirada. Usado por progresso,
-    // missoes/geradas e quizSessions -- nenhuma dessas colecoes pode mais ser
-    // lida/escrita so por estar autenticado (esse era o bug B12).
+    // missoes/geradas e quizSessions.
     function acessoAtivoParaCrianca(codigoAcesso) {
       let crianca = get(/databases/$(database)/documents/criancas/$(codigoAcesso)).data;
-      return request.auth != null && (
+      return autenticado() && (
         crianca.parentId == request.auth.uid ||
-        (
-          'acessoLiberado' in crianca &&
-          'expiraEm' in crianca.acessoLiberado &&
-          crianca.acessoLiberado.expiraEm > request.time
-        )
+        liberacaoVigente(crianca)
       );
     }
 
     // -- Responsaveis --
+    // Allowlist dos campos que o app grava (PaisPage/ResumoPais/db.js).
+    // 'plano' só pode nascer 'trial' (handleAceitarECA) e nunca muda pelo
+    // cliente; uidMigradoDe/migradoEm/id/ultimoResumo* só entram na criação
+    // (migração de uid em migrarResponsavel copia o doc antigo inteiro,
+    // inclusive os campos que o servidor grava: ultimoResumoChave/Em).
+    // Validação campo a campo numa função só (sem chamar uma função de
+    // 23 cláusulas para cada campo presente): a criação legítima, com
+    // 8 campos, estourava o limite de expressões das rules e era negada.
+    function responsavelCamposValidos(d, campos) {
+      return (!('email' in campos) || (textoEntre(d.email, 3, 254) &&
+          'email' in request.auth.token && d.email == request.auth.token.email)) &&
+        (!('nomeResponsavel' in campos) || textoEntre(d.nomeResponsavel, 1, 120)) &&
+        (!('photoURL' in campos) || texto(d.photoURL, 2048)) &&
+        (!('aceitouTermos' in campos) || d.aceitouTermos == true) &&
+        (!('aceitouECA' in campos) || d.aceitouECA == true) &&
+        (!('plano' in campos) || d.plano == 'trial') &&
+        (!('status' in campos) || d.status in ['ativo', 'inativo']) &&
+        (!('emailMarketing' in campos) || d.emailMarketing is bool) &&
+        (!('serie' in campos) || serieValida(d.serie)) &&
+        (!('tempoEstudo' in campos) || inteiroEntre(d.tempoEstudo, 30, 120)) &&
+        (!('limiteMissoes' in campos) || inteiroEntre(d.limiteMissoes, 3, 7)) &&
+        (!('autoMissoes' in campos) || d.autoMissoes is bool) &&
+        (!('premio' in campos) || texto(d.premio, 500)) &&
+        (!('premioImagemUrl' in campos) ||
+          d.premioImagemUrl == null || texto(d.premioImagemUrl, 2048)) &&
+        (!('resumoFrequencia' in campos) ||
+          d.resumoFrequencia in ['diario', 'semanal', 'mensal', 'desligado']) &&
+        (!('uidMigradoDe' in campos) || textoEntre(d.uidMigradoDe, 1, 128)) &&
+        (!('id' in campos) || textoEntre(d.id, 1, 128)) &&
+        (!('ultimoResumoChave' in campos) || texto(d.ultimoResumoChave, 32)) &&
+        (!('migradoEm' in campos) || d.migradoEm is timestamp) &&
+        (!('ultimoResumoEm' in campos) || d.ultimoResumoEm is timestamp) &&
+        (!('desativadoEm' in campos) || d.desativadoEm is timestamp) &&
+        (!('reativadoEm' in campos) || d.reativadoEm is timestamp) &&
+        (!('atualizadoEm' in campos) || d.atualizadoEm is timestamp);
+    }
+    function responsavelCriacaoValida(d) {
+      return d.keys().hasOnly([
+          'email', 'nomeResponsavel', 'photoURL', 'aceitouTermos', 'aceitouECA',
+          'plano', 'status', 'emailMarketing', 'serie', 'tempoEstudo',
+          'limiteMissoes', 'autoMissoes', 'premio', 'premioImagemUrl',
+          'resumoFrequencia', 'uidMigradoDe', 'migradoEm', 'id',
+          'ultimoResumoChave', 'ultimoResumoEm',
+          'desativadoEm', 'reativadoEm', 'atualizadoEm'
+        ]) && responsavelCamposValidos(d, d.keys());
+    }
     match /responsaveis/{uid} {
-      allow read: if request.auth != null &&
+      // Leitura: o próprio, ou quem tem o mesmo e-mail do token (migração
+      // após re-login com uid novo: getResponsavelPorEmail).
+      allow read: if autenticado() &&
         (request.auth.uid == uid ||
-         resource.data.email == request.auth.token.email);
-      allow write: if request.auth != null && request.auth.uid == uid;
+         ('email' in request.auth.token &&
+          resource.data.email == request.auth.token.email));
+      allow create: if autenticado() && request.auth.uid == uid &&
+        responsavelCriacaoValida(request.resource.data);
+      // Update: só campos editáveis pelo app, validados um a um. 'plano',
+      // campos de migração e ultimoResumo* nunca mudam pelo cliente.
+      allow update: if autenticado() && request.auth.uid == uid &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'email', 'nomeResponsavel', 'photoURL', 'aceitouTermos', 'aceitouECA',
+          'status', 'emailMarketing', 'serie', 'tempoEstudo', 'limiteMissoes',
+          'autoMissoes', 'premio', 'premioImagemUrl', 'resumoFrequencia',
+          'desativadoEm', 'reativadoEm', 'atualizadoEm'
+        ]) &&
+        responsavelCamposValidos(request.resource.data,
+          request.resource.data.diff(resource.data).affectedKeys());
+      allow delete: if false;
     }
 
     // -- Resumos para os pais (gerados pelo servidor; só o próprio responsável lê) --
     match /resumos/{uid}/itens/{itemId} {
-      allow read: if request.auth != null && request.auth.uid == uid;
+      allow read: if autenticado() && request.auth.uid == uid;
       allow write: if false;
     }
 
     // -- Log ECA - imutavel por lei --
+    // Só o formato exato de registrarConsentimentoECA (PaisPage), com
+    // userId == uid do token: ninguém forja consentimento em nome de outro.
     match /eca_logs/{logId} {
-      allow create: if request.auth != null;
-      allow read:   if request.auth != null && resource.data.userId == request.auth.uid;
+      allow create: if autenticado() &&
+        request.resource.data.keys().hasOnly(
+          ['userId', 'emailHash', 'ipHash', 'aceitouECA', 'versaoTermos', 'criadoEm']) &&
+        request.resource.data.keys().hasAll(
+          ['userId', 'emailHash', 'ipHash', 'aceitouECA', 'versaoTermos', 'criadoEm']) &&
+        request.resource.data.userId == request.auth.uid &&
+        request.resource.data.emailHash is string &&
+        request.resource.data.emailHash.matches('^[0-9a-f]{64}$') &&
+        request.resource.data.ipHash is string &&
+        request.resource.data.ipHash.matches('^[0-9a-f]{64}$') &&
+        request.resource.data.aceitouECA == true &&
+        textoEntre(request.resource.data.versaoTermos, 1, 16) &&
+        request.resource.data.criadoEm == request.time;
+      allow read:   if autenticado() && resource.data.userId == request.auth.uid;
       allow update, delete: if false;
     }
 
     // -- Criancas --
+    // Criação (B1): allowlist estrita dos campos que criarCrianca grava
+    // (PaisPage.handleCadastrarFilho + db.criarCrianca). NUNCA aceita do
+    // cliente: assinaturaAtiva, assinaturaInicio, assinaturaStatus, plano,
+    // pixStatus, pixPaymentId, mpPreapprovalId, trialInicio, trialExpiradoEm
+    // nem qualquer campo extra — pagamento/trial só via Cloud Functions.
+    // acessoLiberado nasce com a criança (db.criarCrianca), então é aceito
+    // apenas na forma validada e com o teto de 180 dias.
+    function criancaCriacaoValida(codigoAcesso, d) {
+      return (codigoAcesso.matches('^[a-z0-9]{6}$') ||
+          codigoAcesso.matches('^[abcdefghjkmnpqrstuvwxyz23456789]{12}$') ||
+          codigoAcesso.matches('^[A-Z]{2,12}-(CORAJOSO|CAMPEAO|BRILHANTE|VALENTE|GENIO|ESTRELA|FERA|HEROI|VELOZ|MESTRE)-[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{6}$')) &&
+        d.keys().hasOnly([
+          'parentId', 'nome', 'avatar', 'serie', 'consentimentoECA', 'status',
+          'acessoLiberado', 'criadoEm', 'atualizadoEm'
+        ]) &&
+        d.keys().hasAll([
+          'parentId', 'nome', 'avatar', 'serie', 'consentimentoECA', 'status',
+          'acessoLiberado', 'criadoEm', 'atualizadoEm'
+        ]) &&
+        d.parentId == request.auth.uid &&
+        textoEntre(d.nome, 1, 80) &&
+        textoEntre(d.avatar, 1, 32) &&
+        serieValida(d.serie) &&
+        d.consentimentoECA == true &&
+        d.status == 'ativo' &&
+        acessoLiberadoValido(d.acessoLiberado, request.auth.uid) &&
+        d.criadoEm == request.time &&
+        d.atualizadoEm == request.time;
+    }
+    // Campos que o pai edita de fato (PaisPage/db.js): avatar, prêmio
+    // espelhado, pausas, status (desativar/reativar), retomada e a
+    // liberação de acesso. parentId, consentimentoECA, nome, serie e todos
+    // os campos de pagamento/trial ficam fora: não mudam pelo cliente (S15).
+    function criancaCampoPaiValido(d, campo) {
+      return campo in [
+          'avatar', 'premio', 'premioImagemUrl', 'missoesPausadas',
+          'pausaMotivo', 'autoPausadaPorInatividade', 'retomadaEm', 'status',
+          'acessoLiberado', 'atualizadoEm',
+          'bloqueioTempoAtivo', 'tempoEstudoMin', 'pinParentalHash'
+        ] &&
+        (campo != 'avatar' || textoEntre(d.avatar, 1, 32)) &&
+        (campo != 'premio' || texto(d.premio, 500)) &&
+        (campo != 'premioImagemUrl' ||
+          d.premioImagemUrl == null || texto(d.premioImagemUrl, 2048)) &&
+        (campo != 'missoesPausadas' || d.missoesPausadas is bool) &&
+        (campo != 'pausaMotivo' || d.pausaMotivo in ['descanso', 'ferias']) &&
+        (campo != 'autoPausadaPorInatividade' ||
+          d.autoPausadaPorInatividade is bool) &&
+        (campo != 'retomadaEm' || (d.retomadaEm is timestamp &&
+          d.retomadaEm <= request.time + duration.value(1, 'd'))) &&
+        (campo != 'status' || d.status in ['ativo', 'inativo']) &&
+        (campo != 'acessoLiberado' ||
+          acessoLiberadoValido(d.acessoLiberado, request.auth.uid)) &&
+        (campo != 'atualizadoEm' || d.atualizadoEm == request.time) &&
+        (campo != 'bloqueioTempoAtivo' || d.bloqueioTempoAtivo is bool) &&
+        (campo != 'tempoEstudoMin' || inteiroEntre(d.tempoEstudoMin, 30, 120)) &&
+        (campo != 'pinParentalHash' ||
+          d.pinParentalHash.matches('^[0-9a-f]{64}$'));
+    }
     match /criancas/{codigoAcesso} {
-      allow create: if request.auth != null && request.resource.data.parentId == request.auth.uid;
-      // get = buscar 1 crianca sabendo o codigoAcesso exato (login do pai OU da crianca, ambos precisam)
-      allow get:    if request.auth != null;
-      // list = varrer a colecao inteira -- so o proprio pai pode listar OS FILHOS DELE.
-      // Sem isso, qualquer conta logada conseguia rodar 1 consulta e baixar TODAS as criancas de TODAS as familias.
-      allow list:   if request.auth != null && resource.data.parentId == request.auth.uid;
-      allow update: if request.auth != null && (
-        // Pai: edita dados gerais, NUNCA campos de pagamento/trial (so Cloud Functions)
-        (resource.data.parentId == request.auth.uid &&
-         !request.resource.data.diff(resource.data).affectedKeys()
-           .hasAny(['assinaturaAtiva', 'assinaturaInicio', 'assinaturaStatus', 'plano', 'pixStatus', 'pixPaymentId', 'mpPreapprovalId', 'trialInicio', 'trialExpiradoEm'])) ||
-        // Primeiro acesso da crianca: carimba trialInicio uma unica vez, com hora do servidor
-        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['trialInicio', 'atualizadoEm']) &&
-         !('trialInicio' in resource.data) &&
-         request.resource.data.trialInicio == request.time) ||
-        // B12/B3: o proprio pai cria, renova ou revoga a liberacao de acesso.
-        // Teto de 180 dias, carimbado pelo relogio do servidor -- nunca uma liberacao eterna.
-        (resource.data.parentId == request.auth.uid &&
-         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['acessoLiberado', 'atualizadoEm']) &&
-         (
-           !('acessoLiberado' in request.resource.data) ||
-           (
-             request.resource.data.acessoLiberado.liberadoPor == request.auth.uid &&
-             request.resource.data.acessoLiberado.expiraEm is timestamp &&
-             request.resource.data.acessoLiberado.expiraEm <= request.time + duration.value(180, 'd')
-           )
-         ))
+      allow create: if autenticado() &&
+        criancaCriacaoValida(codigoAcesso, request.resource.data);
+      // get (B3, mínimo viável): pai dono sempre; qualquer outro login
+      // (aparelho da criança, anônimo) só com liberação vigente — a mesma
+      // condição de progresso/missões/quiz. A criança nasce com liberação
+      // de 180 dias e o painel do pai renova a cada abertura, então o
+      // primeiro acesso pelo link continua funcionando. Sem liberação
+      // vigente, saber/adivinhar o código não lê mais o documento inteiro
+      // (nome, parentId, pagamento). Risco residual: com liberação vigente,
+      // quem souber o código de 6 caracteres ainda lê o doc inteiro — fechar
+      // isso exige endpoint no servidor ou separar os dados da criança num
+      // doc próprio (fora do escopo destas rules).
+      allow get: if autenticado() && resource != null && (
+        resource.data.parentId == request.auth.uid ||
+        liberacaoVigente(resource.data)
       );
-      allow delete: if request.auth != null && request.auth.token.email == "thiago.rpba@gmail.com";
+      // list = varrer a colecao inteira -- so o proprio pai pode listar OS FILHOS DELE.
+      allow list: if autenticado() && resource.data.parentId == request.auth.uid;
+      allow update: if autenticado() && (
+        // Pai dono: só os campos editáveis, validados; nunca parentId,
+        // consentimento, pagamento ou trial (S15). acessoLiberado pode ser
+        // criado/renovado (validado, teto 180d) ou removido (revogar).
+        (resource.data.parentId == request.auth.uid &&
+         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+           'avatar', 'premio', 'premioImagemUrl', 'missoesPausadas',
+           'pausaMotivo', 'autoPausadaPorInatividade', 'retomadaEm',
+           'status', 'acessoLiberado', 'atualizadoEm',
+           'bloqueioTempoAtivo', 'tempoEstudoMin', 'pinParentalHash'
+         ]) &&
+         (!('avatar' in request.resource.data.diff(resource.data).affectedKeys()) ||
+          criancaCampoPaiValido(request.resource.data, 'avatar')) &&
+         (!('premio' in request.resource.data.diff(resource.data).affectedKeys()) ||
+          criancaCampoPaiValido(request.resource.data, 'premio')) &&
+         (!('premioImagemUrl' in request.resource.data.diff(resource.data).affectedKeys()) ||
+          criancaCampoPaiValido(request.resource.data, 'premioImagemUrl')) &&
+         (!('missoesPausadas' in request.resource.data.diff(resource.data).affectedKeys()) ||
+          criancaCampoPaiValido(request.resource.data, 'missoesPausadas')) &&
+         (!('pausaMotivo' in request.resource.data.diff(resource.data).affectedKeys()) ||
+          criancaCampoPaiValido(request.resource.data, 'pausaMotivo')) &&
+         (!('autoPausadaPorInatividade' in request.resource.data.diff(resource.data).affectedKeys()) ||
+          criancaCampoPaiValido(request.resource.data, 'autoPausadaPorInatividade')) &&
+         (!('retomadaEm' in request.resource.data.diff(resource.data).affectedKeys()) ||
+          criancaCampoPaiValido(request.resource.data, 'retomadaEm')) &&
+         (!('status' in request.resource.data.diff(resource.data).affectedKeys()) ||
+          criancaCampoPaiValido(request.resource.data, 'status')) &&
+         (!('acessoLiberado' in request.resource.data.diff(resource.data).affectedKeys()) ||
+          !('acessoLiberado' in request.resource.data) ||
+          criancaCampoPaiValido(request.resource.data, 'acessoLiberado')) &&
+         (!('atualizadoEm' in request.resource.data.diff(resource.data).affectedKeys()) ||
+          criancaCampoPaiValido(request.resource.data, 'atualizadoEm')) &&
+         (!('bloqueioTempoAtivo' in request.resource.data.diff(resource.data).affectedKeys()) ||
+          criancaCampoPaiValido(request.resource.data, 'bloqueioTempoAtivo')) &&
+         (!('tempoEstudoMin' in request.resource.data.diff(resource.data).affectedKeys()) ||
+          criancaCampoPaiValido(request.resource.data, 'tempoEstudoMin')) &&
+         (!('pinParentalHash' in request.resource.data.diff(resource.data).affectedKeys()) ||
+          criancaCampoPaiValido(request.resource.data, 'pinParentalHash'))) ||
+        // Primeiro acesso da crianca: carimba trialInicio uma unica vez, com
+        // hora do servidor, e só com liberação vigente (quem só adivinhou o
+        // código não dispara o relógio do trial de outra família).
+        (liberacaoVigente(resource.data) &&
+         request.resource.data.diff(resource.data).affectedKeys()
+           .hasOnly(['trialInicio', 'atualizadoEm']) &&
+         !('trialInicio' in resource.data) &&
+         request.resource.data.trialInicio == request.time &&
+         (!('atualizadoEm' in request.resource.data.diff(resource.data).affectedKeys()) ||
+          request.resource.data.atualizadoEm == request.time))
+      );
+      allow delete: if ehAdmin();
     }
 
     // -- Progresso --
+    // Allowlist/tetos dos campos que db.js grava. Update valida só os campos
+    // alterados (docs legados com campo extra não quebram, mas campo novo
+    // fora da lista não entra). Sem delete pelo cliente.
+    // Residual: os valores são do cliente (a criança pode inflar o próprio
+    // progresso dentro dos tetos) — fechar exige cálculo no servidor.
+    // Idem: validação campo a campo numa função só, para não estourar o
+    // limite de expressões quando muitos campos vêm na mesma escrita.
+    function progressoCamposValidos(d, campos) {
+      return (!('diasAtivos' in campos) ||
+          (d.diasAtivos is list && d.diasAtivos.size() <= 90)) &&
+        (!('diasSeguidos' in campos) || inteiroEntre(d.diasSeguidos, 0, 3650)) &&
+        (!('recordeDias' in campos) || inteiroEntre(d.recordeDias, 0, 3650)) &&
+        (!('ultimoAcesso' in campos) ||
+          d.ultimoAcesso == null || d.ultimoAcesso == request.time) &&
+        (!('missoesCompletas' in campos) ||
+          (d.missoesCompletas is list && d.missoesCompletas.size() <= 5000)) &&
+        (!('missoesFeitas' in campos) || inteiroEntre(d.missoesFeitas, 0, 100000)) &&
+        (!('historicoPercentuais' in campos) ||
+          (d.historicoPercentuais is list &&
+           d.historicoPercentuais.size() <= 100)) &&
+        (!('mediaGeral' in campos) || numeroEntre(d.mediaGeral, 0, 100)) &&
+        (!('melhorNota' in campos) || numeroEntre(d.melhorNota, 0, 100)) &&
+        (!('missoesEssaSemana' in campos) ||
+          inteiroEntre(d.missoesEssaSemana, 0, 100000)) &&
+        (!('xpBonusTotal' in campos) || inteiroEntre(d.xpBonusTotal, 0, 1000000)) &&
+        (!('xpBonusLog' in campos) ||
+          (d.xpBonusLog is list && d.xpBonusLog.size() <= 150)) &&
+        (!('desafios' in campos) ||
+          (d.desafios is map && d.desafios.size() <= 3660)) &&
+        (!('badges' in campos) || (d.badges is list && d.badges.size() <= 100)) &&
+        (!('atualizadoEm' in campos) || d.atualizadoEm == request.time);
+    }
     match /progresso/{codigoAcesso} {
-      allow read, write: if acessoAtivoParaCrianca(codigoAcesso);
+      allow read: if acessoAtivoParaCrianca(codigoAcesso);
+      allow create: if acessoAtivoParaCrianca(codigoAcesso) &&
+        request.resource.data.keys().hasOnly([
+          'diasAtivos', 'diasSeguidos', 'recordeDias', 'ultimoAcesso',
+          'missoesCompletas', 'missoesFeitas', 'historicoPercentuais',
+          'mediaGeral', 'melhorNota', 'missoesEssaSemana', 'xpBonusTotal',
+          'xpBonusLog', 'desafios', 'badges', 'atualizadoEm'
+        ]) &&
+        progressoCamposValidos(request.resource.data, request.resource.data.keys());
+      allow update: if acessoAtivoParaCrianca(codigoAcesso) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'diasAtivos', 'diasSeguidos', 'recordeDias', 'ultimoAcesso',
+          'missoesCompletas', 'missoesFeitas', 'historicoPercentuais',
+          'mediaGeral', 'melhorNota', 'missoesEssaSemana', 'xpBonusTotal',
+          'xpBonusLog', 'desafios', 'badges', 'atualizadoEm'
+        ]) &&
+        progressoCamposValidos(request.resource.data,
+          request.resource.data.diff(resource.data).affectedKeys());
+      allow delete: if false;
     }
 
     // -- Missoes --
@@ -121,22 +386,72 @@ service cloud.firestore {
     }
 
     // -- Sessoes de quiz --
+    // Create só no formato exato de salvarSessaoQuiz (SubjectPage), com
+    // tipos/faixas; imutável depois (relatório dos pais).
     match /quizSessions/{sessionId} {
-      allow create: if acessoAtivoParaCrianca(request.resource.data.codigoAcesso);
+      allow create: if acessoAtivoParaCrianca(request.resource.data.codigoAcesso) &&
+        request.resource.data.keys().hasOnly([
+          'codigoAcesso', 'disciplina', 'tituloMissao', 'topicos', 'acertos',
+          'total', 'percentual', 'tentativas', 'notaPrimeiraTentativa',
+          'tempoSegundos', 'tipoAtividade', 'perguntaExplique', 'explicacao',
+          'explicacaoPorVoz', 'notaExplicacao', 'comentarioExplicacao',
+          'versaoMelhorada', 'xpBonus', 'criadoEm'
+        ]) &&
+        request.resource.data.keys().hasAll([
+          'codigoAcesso', 'disciplina', 'tituloMissao', 'topicos', 'acertos',
+          'total', 'percentual', 'tentativas', 'notaPrimeiraTentativa',
+          'tempoSegundos', 'tipoAtividade', 'perguntaExplique', 'explicacao',
+          'explicacaoPorVoz', 'notaExplicacao', 'comentarioExplicacao',
+          'versaoMelhorada', 'xpBonus', 'criadoEm'
+        ]) &&
+        textoEntre(request.resource.data.codigoAcesso, 1, 32) &&
+        request.resource.data.disciplina in
+          ['historia', 'geografia', 'matematica', 'ciencias', 'portugues'] &&
+        texto(request.resource.data.tituloMissao, 300) &&
+        request.resource.data.topicos is list &&
+        request.resource.data.topicos.size() <= 20 &&
+        inteiroEntre(request.resource.data.acertos, 0, 100) &&
+        inteiroEntre(request.resource.data.total, 0, 100) &&
+        request.resource.data.acertos <= request.resource.data.total &&
+        inteiroEntre(request.resource.data.percentual, 0, 100) &&
+        inteiroEntre(request.resource.data.tentativas, 1, 50) &&
+        (request.resource.data.notaPrimeiraTentativa == null ||
+         inteiroEntre(request.resource.data.notaPrimeiraTentativa, -1, 100)) &&
+        inteiroEntre(request.resource.data.tempoSegundos, 0, 86400) &&
+        request.resource.data.tipoAtividade in
+          ['pares', 'fakenews', 'ordem', 'erro', 'forca'] &&
+        texto(request.resource.data.perguntaExplique, 1000) &&
+        texto(request.resource.data.explicacao, 5000) &&
+        request.resource.data.explicacaoPorVoz is bool &&
+        (request.resource.data.notaExplicacao == null ||
+         numeroEntre(request.resource.data.notaExplicacao, 0, 10)) &&
+        texto(request.resource.data.comentarioExplicacao, 2000) &&
+        texto(request.resource.data.versaoMelhorada, 5000) &&
+        inteiroEntre(request.resource.data.xpBonus, 0, 10) &&
+        request.resource.data.criadoEm == request.time;
       allow read:   if acessoAtivoParaCrianca(resource.data.codigoAcesso);
       allow update, delete: if false;
     }
 
     // -- Demos --
+    // Quem grava é a Cloud Function (Admin SDK, ignora rules). O cliente só
+    // lê a própria demo (DemoPage); escrita pelo cliente é negada para não
+    // resetar 'usada' e repetir a demo (registrarDemo em db.js não é usado).
     match /demos/{uid} {
-      allow read, write: if request.auth != null && request.auth.uid == uid;
+      allow read: if autenticado() && request.auth.uid == uid;
+      allow create, update, delete: if false;
+    }
+    // demos_fp: a DemoPage tenta gravar, mas 'demo_fp' nunca é definido no
+    // app (código morto) e a coleção já era negada por não ter regra.
+    // Negação explícita até o fluxo ser refeito no servidor.
+    match /demos_fp/{fp} {
+      allow read, write: if false;
     }
 
     // -- Podcasts -- leitura publica autenticada, escrita so admin --
     match /podcasts/{podcastId} {
-      allow read:   if request.auth != null;
-      allow create, update, delete: if request.auth != null &&
-        request.auth.token.email == "thiago.rpba@gmail.com";
+      allow read:   if autenticado();
+      allow create, update, delete: if ehAdmin();
     }
   }
 }

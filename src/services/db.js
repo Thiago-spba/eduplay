@@ -7,7 +7,11 @@ import {
   getDoc, getDocs, setDoc, addDoc, updateDoc, deleteDoc,
   query, where, orderBy, serverTimestamp, increment, limit,
 } from "firebase/firestore";
-import { db } from "./firebase";
+import { db } from "./firebaseDb";
+import { fmtDataSP, ehFimDeSemanaSP } from "../utils/datas";
+
+// Reexportado para quem já importava daqui (ex.: MapaPage)
+export { ehFimDeSemanaSP };
 
 // ─────────────────────────────────────────────────────────────
 // RESPONSÁVEL
@@ -27,8 +31,8 @@ export async function getResponsavelPorEmail(email) {
       where("email", "==", email)
     );
     const snap = await getDocs(q);
-    if (snap.empty) return null;
-    const d = snap.docs[0];
+    const d = snap.docs.find((doc) => !doc.data().uidMigradoPara);
+    if (!d) return null;
     return { id: d.id, ...d.data() };
   } catch {
     return null;
@@ -36,38 +40,18 @@ export async function getResponsavelPorEmail(email) {
 }
 
 /**
- * Migra responsável do uid antigo para o novo uid.
- * Usado quando o usuário recria a conta Google e o uid muda.
- * Atualiza também o parentId de todas as crianças vinculadas.
+ * Migra responsável do uid antigo para o novo uid (conta Google recriada).
+ * A troca de parentId das crianças é negada ao cliente pela regra S15,
+ * então quem migra é a Cloud Function migrarResponsavel, que confere o
+ * e-mail verificado do token. Lança erro se falhar — quem chama mostra
+ * a falha ao responsável em vez de cair num cadastro duplicado.
  */
-export async function migrarResponsavel(uidAntigo, uidNovo, userPai) {
-  try {
-    const respAntigo = await getResponsavel(uidAntigo);
-    if (!respAntigo) return;
-
-    await setDoc(doc(db, "responsaveis", uidNovo), {
-      ...respAntigo,
-      email: userPai.email || respAntigo.email,
-      nomeResponsavel: userPai.displayName || respAntigo.nomeResponsavel,
-      photoURL: userPai.photoURL || respAntigo.photoURL || "",
-      uidMigradoDe: uidAntigo,
-      migradoEm: serverTimestamp(),
-      atualizadoEm: serverTimestamp(),
-    });
-
-    const qCriancas = query(
-      collection(db, "criancas"),
-      where("parentId", "==", uidAntigo)
-    );
-    const snapCriancas = await getDocs(qCriancas);
-    await Promise.all(
-      snapCriancas.docs.map((d) =>
-        updateDoc(doc(db, "criancas", d.id), { parentId: uidNovo })
-      )
-    );
-  } catch (err) {
-    console.error("Erro ao migrar responsável:", err);
-  }
+export async function migrarResponsavel() {
+  const { httpsCallable } = await import("firebase/functions");
+  const { functions } = await import("./firebaseFunctions");
+  const fn = httpsCallable(functions, "migrarResponsavel");
+  const res = await fn({});
+  return res.data;
 }
 
 /** Cria ou atualiza dados do responsável */
@@ -132,11 +116,13 @@ export async function getCriancaPorPai(uidPai) {
   const snap = await getDocs(q);
   if (snap.empty) return null;
   const d = snap.docs[0];
-  renovarAcessoLiberado(d.id, uidPai).catch(() => {});
+  // Sem renovação silenciosa da liberação de acesso (auditoria B3): a
+  // liberação vale pelo prazo gravado na criação (180 dias) e renovar
+  // passa a ser ação explícita do responsável (renovarAcessoLiberado).
   return { id: d.id, ...d.data() };
 }
 
-/** Renova a liberacao de acesso por mais 180 dias (chamada toda vez que o Painel carrega os dados da crianca) */
+/** Renova a liberação de acesso por mais 180 dias — só com ação explícita do responsável */
 export async function renovarAcessoLiberado(codigoAcesso, uidPai) {
   const agora = new Date();
   const expiraEm = new Date(agora.getTime() + 180 * 24 * 60 * 60 * 1000);
@@ -196,8 +182,6 @@ export async function getProgresso(codigoAcesso) {
     : { ...PROGRESSO_INICIAL };
 }
 
-const fmtDataSP = (d) => d.toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
-
 /**
  * Bimestre escolar atual pelo calendário (fuso SP), sem o responsável precisar trocar:
  * jan-abr = 1º, mai-jul = 2º, ago-set = 3º, out-dez = 4º
@@ -208,12 +192,6 @@ export function bimestreAtualSP(data = new Date()) {
   if (mes <= 7) return "2bimestre";
   if (mes <= 9) return "3bimestre";
   return "4bimestre";
-}
-
-/** Sábado ou domingo no fuso de SP — dia sem missões */
-export function ehFimDeSemanaSP(data = new Date()) {
-  const dia = new Date(fmtDataSP(data) + "T12:00:00").getDay();
-  return dia === 0 || dia === 6;
 }
 
 // Feriados nacionais (lei federal). Nesses dias o Desafio do dia é opcional e não fazer

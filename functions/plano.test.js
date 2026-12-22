@@ -1,0 +1,48 @@
+const { test } = require('node:test')
+const assert = require('node:assert')
+const { planoValido } = require('./plano')
+
+// Segunda-feira 2026-12-21 12:00 em São Paulo (15:00 UTC)
+const SEG = new Date('2026-12-21T15:00:00Z')
+const ts = (d) => ({ toDate: () => d })
+const dias = (base, n) => new Date(base.getTime() + n * 24 * 60 * 60 * 1000)
+
+test('pix_expirado nunca é válido', () => {
+  assert.equal(planoValido({ plano: 'pix_expirado', assinaturaAtiva: false }, SEG), false)
+  assert.equal(planoValido({ plano: 'expirado', trialInicio: ts(SEG) }, SEG), false)
+})
+
+test('assinaturaAtiva sozinha (forjável) não basta', () => {
+  assert.equal(planoValido({ assinaturaAtiva: true }, SEG), false)
+  assert.equal(planoValido({}, SEG), false)
+  assert.equal(planoValido(null, SEG), false)
+})
+
+test('cartão ativo com preapproval é válido, mesmo após trial expirado', () => {
+  const dados = {
+    assinaturaAtiva: true, assinaturaStatus: 'ativa',
+    mpPreapprovalId: 'abc', plano: 'expirado',
+  }
+  assert.equal(planoValido(dados, SEG), true)
+  assert.equal(planoValido({ ...dados, assinaturaStatus: 'cancelled' }, SEG), false)
+})
+
+test('pix pago vale por 30 dias e depois não', () => {
+  const dados = { plano: 'pix', pixStatus: 'pago', assinaturaAtiva: true, assinaturaInicio: ts(SEG) }
+  assert.equal(planoValido(dados, dias(SEG, 29)), true)
+  assert.equal(planoValido(dados, dias(SEG, 31)), false)
+  assert.equal(planoValido({ ...dados, pixStatus: 'pendente' }, SEG), false)
+})
+
+test('trial: 5 dias úteis a partir do início (seg a sex)', () => {
+  const dados = { trialInicio: ts(SEG) } // segunda
+  assert.equal(planoValido(dados, SEG), true)               // seg (dia 1)
+  assert.equal(planoValido(dados, dias(SEG, 4)), true)      // sex (dia 5)
+  assert.equal(planoValido(dados, dias(SEG, 5)), false)     // sáb: 5 dias úteis já passaram
+  assert.equal(planoValido(dados, dias(SEG, 7)), false)     // seg seguinte: acabou
+})
+
+test('trial sem trialInicio conta da criação do perfil', () => {
+  assert.equal(planoValido({ criadoEm: ts(SEG) }, dias(SEG, 2)), true)
+  assert.equal(planoValido({ criadoEm: ts(dias(SEG, -30)) }, SEG), false)
+})

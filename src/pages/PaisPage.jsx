@@ -7,7 +7,9 @@ import { gerarMissaoIA } from "../services/ia";
 import { httpsCallable } from "firebase/functions";
 import NovidadesPainel from "../components/NovidadesPainel";
 import { ConfigResumo, CaixaResumos } from "../components/ResumoPais";
-import { functions, auth } from "../services/firebase";
+import { functions } from "../services/firebaseFunctions";
+import { hashPin, pinValido } from "../utils/pinParental";
+import { auth } from "../services/auth";
 import {
   getResponsavel,
   getResponsavelPorEmail,
@@ -15,6 +17,7 @@ import {
   salvarResponsavel,
   getCriancaPorPai,
   criarCrianca,
+  renovarAcessoLiberado,
   atualizarCrianca,
   salvarMissao,
   getTodasMissoes,
@@ -548,12 +551,40 @@ async function gerarHash(texto) {
   return hashArray.map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-function gerarCodigo() {
-  const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
-  return Array.from(
-    { length: 6 },
-    () => chars[Math.floor(Math.random() * chars.length)],
-  ).join("");
+const PALAVRAS_INCENTIVO = [
+  "CORAJOSO", "CAMPEAO", "BRILHANTE", "VALENTE", "GENIO",
+  "ESTRELA", "FERA", "HEROI", "VELOZ", "MESTRE",
+];
+
+function gerarCodigo(nomeCrianca) {
+  // Código personalizado: NOME-INCENTIVO-SUFIXO (ex.: ENZO-CORAJOSO-7K9P4M).
+  // Nome e incentivo são para a criança reconhecer/decorar; a segurança
+  // está no sufixo aleatório criptográfico de 6 caracteres de alfabeto sem
+  // ambiguidade (sem 0/O/1/I/L). Códigos antigos (6 e 12 caracteres)
+  // continuam funcionando.
+  const primeiroNome = (nomeCrianca || "")
+    .trim()
+    .split(/\s+/)[0]
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toUpperCase()
+    .replace(/[^A-Z]/g, "")
+    .slice(0, 12);
+  const nome = primeiroNome.length >= 2 ? primeiroNome : "AGENTE";
+  const incentivo =
+    PALAVRAS_INCENTIVO[
+      crypto.getRandomValues(new Uint8Array(1))[0] % PALAVRAS_INCENTIVO.length
+    ];
+  const chars = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+  let sufixo = "";
+  while (sufixo.length < 6) {
+    const sorteio = new Uint8Array(12);
+    crypto.getRandomValues(sorteio);
+    for (const n of sorteio) {
+      if (n < 248 && sufixo.length < 6) sufixo += chars[n % chars.length];
+    }
+  }
+  return `${nome}-${incentivo}-${sufixo}`;
 }
 
 function formatarHora(timestamp) {
@@ -3532,8 +3563,14 @@ export default function PaisPage({ userPai, timer }) {
   const [erroFilho, setErroFilho] = useState("");
   const [codigoCopiado, setCodigoCopiado] = useState(false);
   const [linkCopiado, setLinkCopiado] = useState(false);
+  const [acessoRenovado, setAcessoRenovado] = useState(false);
   const [avatarFilho, setAvatarFilho] = useState("🧑‍🚀");
   const [mostrarAvatares, setMostrarAvatares] = useState(false);
+  const [bloqueioAtivo, setBloqueioAtivo] = useState(false);
+  const [pinNovo, setPinNovo] = useState("");
+  const [pinConfirmar, setPinConfirmar] = useState("");
+  const [msgBloqueio, setMsgBloqueio] = useState("");
+  const [salvandoBloqueio, setSalvandoBloqueio] = useState(false);
 
   const [secao, setSecao] = useState("visao");
   const [verDetalhesFilho, setVerDetalhesFilho] = useState(false);
@@ -3620,8 +3657,19 @@ export default function PaisPage({ userPai, timer }) {
         if (!resp && userPai.email) {
           const respAntigo = await getResponsavelPorEmail(userPai.email);
           if (respAntigo && respAntigo.id !== userPai.uid) {
-            await migrarResponsavel(respAntigo.id, userPai.uid, userPai);
-            resp = await getResponsavel(userPai.uid);
+            try {
+              await migrarResponsavel();
+              resp = await getResponsavel(userPai.uid);
+            } catch (err) {
+              // Não cai em cadastro duplicado: mostra o erro e para aqui
+              console.error("Erro ao migrar responsável:", err);
+              setErroECA(
+                "Encontramos seu cadastro anterior, mas a migração para esta conta falhou. " +
+                "Não crie um cadastro novo — tente entrar de novo ou fale com contato@olloapp.com.br.",
+              );
+              setEtapa("eca");
+              return;
+            }
           }
         }
         if (!resp) {
@@ -3642,6 +3690,7 @@ export default function PaisPage({ userPai, timer }) {
           return;
         }
         setFilho(crianca);
+        setBloqueioAtivo(crianca.bloqueioTempoAtivo === true);
         if (crianca.pixDiasRestantes !== undefined)
           setPixDiasRestantes(crianca.pixDiasRestantes);
         if (crianca.plano === "pix_expirado") setPixExpirado(true);
@@ -3710,7 +3759,7 @@ export default function PaisPage({ userPai, timer }) {
           orderBy: oby,
           onSnapshot: ons,
         } = await import("firebase/firestore");
-        const { db: dbFs } = await import("../services/firebase");
+        const { db: dbFs } = await import("../services/firebaseDb");
         const qSessoes = qry(
           col(dbFs, "quizSessions"),
           whr("codigoAcesso", "==", crianca.id),
@@ -3783,14 +3832,57 @@ export default function PaisPage({ userPai, timer }) {
   }, [gerando]);
 
   useEffect(() => {
-    if (timer?.ajustarTempo) timer.ajustarTempo(config.tempoEstudo);
-  }, [config.tempoEstudo, timer]);
-
-  useEffect(() => {
     if (secao !== "assinar") return;
     const t = setInterval(() => setFrasesIdx((i) => (i + 1) % 7), 4000);
     return () => clearInterval(t);
   }, [secao]);
+
+  // ── Bloqueio por tempo + PIN parental ──
+  // O limite (tempoEstudo) fica no responsável e é espelhado no documento
+  // da criança (tempoEstudoMin), que é o que o aparelho dela consegue ler.
+  // Ativar exige PIN definido: sem PIN padrão. Só o hash é gravado.
+  const handleSalvarBloqueio = async (ativar) => {
+    if (!filho?.id) return;
+    setMsgBloqueio("");
+    const querTrocarPin = pinNovo !== "" || pinConfirmar !== "";
+    if (ativar && !filho.pinParentalHash && !querTrocarPin) {
+      setMsgBloqueio("Defina um PIN de 4 números para ativar o bloqueio.");
+      return;
+    }
+    if (querTrocarPin) {
+      if (!pinValido(pinNovo)) {
+        setMsgBloqueio("PIN inválido: use 4 números, sem sequência (1234) nem repetidos (1111).");
+        return;
+      }
+      if (pinNovo !== pinConfirmar) {
+        setMsgBloqueio("Os PINs não conferem. Digite de novo.");
+        return;
+      }
+    }
+    setSalvandoBloqueio(true);
+    try {
+      const dados = {
+        bloqueioTempoAtivo: ativar,
+        tempoEstudoMin: config.tempoEstudo,
+      };
+      if (querTrocarPin) dados.pinParentalHash = await hashPin(filho.id, pinNovo);
+      await atualizarCrianca(filho.id, dados);
+      await salvarResponsavel(userPai.uid, { tempoEstudo: config.tempoEstudo });
+      setFilho((f) => ({ ...f, ...dados }));
+      setBloqueioAtivo(ativar);
+      setPinNovo("");
+      setPinConfirmar("");
+      setMsgBloqueio(
+        ativar
+          ? `Bloqueio ativado: ${config.tempoEstudo} min por dia. Ao atingir, pede o PIN.`
+          : "Bloqueio por tempo desativado.",
+      );
+    } catch (err) {
+      setMsgBloqueio("Erro ao salvar. Tente novamente.");
+    } finally {
+      setSalvandoBloqueio(false);
+    }
+  };
 
   const handleAceitarECA = async () => {
     if (!aceitouECA || !aceitouTermos) {
@@ -3834,7 +3926,7 @@ export default function PaisPage({ userPai, timer }) {
     setSalvandoFilho(true);
     setErroFilho("");
     try {
-      const codigo = gerarCodigo();
+      const codigo = gerarCodigo(nomeFilho);
       const dados = {
         parentId: userPai.uid,
         nome: nomeFilho.trim(),
@@ -5329,6 +5421,31 @@ export default function PaisPage({ userPai, timer }) {
                   WhatsApp
                 </button>
               </div>
+              <button
+                onClick={async () => {
+                  try {
+                    await renovarAcessoLiberado(filho.id, userPai.uid);
+                    setAcessoRenovado(true);
+                  } catch {
+                    setAcessoRenovado(false);
+                  }
+                }}
+                style={{
+                  width: "100%",
+                  marginTop: 8,
+                  padding: "10px",
+                  borderRadius: 10,
+                  border: `2px solid ${c.borda}`,
+                  background: "transparent",
+                  color: c.textoSub,
+                  fontWeight: 800,
+                  fontSize: "0.82rem",
+                  cursor: "pointer",
+                  fontFamily: "'Nunito', sans-serif",
+                }}
+              >
+                {acessoRenovado ? "Acesso renovado por 180 dias ✓" : "Renovar acesso da criança (180 dias)"}
+              </button>
             </div>
 
             {/* Banner motivacional - filho inativo hoje */}
@@ -5482,7 +5599,7 @@ export default function PaisPage({ userPai, timer }) {
                             setMostrarAvatares(false);
                             try {
                               const { db } =
-                                await import("../services/firebase");
+                                await import("../services/firebaseDb");
                               const { doc, setDoc } =
                                 await import("firebase/firestore");
                               await setDoc(
@@ -6641,7 +6758,7 @@ export default function PaisPage({ userPai, timer }) {
                       setConfig({ ...config, serie: s.id });
                       localStorage.setItem("eduplay_config_serie", s.id);
                       try {
-                        const { db } = await import("../services/firebase");
+                        const { db } = await import("../services/firebaseDb");
                         const { doc, setDoc } =
                           await import("firebase/firestore");
                         await setDoc(
@@ -7850,7 +7967,7 @@ export default function PaisPage({ userPai, timer }) {
                         const novo = Math.max(30, config.tempoEstudo - 15);
                         setConfig((p) => ({ ...p, tempoEstudo: novo }));
                         try {
-                          const { db } = await import("../services/firebase");
+                          const { db } = await import("../services/firebaseDb");
                           const { doc, setDoc } =
                             await import("firebase/firestore");
                           await setDoc(
@@ -7858,6 +7975,8 @@ export default function PaisPage({ userPai, timer }) {
                             { tempoEstudo: novo },
                             { merge: true },
                           );
+                          if (filho?.id)
+                            await atualizarCrianca(filho.id, { tempoEstudoMin: novo });
                         } catch (_) {}
                       }}
                       style={{
@@ -7881,7 +8000,7 @@ export default function PaisPage({ userPai, timer }) {
                         const novo = Math.min(120, config.tempoEstudo + 15);
                         setConfig((p) => ({ ...p, tempoEstudo: novo }));
                         try {
-                          const { db } = await import("../services/firebase");
+                          const { db } = await import("../services/firebaseDb");
                           const { doc, setDoc } =
                             await import("firebase/firestore");
                           await setDoc(
@@ -7889,6 +8008,8 @@ export default function PaisPage({ userPai, timer }) {
                             { tempoEstudo: novo },
                             { merge: true },
                           );
+                          if (filho?.id)
+                            await atualizarCrianca(filho.id, { tempoEstudoMin: novo });
                         } catch (_) {}
                       }}
                       style={{
@@ -8005,7 +8126,7 @@ export default function PaisPage({ userPai, timer }) {
                         const novo = Math.max(3, limiteMissoes - 1);
                         setLimiteMissoes(novo);
                         try {
-                          const { db } = await import("../services/firebase");
+                          const { db } = await import("../services/firebaseDb");
                           const { doc, setDoc } =
                             await import("firebase/firestore");
                           await setDoc(
@@ -8036,7 +8157,7 @@ export default function PaisPage({ userPai, timer }) {
                         const novo = Math.min(7, limiteMissoes + 1);
                         setLimiteMissoes(novo);
                         try {
-                          const { db } = await import("../services/firebase");
+                          const { db } = await import("../services/firebaseDb");
                           const { doc, setDoc } =
                             await import("firebase/firestore");
                           await setDoc(
@@ -8100,6 +8221,41 @@ export default function PaisPage({ userPai, timer }) {
                 </div>
               </div>
             </div>
+            {/* Bloqueio por tempo + PIN parental */}
+            <div style={{ background: c.card, border: `1.5px solid ${c.borda}`, borderRadius: 16, padding: "18px 18px" }}>
+              <p style={{ fontSize: "0.72rem", fontWeight: 800, color: c.textoSub, textTransform: "uppercase", letterSpacing: 1, margin: "0 0 10px" }}>
+                ⏰ Bloqueio por tempo
+              </p>
+              <p style={{ fontSize: "0.82rem", color: c.textoSub, lineHeight: 1.5, margin: "0 0 12px" }}>
+                {bloqueioAtivo
+                  ? `Ativado: a criança usa até ${config.tempoEstudo} min por dia e depois a tela bloqueia pedindo o PIN.`
+                  : "Desativado. Ao ativar, a criança usa até o tempo/dia escolhido acima e depois a tela bloqueia pedindo o PIN."}
+                {filho?.pinParentalHash ? " PIN já definido — preencha abaixo só para trocar." : " Para ativar, defina um PIN de 4 números."}
+              </p>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
+                <input type="password" inputMode="numeric" maxLength={4} placeholder="PIN (4 números)"
+                  value={pinNovo} onChange={(ev) => setPinNovo(ev.target.value.replace(/\D/g, ""))}
+                  style={{ flex: 1, minWidth: 120, padding: "12px", borderRadius: 12, border: `1.5px solid ${c.borda}`, background: c.card2, color: c.texto, fontSize: "1rem", textAlign: "center", letterSpacing: 4 }} />
+                <input type="password" inputMode="numeric" maxLength={4} placeholder="Confirmar PIN"
+                  value={pinConfirmar} onChange={(ev) => setPinConfirmar(ev.target.value.replace(/\D/g, ""))}
+                  style={{ flex: 1, minWidth: 120, padding: "12px", borderRadius: 12, border: `1.5px solid ${c.borda}`, background: c.card2, color: c.texto, fontSize: "1rem", textAlign: "center", letterSpacing: 4 }} />
+              </div>
+              {msgBloqueio && (
+                <p style={{ fontSize: "0.8rem", color: c.texto, margin: "0 0 10px" }}>{msgBloqueio}</p>
+              )}
+              <div style={{ display: "flex", gap: 8 }}>
+                <button disabled={salvandoBloqueio} onClick={() => handleSalvarBloqueio(true)}
+                  style={{ flex: 1, padding: "13px", borderRadius: 50, border: "none", background: c.accent, color: "#fff", fontWeight: 900, cursor: "pointer" }}>
+                  {bloqueioAtivo ? "Salvar bloqueio e PIN" : "Ativar bloqueio"}
+                </button>
+                {bloqueioAtivo && (
+                  <button disabled={salvandoBloqueio} onClick={() => handleSalvarBloqueio(false)}
+                    style={{ padding: "13px 18px", borderRadius: 50, border: `1.5px solid ${c.borda}`, background: "transparent", color: c.texto, fontWeight: 800, cursor: "pointer" }}>
+                    Desativar
+                  </button>
+                )}
+              </div>
+            </div>
             {/* Resumo para os pais: diário, semanal, mensal ou desligado */}
             <ConfigResumo c={c} uid={userPai?.uid} />
             {/* Toggle missoes automaticas */}
@@ -8160,7 +8316,7 @@ export default function PaisPage({ userPai, timer }) {
                     const novo = !autoMissoes;
                     setAutoMissoes(novo);
                     try {
-                      const { db } = await import("../services/firebase");
+                      const { db } = await import("../services/firebaseDb");
                       const { doc, setDoc } =
                         await import("firebase/firestore");
                       await setDoc(
@@ -8593,7 +8749,7 @@ export default function PaisPage({ userPai, timer }) {
                 <button
                   onClick={async () => {
                     try {
-                      const { db } = await import("../services/firebase");
+                      const { db } = await import("../services/firebaseDb");
                       const { doc, setDoc } =
                         await import("firebase/firestore");
                       if (!userPai?.uid) {
@@ -8753,7 +8909,7 @@ export default function PaisPage({ userPai, timer }) {
                         if (!confirm("Excluir o prêmio salvo?")) return;
                         try {
                           const { db, storage } =
-                            await import("../services/firebase");
+                            await import("../services/firebaseDb");
                           const { doc, setDoc } =
                             await import("firebase/firestore");
                           const { ref, deleteObject } =
@@ -8881,7 +9037,7 @@ export default function PaisPage({ userPai, timer }) {
                           setUploadingFoto(true);
                           try {
                             const { storage } =
-                              await import("../services/firebase");
+                              await import("../services/firebaseDb");
                             const { ref, uploadBytes, getDownloadURL } =
                               await import("firebase/storage");
                             const storageRef = ref(

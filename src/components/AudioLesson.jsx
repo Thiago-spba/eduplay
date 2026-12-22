@@ -1,7 +1,7 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import { getFunctions, httpsCallable } from "firebase/functions";
 import { collection, query, where, getDocs } from "firebase/firestore";
-import { db } from "../services/firebase";
+import { db } from "../services/firebaseDb";
 
 function dividirEmPalavras(texto) {
   return texto?.trim().split(/\s+/) || [];
@@ -505,7 +505,7 @@ function ModoOuvir({ texto, c, velIdx, setVelIdx, audioAtivo, setAudioAtivo }) {
           const r = await httpsCallable(
             getFunctions(undefined, "us-central1"),
             "gerarAudio",
-          )({ texto: blocos[idx] });
+          )({ texto: blocos[idx], codigoAcesso: localStorage.getItem("eduplay_codigo_acesso") });
           audioUrl = r.data.audioUrl;
           cacheRef.current[idx] = audioUrl;
         }

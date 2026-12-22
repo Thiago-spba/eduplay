@@ -4,6 +4,7 @@ const { defineSecret } = require('firebase-functions/params')
 const Anthropic = require('@anthropic-ai/sdk')
 const admin = require('firebase-admin')
 const crypto = require('crypto')
+const { planoValido } = require('./plano')
 
 const ANTHROPIC_KEY = defineSecret('ANTHROPIC_API_KEY')
 const GOOGLE_TTS_KEY = defineSecret('GOOGLE_TTS_KEY')
@@ -362,12 +363,6 @@ const NOMES = {
 // no Firestore (verificarTrialExpirado escreve nele), só não era lido
 // em nenhum outro lugar. Ver relatório de auditoria, item B1.
 // ═══════════════════════════════════════════════════════════════════════
-function planoValido(dadosCrianca) {
-  if (!dadosCrianca) return false
-  if (dadosCrianca.assinaturaAtiva === true) return true
-  return dadosCrianca.plano !== 'expirado'
-}
-
 /**
  * Busca a criança pelo código de acesso e garante que ela pertence ao
  * responsável autenticado (mesma regra do firestore.rules) antes de
@@ -422,6 +417,102 @@ async function exigirResponsavelComAcessoValido(uid) {
   }
 }
 
+
+// ── Helpers de acesso/custo (auditoria 22/12/2026, B4/B5) ──────────────
+const ehAnonimo = (request) =>
+  request.auth?.token?.firebase?.sign_in_provider === 'anonymous'
+
+// Rate limit diário atômico (transação): chamadas paralelas não furam o teto.
+async function consumirRateLimit(nome, uid, limite) {
+  const hoje = new Date().toISOString().slice(0, 10)
+  const ref = db.collection('rateLimits').doc(`${nome}_${uid}_${hoje}`)
+  const total = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref)
+    const atual = snap.exists ? (snap.data().total || 0) : 0
+    if (atual >= limite) return limite + 1
+    tx.set(ref, { total: atual + 1, atualizadoEm: admin.firestore.FieldValue.serverTimestamp() }, { merge: true })
+    return atual + 1
+  })
+  if (total > limite) {
+    throw new HttpsError('resource-exhausted', 'LIMITE_DIARIO')
+  }
+  return total
+}
+
+// Criança com plano válido, chamada pela criança (login anônimo + código)
+// ou pelo responsável dono. Exige também a liberação de acesso vigente
+// quando quem chama não é o dono — o código sozinho não basta sem ela.
+async function exigirCriancaComPlano(request, codigoAcesso) {
+  if (!codigoAcesso || typeof codigoAcesso !== 'string' || codigoAcesso.includes('/') || codigoAcesso.trim() === '') {
+    throw new HttpsError('invalid-argument', 'Código de acesso obrigatório.')
+  }
+  const snap = await db.collection('criancas').doc(codigoAcesso.trim()).get()
+  if (!snap.exists) throw new HttpsError('not-found', 'Perfil não encontrado.')
+  const dados = snap.data()
+  const ehDono = dados.parentId === request.auth.uid
+  const liberacao = dados.acessoLiberado?.expiraEm
+  const liberacaoVigente = liberacao && (liberacao.toDate ? liberacao.toDate() : new Date(liberacao)) > new Date()
+  if (!ehDono && !liberacaoVigente) {
+    throw new HttpsError('permission-denied', 'Acesso não liberado pelo responsável.')
+  }
+  if (!planoValido(dados)) {
+    throw new HttpsError('permission-denied', 'ASSINATURA_EXPIRADA')
+  }
+  return dados
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════
+// migrarResponsavel — uid do Google mudou (conta recriada)
+// O cliente não pode trocar parentId (regra S15), então a migração é no
+// servidor: só migra quem prova ser dono do mesmo e-mail verificado do
+// cadastro antigo. Copia o responsável para o uid novo, reaponta as
+// crianças e marca o documento antigo como migrado (não apaga nada).
+// ═══════════════════════════════════════════════════════════════════════
+exports.migrarResponsavel = onCall(
+  { region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
+    if (ehAnonimo(request)) throw new HttpsError('permission-denied', 'Acesso restrito ao responsável.')
+    const email = request.auth.token?.email
+    if (!email || request.auth.token?.email_verified !== true) {
+      throw new HttpsError('permission-denied', 'E-mail não verificado.')
+    }
+    await consumirRateLimit('migrarResponsavel', request.auth.uid, 5)
+
+    const uidNovo = request.auth.uid
+    const antigos = await db.collection('responsaveis').where('email', '==', email).get()
+    const antigo = antigos.docs.find(d => d.id !== uidNovo && !d.data().uidMigradoPara)
+    if (!antigo) return { ok: true, migrado: false }
+
+    const dadosAntigos = antigo.data()
+    const novoRef = db.collection('responsaveis').doc(uidNovo)
+    const criancasSnap = await db.collection('criancas').where('parentId', '==', antigo.id).get()
+
+    const batch = db.batch()
+    batch.set(novoRef, {
+      ...dadosAntigos,
+      email,
+      nomeResponsavel: request.auth.token.name || dadosAntigos.nomeResponsavel || email,
+      photoURL: request.auth.token.picture || dadosAntigos.photoURL || '',
+      uidMigradoDe: antigo.id,
+      migradoEm: admin.firestore.FieldValue.serverTimestamp(),
+      atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true })
+    criancasSnap.docs.forEach(d => batch.update(d.ref, {
+      parentId: uidNovo,
+      atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+    }))
+    batch.update(antigo.ref, {
+      uidMigradoPara: uidNovo,
+      status: 'migrado',
+      atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+    })
+    await batch.commit()
+    return { ok: true, migrado: true, criancas: criancasSnap.size }
+  }
+)
+
 // ═══════════════════════════════════════════════════════════════════════
 // gerarMissao
 // ═══════════════════════════════════════════════════════════════════════
@@ -434,21 +525,21 @@ exports.gerarMissao = onCall(
     // Rate limit de seguranca — teto generoso, acima do maximo que a
     // configuracao do responsavel permite (7/dia), so pra barrar abuso
     const uidMissao = request.auth.uid
-    const hojeMissao = new Date().toISOString().slice(0, 10)
-    const rateRefMissao = db.collection('rateLimits').doc(`gerarMissao_${uidMissao}_${hojeMissao}`)
-    const rateSnapMissao = await rateRefMissao.get()
-    const totalMissaoHoje = rateSnapMissao.exists ? (rateSnapMissao.data().total || 0) : 0
-    if (totalMissaoHoje >= 10) {
-      throw new HttpsError('resource-exhausted', 'Limite diário de geração atingido.')
-    }
-    await rateRefMissao.set({ total: totalMissaoHoje + 1, atualizadoEm: admin.firestore.FieldValue.serverTimestamp() }, { merge: true })
+    await consumirRateLimit('gerarMissao', uidMissao, 10)
 
     const { disciplina, serie, bimestre, tema, contextoTemporal, isDemo, titulosJaGerados, codigoAcesso } = request.data
     if (isDemo === true) {
       const uid = request.auth.uid
+      // Demo única reivindicada no servidor (transação): o cliente não
+      // consegue resetar `usada` para gerar missões grátis em série.
       const demoRef = db.collection('demos').doc(uid)
-      const demoSnap = await demoRef.get()
-      if (demoSnap.exists && demoSnap.data().usada === true) throw new HttpsError('already-exists', 'Demo já utilizada.')
+      const jaUsada = await db.runTransaction(async (tx) => {
+        const snap = await tx.get(demoRef)
+        if (snap.exists && snap.data().usada === true) return true
+        tx.set(demoRef, { usada: true, usadaEm: admin.firestore.FieldValue.serverTimestamp() }, { merge: true })
+        return false
+      })
+      if (jaUsada) throw new HttpsError('already-exists', 'Demo já utilizada.')
     } else {
       // Fora da demo gratuita, só gera missão pra quem tem um filho com
       // trial ativo ou assinatura em dia — ver planoValido() acima.
@@ -465,7 +556,7 @@ exports.gerarMissao = onCall(
     if (temaSanitizado.length < 3) throw new HttpsError('invalid-argument', 'Tema muito curto.')
 const curriculoEspecifico = CURRICULO[disciplina]?.[serie]?.[bimestre] || ''
 const antiRepeticao = titulosJaGerados && titulosJaGerados.length > 0
-  ? `\n\nTÍTULOS JÁ GERADOS ANTERIORMENTE — NÃO REPITA ESTES ASSUNTOS:\n${titulosJaGerados.slice(0, 10).map(t => `- ${t}`).join('\n')}\nCrie um ângulo completamente diferente dentro do mesmo currículo.`
+  ? `\n\nTÍTULOS JÁ GERADOS ANTERIORMENTE — NÃO REPITA ESTES ASSUNTOS:\n${titulosJaGerados.filter(t => typeof t === 'string').slice(0, 10).map(t => `- ${t.slice(0, 120)}`).join('\n')}\nCrie um ângulo completamente diferente dentro do mesmo currículo.`
   : ''
     // Título metafórico não mostra o conteúdo (ex.: duas missões seguidas de perímetro e área,
     // uma "Mapa Perdido" e outra "Terreno Desaparecido"): a pergunta central das últimas mostra
@@ -635,9 +726,12 @@ exports.gerarAudio = onCall(
   { secrets: [GOOGLE_TTS_KEY], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
-    const { texto } = request.data
-    if (!texto || typeof texto !== 'string' || texto.length > 5000) throw new HttpsError('invalid-argument', 'Texto inválido.')
-    const textoLimpo = texto.trim().slice(0, 5000)
+    const { texto, codigoAcesso } = request.data || {}
+    // Blocos de leitura do app têm ~200 caracteres; 1.500 cobre o roteiro
+    // inteiro com folga e corta o abuso de TTS pago por anônimos (B5).
+    if (!texto || typeof texto !== 'string' || texto.length > 1500) throw new HttpsError('invalid-argument', 'Texto inválido.')
+    await exigirCriancaComPlano(request, codigoAcesso)
+    const textoLimpo = texto.trim().slice(0, 1500)
     try {
       // Cache — mesmo texto ja convertido antes reaproveita o arquivo,
       // sem pagar a API do Google de novo
@@ -646,6 +740,7 @@ exports.gerarAudio = onCall(
       const bucket = admin.storage().bucket()
       const file = bucket.file(nomeArquivo)
       const [jaExiste] = await file.exists()
+      if (!jaExiste) await consumirRateLimit('gerarAudio', request.auth.uid, 40)
       if (jaExiste) {
         const audioUrl = `https://storage.googleapis.com/${bucket.name}/${nomeArquivo}`
         return { ok: true, audioUrl, cache: true }
@@ -684,9 +779,10 @@ exports.gerarAudioAssistente = onCall(
   { secrets: [GOOGLE_TTS_KEY], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
-    const { texto } = request.data
-    if (!texto || typeof texto !== 'string') throw new HttpsError('invalid-argument', 'Texto vazio.')
-    const textoLimpoAssist = texto.trim().slice(0, 1000)
+    const { texto, codigoAcesso } = request.data || {}
+    if (!texto || typeof texto !== 'string' || texto.length > 600) throw new HttpsError('invalid-argument', 'Texto inválido.')
+    await exigirCriancaComPlano(request, codigoAcesso)
+    const textoLimpoAssist = texto.trim().slice(0, 600)
     try {
       // Cache — mesmo texto ja convertido antes reaproveita o arquivo,
       // sem pagar a API do Google de novo
@@ -695,6 +791,7 @@ exports.gerarAudioAssistente = onCall(
       const bucketAssist = admin.storage().bucket()
       const fileAssist = bucketAssist.file(nomeArquivoAssist)
       const [jaExisteAssist] = await fileAssist.exists()
+      if (!jaExisteAssist) await consumirRateLimit('gerarAudioAssistente', request.auth.uid, 30)
       if (jaExisteAssist) {
         const [bufferCache] = await fileAssist.download()
         return { ok: true, audioBase64: bufferCache.toString('base64'), cache: true }
@@ -732,19 +829,17 @@ exports.gerarMetadadosPodcast = onCall(
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
 
-    // Rate limit de seguranca — teto generoso (acompanha o ritmo de geracao de missoes)
-    const uidPod = request.auth.uid
-    const hojePod = new Date().toISOString().slice(0, 10)
-    const rateRefPod = db.collection('rateLimits').doc(`gerarMetadadosPodcast_${uidPod}_${hojePod}`)
-    const rateSnapPod = await rateRefPod.get()
-    const totalPodHoje = rateSnapPod.exists ? (rateSnapPod.data().total || 0) : 0
-    if (totalPodHoje >= 15) {
-      throw new HttpsError('resource-exhausted', 'Limite diário atingido.')
+    // Só o admin publica podcast: função de IA paga não fica aberta a
+    // qualquer conta (antes bastava login anônimo).
+    if (ehAnonimo(request) || request.auth.token.email !== 'thiago.rpba@gmail.com' || request.auth.token.email_verified !== true) {
+      throw new HttpsError('permission-denied', 'Acesso restrito ao administrador.')
     }
-    await rateRefPod.set({ total: totalPodHoje + 1, atualizadoEm: admin.firestore.FieldValue.serverTimestamp() }, { merge: true })
+    await consumirRateLimit('gerarMetadadosPodcast', request.auth.uid, 15)
 
-    const { disciplina, bimestre, serie } = request.data
-    if (!disciplina || !bimestre || !serie) throw new HttpsError('invalid-argument', 'Dados inválidos.')
+    const { disciplina, bimestre, serie } = request.data || {}
+    if (!DISCIPLINAS_PERMITIDAS.includes(disciplina) || !BIMESTRES_PERMITIDOS.includes(bimestre) || !SERIES_PERMITIDAS.includes(serie)) {
+      throw new HttpsError('invalid-argument', 'Dados inválidos.')
+    }
     const curriculoEspecifico = CURRICULO[disciplina]?.[serie]?.[bimestre] || ''
     const nomeDisc = NOMES.disciplina[disciplina] || disciplina
     const nomeSerie = NOMES.serie[serie] || serie
@@ -770,17 +865,11 @@ exports.perguntarAssistente = onCall(
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
 
-    // Rate limit — mesma logica do orientacaoFamiliar, evita custo inesperado na API
-    const uid = request.auth.uid
-    const hoje = new Date().toISOString().slice(0, 10) // YYYY-MM-DD
-    const rateRef = db.collection('rateLimits').doc(`perguntarAssistente_${uid}_${hoje}`)
-    const rateSnap = await rateRef.get()
-    const totalHoje = rateSnap.exists ? (rateSnap.data().total || 0) : 0
-    if (totalHoje >= 15) {
-      throw new HttpsError('resource-exhausted', 'LIMITE_DIARIO')
-    }
-
-    const { pergunta, tema, disciplina, resumo } = request.data
+    const { pergunta, tema: temaBruto, disciplina: disciplinaBruta, resumo, codigoAcesso } = request.data || {}
+    await exigirCriancaComPlano(request, codigoAcesso)
+    const totalHoje = await consumirRateLimit('perguntarAssistente', request.auth.uid, 15)
+    const tema = typeof temaBruto === 'string' ? temaBruto.slice(0, 120) : ''
+    const disciplina = typeof disciplinaBruta === 'string' ? disciplinaBruta.slice(0, 40) : ''
     if (!pergunta || typeof pergunta !== 'string') throw new HttpsError('invalid-argument', 'Pergunta vazia.')
     if (pergunta.length > 500) throw new HttpsError('invalid-argument', 'Pergunta muito longa.')
     const client = new Anthropic({ apiKey: ANTHROPIC_KEY.value() })
@@ -794,15 +883,7 @@ exports.perguntarAssistente = onCall(
     // A tela mostra texto puro: remove qualquer markdown que escape (ex.: **negrito**)
     const respostaLimpa = msg.content[0].text.replace(/\*\*?([^*]+)\*\*?/g, '$1').replace(/^#+\s*/gm, '')
 
-    // Incrementa contador de rate limit
-    await rateRef.set({
-      total: totalHoje + 1,
-      uid,
-      data: hoje,
-      atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
-    }, { merge: true })
-
-    return { resposta: respostaLimpa, restantes: 15 - (totalHoje + 1) }
+    return { resposta: respostaLimpa, restantes: Math.max(0, 15 - totalHoje) }
   }
 )
 
@@ -814,15 +895,9 @@ exports.avaliarExplicacao = onCall(
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
 
-    const uid = request.auth.uid
-    const hoje = new Date().toISOString().slice(0, 10)
-    const rateRef = db.collection('rateLimits').doc(`avaliarExplicacao_${uid}_${hoje}`)
-    const rateSnap = await rateRef.get()
-    const totalHoje = rateSnap.exists ? (rateSnap.data().total || 0) : 0
-    if (totalHoje >= 40) throw new HttpsError('resource-exhausted', 'LIMITE_DIARIO')
-    await rateRef.set({ total: totalHoje + 1, atualizadoEm: admin.firestore.FieldValue.serverTimestamp() }, { merge: true })
-
-    const { pergunta, pontosChave, resumo, resposta, serie } = request.data || {}
+    const { pergunta, pontosChave, resumo, resposta, serie, codigoAcesso } = request.data || {}
+    await exigirCriancaComPlano(request, codigoAcesso)
+    await consumirRateLimit('avaliarExplicacao', request.auth.uid, 40)
     if (typeof pergunta !== 'string' || !pergunta.trim()) throw new HttpsError('invalid-argument', 'Pergunta vazia.')
     if (typeof resposta !== 'string' || !resposta.trim()) throw new HttpsError('invalid-argument', 'Resposta vazia.')
     const pontos = (Array.isArray(pontosChave) ? pontosChave : []).filter(p => typeof p === 'string').slice(0, 4).map(p => p.slice(0, 200))
@@ -872,8 +947,9 @@ exports.buscarVideoAula = onCall(
   { secrets: [GOOGLE_TTS_KEY], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 20 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
-    const { busca } = request.data || {}
+    const { busca, codigoAcesso } = request.data || {}
     if (typeof busca !== 'string' || busca.trim().length < 3) throw new HttpsError('invalid-argument', 'Busca vazia.')
+    await exigirCriancaComPlano(request, codigoAcesso)
     const termo = busca.trim().slice(0, 120)
     // "v2": cache novo, já com o filtro de vídeos de ENEM/vestibular (o antigo podia ter esses vídeos)
     const chave = crypto.createHash('sha256').update('v2|' + normQuiz(termo)).digest('hex').slice(0, 32)
@@ -886,13 +962,7 @@ exports.buscarVideoAula = onCall(
     }
 
     // Rate limit só para buscas novas (o cache é de graça)
-    const uid = request.auth.uid
-    const hoje = new Date().toISOString().slice(0, 10)
-    const rateRef = db.collection('rateLimits').doc(`buscarVideoAula_${uid}_${hoje}`)
-    const rateSnap = await rateRef.get()
-    const totalHoje = rateSnap.exists ? (rateSnap.data().total || 0) : 0
-    if (totalHoje >= 15) throw new HttpsError('resource-exhausted', 'LIMITE_DIARIO')
-    await rateRef.set({ total: totalHoje + 1, atualizadoEm: admin.firestore.FieldValue.serverTimestamp() }, { merge: true })
+    await consumirRateLimit('buscarVideoAula', request.auth.uid, 15)
 
     const params = new URLSearchParams({
       // Os "-" pedem ao YouTube para evitar vídeos de ENEM/vestibular (são para alunos mais velhos)
@@ -1083,20 +1153,14 @@ exports.gerarMensagemMotivacional = onCall(
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
 
-    // Rate limit de seguranca — teto generoso, o pai normalmente ve isso
-    // poucas vezes por dia ao abrir o painel
-    const uidMot = request.auth.uid
-    const hojeMot = new Date().toISOString().slice(0, 10)
-    const rateRefMot = db.collection('rateLimits').doc(`gerarMensagemMotivacional_${uidMot}_${hojeMot}`)
-    const rateSnapMot = await rateRefMot.get()
-    const totalMotHoje = rateSnapMot.exists ? (rateSnapMot.data().total || 0) : 0
-    if (totalMotHoje >= 20) {
-      throw new HttpsError('resource-exhausted', 'Limite diário atingido.')
-    }
-    await rateRefMot.set({ total: totalMotHoje + 1, atualizadoEm: admin.firestore.FieldValue.serverTimestamp() }, { merge: true })
+    if (ehAnonimo(request)) throw new HttpsError('permission-denied', 'Acesso restrito ao responsável.')
+    await exigirResponsavelComAcessoValido(request.auth.uid)
+    await consumirRateLimit('gerarMensagemMotivacional', request.auth.uid, 20)
 
-    const { nomeFilho, serie, totalMissoes, ultimoPercentual, diasAtivos, tituloMissao, topicos } = request.data
-    if (!nomeFilho || typeof nomeFilho !== 'string') throw new HttpsError('invalid-argument', 'Nome do filho obrigatorio.')
+    const { nomeFilho: nomeBruto, serie, totalMissoes, ultimoPercentual, diasAtivos, tituloMissao: tituloBruto, topicos } = request.data || {}
+    if (!nomeBruto || typeof nomeBruto !== 'string') throw new HttpsError('invalid-argument', 'Nome do filho obrigatorio.')
+    const nomeFilho = nomeBruto.slice(0, 60)
+    const tituloMissao = typeof tituloBruto === 'string' ? tituloBruto.slice(0, 160) : ''
 
     let nivelDesempenho = 'sem_dados'
     if (ultimoPercentual !== null && ultimoPercentual !== undefined) {
@@ -1112,7 +1176,7 @@ exports.gerarMensagemMotivacional = onCall(
       ruim:      nomeFilho + ' acertou ' + ultimoPercentual + '% na ultima atividade — esta com dificuldades.',
     }[nivelDesempenho]
 
-    const topicosTexto = topicos && topicos.length > 0 ? topicos.slice(0, 3).join(', ') : ''
+    const topicosTexto = Array.isArray(topicos) ? topicos.filter(t => typeof t === 'string').slice(0, 3).map(t => t.slice(0, 80)).join(', ') : ''
     const missaoTexto = tituloMissao ? 'Titulo da missao: ' + tituloMissao + '. Topicos estudados: ' + topicosTexto : ''
 
     const prompt = 'Voce e um psicologo educacional especialista em motivacao parental.\n\nGere duas coisas para o responsavel de ' + nomeFilho + ', aluno do ' + (serie || '6 ano') + '.\n\nCONTEXTO:\n- ' + contexto + '\n- Total de missoes concluidas: ' + (totalMissoes || 0) + '\n- Dias ativos no app: ' + (diasAtivos || 0) + '\n- ' + missaoTexto + '\n\nRESPONDA APENAS WITH ESTE JSON SEM MARKDOWN:\n{\n  "mensagem": "mensagem de 2-3 frases para o responsavel. Honesto sobre o desempenho. Termina com uma acao concreta para hoje. Sem emojis. Sem saudacao.",\n  "perguntas": [\n    "pergunta 1 especifica sobre o conteudo de ' + (tituloMissao || 'a missao') + ' — que o filho possa responder",\n    "pergunta 2 conectando o conteudo com situacoes do dia a dia do filho",\n    "pergunta 3 que estimule o filho a explicar o conceito com suas proprias palavras"\n  ]\n}'
@@ -1149,6 +1213,22 @@ const { onRequest } = require('firebase-functions/v2/https')
 const MP_ACCESS_TOKEN = defineSecret('MP_ACCESS_TOKEN')
 const MP_PUBLIC_KEY   = defineSecret('MP_PUBLIC_KEY')
 
+// Pagamento só para criança existente e do próprio responsável (B4):
+// antes, qualquer autenticado sobrescrevia campos de pagamento de outra
+// família e criava documentos-fantasma para códigos inexistentes.
+async function exigirCriancaDoResponsavel(request, codigoAcesso) {
+  if (ehAnonimo(request)) throw new HttpsError('permission-denied', 'Acesso restrito ao responsável.')
+  if (!codigoAcesso || typeof codigoAcesso !== 'string' || codigoAcesso.includes('/') || codigoAcesso.trim() === '') {
+    throw new HttpsError('invalid-argument', 'Código de acesso obrigatório e válido.')
+  }
+  const snap = await db.collection('criancas').doc(codigoAcesso.trim()).get()
+  if (!snap.exists) throw new HttpsError('not-found', 'Perfil não encontrado.')
+  if (snap.data().parentId !== request.auth.uid) {
+    throw new HttpsError('permission-denied', 'Este perfil não pertence a esta conta.')
+  }
+  return snap.data()
+}
+
 /** Cria link de checkout de assinatura no Mercado Pago */
 exports.criarAssinatura = onCall(
   { secrets: [MP_ACCESS_TOKEN], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
@@ -1156,21 +1236,8 @@ exports.criarAssinatura = onCall(
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
     const { codigoAcesso, emailResponsavel, nomeResponsavel } = request.data
 
-    // Rate limit — evita spam de cobrancas criadas no Mercado Pago
-    const uidPag = request.auth.uid
-    const hojePag = new Date().toISOString().slice(0, 10)
-    const rateRefPag = db.collection('rateLimits').doc(`criarAssinatura_${uidPag}_${hojePag}`)
-    const rateSnapPag = await rateRefPag.get()
-    const totalPagHoje = rateSnapPag.exists ? (rateSnapPag.data().total || 0) : 0
-    if (totalPagHoje >= 5) {
-      throw new HttpsError('resource-exhausted', 'Limite de tentativas atingido. Tente novamente amanhã ou contate o suporte.')
-    }
-    await rateRefPag.set({ total: totalPagHoje + 1, atualizadoEm: admin.firestore.FieldValue.serverTimestamp() }, { merge: true })
-    
-    // Sanitização e defesa NoSQL Injection contra o ID do documento Firestore
-    if (!codigoAcesso || typeof codigoAcesso !== 'string' || codigoAcesso.includes('/') || codigoAcesso.trim() === '') {
-      throw new HttpsError('invalid-argument', 'Código de acesso obrigatório e válido.')
-    }
+    await exigirCriancaDoResponsavel(request, codigoAcesso)
+    await consumirRateLimit('criarAssinatura', request.auth.uid, 5)
 
     try {
       const response = await fetch('https://api.mercadopago.com/preapproval', {
@@ -1226,20 +1293,8 @@ exports.criarPagamentoPix = onCall(
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
     const { codigoAcesso, emailResponsavel, nomeResponsavel } = request.data
 
-    // Rate limit — evita spam de cobrancas PIX criadas no Mercado Pago
-    const uidPix = request.auth.uid
-    const hojePix = new Date().toISOString().slice(0, 10)
-    const rateRefPix = db.collection('rateLimits').doc(`criarPagamentoPix_${uidPix}_${hojePix}`)
-    const rateSnapPix = await rateRefPix.get()
-    const totalPixHoje = rateSnapPix.exists ? (rateSnapPix.data().total || 0) : 0
-    if (totalPixHoje >= 5) {
-      throw new HttpsError('resource-exhausted', 'Limite de tentativas atingido. Tente novamente amanhã ou contate o suporte.')
-    }
-    await rateRefPix.set({ total: totalPixHoje + 1, atualizadoEm: admin.firestore.FieldValue.serverTimestamp() }, { merge: true })
-
-    if (!codigoAcesso || typeof codigoAcesso !== 'string' || codigoAcesso.includes('/') || codigoAcesso.trim() === '') {
-      throw new HttpsError('invalid-argument', 'Código de acesso obrigatório e válido.')
-    }
+    await exigirCriancaDoResponsavel(request, codigoAcesso)
+    await consumirRateLimit('criarPagamentoPix', request.auth.uid, 5)
 
     try {
       const response = await fetch('https://api.mercadopago.com/v1/payments', {
@@ -1315,8 +1370,16 @@ exports.webhookMP = onRequest(
           res.status(200).send('OK'); return;
         }
         const cleanPix = codigoPix.trim()
+        const criancaPixSnap = await db.collection('criancas').doc(cleanPix).get()
+        if (!criancaPixSnap.exists) { res.status(200).send('OK'); return; }
 
         if (pagamento.status === 'approved') {
+          // Só ativa pelo valor/moeda do plano: pagamento aprovado de outro
+          // valor/produto com o mesmo external_reference não libera acesso.
+          if (Number(pagamento.transaction_amount) !== 20 || pagamento.currency_id !== 'BRL') {
+            console.warn('[pix] valor/moeda divergente, acesso nao liberado')
+            res.status(200).send('OK'); return;
+          }
           await db.collection('criancas').doc(cleanPix).set({
             assinaturaAtiva: true,
             plano: 'pix',
@@ -1325,13 +1388,13 @@ exports.webhookMP = onRequest(
             assinaturaInicio: admin.firestore.FieldValue.serverTimestamp(),
             atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
           }, { merge: true })
-          console.log(`✅ PIX aprovado — acesso liberado: ${cleanPix}`)
+          console.log('[pix] aprovado, acesso liberado')
         } else if (pagamento.status === 'cancelled' || pagamento.status === 'rejected' || pagamento.status === 'expired') {
           await db.collection('criancas').doc(cleanPix).set({
             pixStatus: pagamento.status,
             atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
           }, { merge: true })
-          console.log(`[pix] ${pagamento.status}: ${cleanPix}`)
+          console.log(`[pix] status ${pagamento.status}`)
         }
         res.status(200).send('OK'); return;
       }
@@ -1360,8 +1423,17 @@ exports.webhookMP = onRequest(
       }
 
       const cleanCodigo = codigoAcesso.trim()
+      const criancaSnap = await db.collection('criancas').doc(cleanCodigo).get()
+      if (!criancaSnap.exists) { res.status(200).send('OK'); return; }
 
       if (status === 'authorized') {
+        const valorRecorrente = assinatura.auto_recurring?.transaction_amount
+        const moedaRecorrente = assinatura.auto_recurring?.currency_id
+        if ((valorRecorrente !== undefined && Number(valorRecorrente) !== 20) ||
+            (moedaRecorrente !== undefined && moedaRecorrente !== 'BRL')) {
+          console.warn('[assinatura] valor/moeda divergente, acesso nao liberado')
+          res.status(200).send('OK'); return;
+        }
         // Pagamento confirmado — ativa acesso
         await db.collection('criancas').doc(cleanCodigo).set({
           assinaturaAtiva: true,
@@ -1370,7 +1442,7 @@ exports.webhookMP = onRequest(
           assinaturaInicio: admin.firestore.FieldValue.serverTimestamp(),
           atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
         }, { merge: true })
-        console.log(`✅ Assinatura ativada: ${cleanCodigo}`)
+        console.log('[assinatura] ativada')
       } else if (status === 'cancelled' || status === 'paused') {
         // Cancelado — desativa acesso
         await db.collection('criancas').doc(cleanCodigo).set({
@@ -1378,7 +1450,7 @@ exports.webhookMP = onRequest(
           assinaturaStatus: status,
           atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
         }, { merge: true })
-        console.log(`❌ Assinatura ${status}: ${cleanCodigo}`)
+        console.log(`[assinatura] ${status}`)
       }
 
       res.status(200).send('OK')
@@ -1398,17 +1470,9 @@ exports.orientacaoFamiliar = onCall(
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
 
-    const uid = request.auth.uid
-    await exigirResponsavelComAcessoValido(uid)
-
-    const hoje = new Date().toISOString().slice(0, 10) // YYYY-MM-DD
-    const rateRef = db.collection('rateLimits').doc(`orientacao_${uid}_${hoje}`)
-    const rateSnap = await rateRef.get()
-    const totalHoje = rateSnap.exists ? (rateSnap.data().total || 0) : 0
-
-    if (totalHoje >= 10) {
-      throw new HttpsError('resource-exhausted', 'LIMITE_DIARIO')
-    }
+    if (ehAnonimo(request)) throw new HttpsError('permission-denied', 'Acesso restrito ao responsável.')
+    await exigirResponsavelComAcessoValido(request.auth.uid)
+    const totalHoje = await consumirRateLimit('orientacao', request.auth.uid, 10)
 
     const { messages } = request.data
 
@@ -1442,15 +1506,7 @@ exports.orientacaoFamiliar = onCall(
       messages: messagesSanitizadas,
     })
 
-    // Incrementa contador de rate limit
-    await rateRef.set({
-      total: totalHoje + 1,
-      uid,
-      data: hoje,
-      atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
-    }, { merge: true })
-
-    const restantes = 10 - (totalHoje + 1)
+    const restantes = Math.max(0, 10 - totalHoje)
 
     return {
       ok: true,
@@ -1942,23 +1998,16 @@ exports.gerarArquivoSecreto = onCall(
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
 
-    // Rate limit de seguranca — acompanha o ritmo de missoes concluidas por dia
-    const uidSeg = request.auth.uid
-    const hojeSeg = new Date().toISOString().slice(0, 10)
-    const rateRefSeg = db.collection('rateLimits').doc(`gerarArquivoSecreto_${uidSeg}_${hojeSeg}`)
-    const rateSnapSeg = await rateRefSeg.get()
-    const totalSegHoje = rateSnapSeg.exists ? (rateSnapSeg.data().total || 0) : 0
-    if (totalSegHoje >= 10) {
-      throw new HttpsError('resource-exhausted', 'Limite diário atingido.')
+    const { disciplina, tituloMissao: tituloBruto, topicos, serie, percentual, avaliado, codigoAcesso } = request.data || {}
+    if (!DISCIPLINAS_PERMITIDAS.includes(disciplina) || typeof tituloBruto !== 'string' || !tituloBruto.trim()) {
+      throw new HttpsError('invalid-argument', 'Dados invalidos.')
     }
-    await rateRefSeg.set({ total: totalSegHoje + 1, atualizadoEm: admin.firestore.FieldValue.serverTimestamp() }, { merge: true })
-
-    const { disciplina, tituloMissao, topicos, serie, percentual, avaliado } = request.data
-
-    if (!disciplina || !tituloMissao) throw new HttpsError('invalid-argument', 'Dados invalidos.')
+    const tituloMissao = tituloBruto.slice(0, 160)
+    await exigirCriancaComPlano(request, codigoAcesso)
+    await consumirRateLimit('gerarArquivoSecreto', request.auth.uid, 10)
 
     const nomeDisc = { historia: 'Historia', geografia: 'Geografia', matematica: 'Matematica', ciencias: 'Ciencias', portugues: 'Portugues' }[disciplina] || disciplina
-    const topicosTexto = Array.isArray(topicos) && topicos.length > 0 ? topicos.slice(0, 3).join(', ') : tituloMissao
+    const topicosTexto = Array.isArray(topicos) && topicos.length > 0 ? topicos.filter(t => typeof t === 'string').slice(0, 3).map(t => t.slice(0, 80)).join(', ') : tituloMissao
     const pct = Number.isFinite(Number(percentual)) ? Math.max(0, Math.min(100, Math.round(Number(percentual)))) : 0
     const desempenho = pct >= 80 ? 'excelente' : pct >= 50 ? 'bom' : 'dedicado'
     // O que foi de fato cobrado na missao (perguntas do quiz e da atividade). So disso a IA pode dizer "dominou"

@@ -4,7 +4,8 @@ import { useTema } from "../context/ThemeContext";
 import { gerarMissaoIA } from "../services/ia";
 import { signInAnonymously } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
-import { auth, db } from "../services/firebase";
+import { auth } from "../services/auth";
+import { db } from "../services/firebaseDb";
 
 // ── Fingerprint de device ──
 async function gerarFingerprint() {
@@ -220,7 +221,7 @@ function TelaConversao({ c, e, alternarTema, demoInfo, navigate }) {
   const compartilharWhatsApp = () => {
     const link = "https://eduplay.olloapp.com.br";
     const opcoes = [
-      `EduPlay — Instituto do Saber\n\nSeu filho completou uma missão de ${demoInfo.disciplina || "uma disciplina"} sobre ${demoInfo.assunto || "um conteúdo incrível"} hoje.\n\nMissões montadas por pedagogos e professores especialistas, baseadas no currículo escolar. Um momento que faz diferença real.\n\nComece hoje. Sem compromisso.\n${link}`,
+      `EduPlay — Instituto do Saber\n\nSeu filho completou uma missão de ${demoInfo.disciplina || "uma disciplina"} sobre ${demoInfo.assunto || "um conteúdo incrível"} hoje.\n\nMissões revisadas por uma pedagoga pós-graduada e um professor, baseadas no currículo escolar. Um momento que faz diferença real.\n\nComece hoje. Sem compromisso.\n${link}`,
       `Meu filho acabou de completar uma missão de ${demoInfo.disciplina || "uma disciplina"} no EduPlay 🎓\n\nÉ incrível ver ele aprendendo de verdade. Você deveria testar com o seu também!\n\n5 dias grátis. ${link}`,
       `${demoInfo.disciplina || "Uma disciplina"} nunca foi tão envolvente 🚀\n\nO EduPlay criou uma missão personalizada pro meu filho e ele adorou. Missões baseadas no currículo da escola.\n\nTesta grátis: ${link}`,
     ];
@@ -232,7 +233,7 @@ function TelaConversao({ c, e, alternarTema, demoInfo, navigate }) {
 
   const copiarMensagem = () => {
     const link = "https://eduplay.olloapp.com.br";
-    const texto = `EduPlay — Instituto do Saber\n\nSeu filho completou uma missão de ${demoInfo.disciplina || "uma disciplina"} sobre ${demoInfo.assunto || "um conteúdo incrível"} hoje.\n\nMissões montadas por pedagogos e professores especialistas, baseadas no currículo escolar. Um momento que faz diferença real.\n\nComece hoje. Sem compromisso.\n${link}`;
+    const texto = `EduPlay — Instituto do Saber\n\nSeu filho completou uma missão de ${demoInfo.disciplina || "uma disciplina"} sobre ${demoInfo.assunto || "um conteúdo incrível"} hoje.\n\nMissões revisadas por uma pedagoga pós-graduada e um professor, baseadas no currículo escolar. Um momento que faz diferença real.\n\nComece hoje. Sem compromisso.\n${link}`;
     if (navigator.clipboard) {
       navigator.clipboard.writeText(texto).catch(() => {});
     } else {
@@ -349,7 +350,7 @@ function TelaConversao({ c, e, alternarTema, demoInfo, navigate }) {
                 margin: "0 0 4px",
               }}
             >
-              Depois, <strong style={{ color: c.texto }}>R$ 19,90/mês</strong>
+              Depois, <strong style={{ color: c.texto }}>R$ 20,00/mês</strong>
             </p>
             <p
               style={{
@@ -566,7 +567,7 @@ export default function DemoPage() {
         const fp = sessionStorage.getItem("demo_fp");
         if (fp) {
           const { setDoc, doc: fsDoc } = await import("firebase/firestore");
-          const { db: fsDb } = await import("../services/firebase");
+          const { db: fsDb } = await import("../services/firebaseDb");
           await setDoc(fsDoc(fsDb, "demos_fp", fp), {
             usada: true,
             disciplina: disc.label,

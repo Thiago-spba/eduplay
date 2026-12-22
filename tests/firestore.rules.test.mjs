@@ -8,7 +8,7 @@ import {
   assertSucceeds,
   assertFails,
 } from "@firebase/rules-unit-testing";
-import { doc, getDoc, setDoc, updateDoc, serverTimestamp, Timestamp } from "firebase/firestore";
+import { doc, getDoc, setDoc, updateDoc, deleteDoc, addDoc, collection, serverTimestamp, Timestamp } from "firebase/firestore";
 
 let env;
 const MISSAO = (codigo) => `missoes/${codigo}/geradas/m1`;
@@ -38,6 +38,21 @@ beforeEach(async () => {
     for (const c of ["ONZE", "VENCIDO", "SEMLIB"]) {
       await setDoc(doc(db, MISSAO(c)), { titulo: "Perímetro e área", disciplina: "matematica", feita: false });
     }
+    // Criança completa (formato real da criação) + responsável + progresso + demo
+    await setDoc(doc(db, "criancas/abc123"), {
+      parentId: "pai1", nome: "Filho Teste", avatar: "🧑‍🚀", serie: "6ano",
+      consentimentoECA: true, status: "ativo",
+      acessoLiberado: { liberadoPor: "pai1", liberadoEm: Timestamp.now(), expiraEm: futuro },
+      criadoEm: Timestamp.now(), atualizadoEm: Timestamp.now(),
+    });
+    await setDoc(doc(db, "criancas/xyz789"), { parentId: "pai1", acessoLiberado: { liberadoPor: "pai1", expiraEm: futuro } });
+    await setDoc(doc(db, "criancas/xyz780"), { parentId: "pai1", acessoLiberado: { liberadoPor: "pai1", expiraEm: futuro } });
+    await setDoc(doc(db, "responsaveis/pai1"), {
+      email: "pai1@exemplo.com", nomeResponsavel: "Pai Um", plano: "trial",
+      status: "ativo", limiteMissoes: 5, autoMissoes: false,
+    });
+    await setDoc(doc(db, "progresso/ONZE"), { missoesFeitas: 1, diasSeguidos: 1 });
+    await setDoc(doc(db, "demos/anon1"), { usada: true, disciplina: "Matemática" });
   });
 });
 
@@ -129,4 +144,191 @@ test("sem login não lê nem escreve", async () => {
 test("liberação vencida não lê nem escreve", async () => {
   await assertFails(getDoc(doc(crianca(), MISSAO("VENCIDO"))));
   await assertFails(updateDoc(doc(crianca(), MISSAO("VENCIDO")), { etapasFeitas: ETAPAS_OK }));
+});
+
+// ── B1: criação de criança com allowlist estrita ──
+const paiEmail = () => env.authenticatedContext("pai1", { email: "pai1@exemplo.com" }).firestore();
+const criancaLegitima = () => ({
+  parentId: "pai1",
+  nome: "Filho Teste",
+  avatar: "🧑‍🚀",
+  serie: "7ano",
+  consentimentoECA: true,
+  status: "ativo",
+  acessoLiberado: {
+    liberadoPor: "pai1",
+    liberadoEm: Timestamp.now(),
+    expiraEm: Timestamp.fromMillis(Date.now() + 180 * 864e5),
+  },
+  criadoEm: serverTimestamp(),
+  atualizadoEm: serverTimestamp(),
+});
+test("B1: criação legítima de criança é permitida", async () => {
+  await assertSucceeds(setDoc(doc(paiEmail(), "criancas/nov001"), criancaLegitima()));
+});
+test("B3: código novo de 12 caracteres sem ambiguidade é aceito na criação", async () => {
+  await assertSucceeds(setDoc(doc(paiEmail(), "criancas/abcdefghjkmn"), criancaLegitima()));
+});
+test("código personalizado NOME-INCENTIVO-SUFIXO é aceito na criação", async () => {
+  await assertSucceeds(setDoc(doc(paiEmail(), "criancas/ENZO-CORAJOSO-7K9P4M"), criancaLegitima()));
+});
+test("código personalizado inválido é negado na criação", async () => {
+  // minúsculas, incentivo fora da lista, sufixo curto, sufixo com caractere ambíguo (0)
+  for (const invalido of ["enzo-corajoso-7k9p4m", "ENZO-RAPIDO-7K9P4M", "ENZO-CORAJOSO-7K9P", "ENZO-CORAJOSO-7K9P40"]) {
+    await assertFails(setDoc(doc(paiEmail(), `criancas/${invalido}`), criancaLegitima()));
+  }
+});
+test("B1: criar criança com assinaturaAtiva/plano/trial/pix é negado", async () => {
+  for (const extra of [
+    { assinaturaAtiva: true }, { assinaturaStatus: "ativa" }, { plano: "premium" },
+    { trialInicio: Timestamp.now() }, { trialExpiradoEm: Timestamp.now() },
+    { pixStatus: "pago" }, { pixPaymentId: "x" }, { mpPreapprovalId: "x" },
+    { assinaturaInicio: Timestamp.now() }, { campoExtra: 1 },
+  ]) {
+    await assertFails(setDoc(doc(paiEmail(), "criancas/atk001"), { ...criancaLegitima(), ...extra }));
+  }
+});
+test("B1: série fora de 6ano-9ano, parentId de outro, sem consentimento, código inválido", async () => {
+  await assertFails(setDoc(doc(paiEmail(), "criancas/atk002"), { ...criancaLegitima(), serie: "5ano" }));
+  await assertFails(setDoc(doc(paiEmail(), "criancas/atk003"), { ...criancaLegitima(), parentId: "outro" }));
+  await assertFails(setDoc(doc(paiEmail(), "criancas/atk004"), { ...criancaLegitima(), consentimentoECA: false }));
+  await assertFails(setDoc(doc(paiEmail(), "criancas/CODIGOLONGO"), criancaLegitima()));
+  await assertFails(setDoc(doc(paiEmail(), "criancas/atk005"), { ...criancaLegitima(), nome: "" }));
+});
+test("B1: acessoLiberado além do teto de 180 dias na criação é negado", async () => {
+  const d = criancaLegitima();
+  d.acessoLiberado = { liberadoPor: "pai1", liberadoEm: Timestamp.now(), expiraEm: Timestamp.fromMillis(Date.now() + 365 * 864e5) };
+  await assertFails(setDoc(doc(paiEmail(), "criancas/atk006"), d));
+});
+
+// ── S15/B3: update e get da criança ──
+test("pai edita avatar/prêmio/pausa e renova liberação dentro do teto", async () => {
+  const ref = doc(paiEmail(), "criancas/abc123");
+  await assertSucceeds(updateDoc(ref, { avatar: "🦊" }));
+  await assertSucceeds(updateDoc(ref, { premio: "Semanal|Cinema", premioImagemUrl: null }));
+  await assertSucceeds(updateDoc(ref, { missoesPausadas: true, pausaMotivo: "ferias" }));
+  await assertSucceeds(updateDoc(ref, {
+    acessoLiberado: { liberadoPor: "pai1", liberadoEm: Timestamp.now(), expiraEm: Timestamp.fromMillis(Date.now() + 180 * 864e5) },
+    atualizadoEm: serverTimestamp(),
+  }));
+});
+test("S15: pai não troca parentId, consentimento, nome, série nem pagamento", async () => {
+  const ref = doc(paiEmail(), "criancas/abc123");
+  await assertFails(updateDoc(ref, { parentId: "outro" }));
+  await assertFails(updateDoc(ref, { consentimentoECA: false }));
+  await assertFails(updateDoc(ref, { nome: "Outro Nome" }));
+  await assertFails(updateDoc(ref, { serie: "9ano" }));
+  await assertFails(updateDoc(ref, { assinaturaAtiva: true }));
+  await assertFails(updateDoc(ref, { status: "premium" }));
+  await assertFails(updateDoc(ref, {
+    acessoLiberado: { liberadoPor: "pai1", liberadoEm: Timestamp.now(), expiraEm: Timestamp.fromMillis(Date.now() + 3650 * 864e5) },
+  }));
+});
+test("B3: get da criança exige pai dono ou liberação vigente", async () => {
+  await assertSucceeds(getDoc(doc(crianca(), "criancas/ONZE"))); // liberação vigente
+  await assertFails(getDoc(doc(estranho(), "criancas/SEMLIB"))); // sem liberação
+  await assertFails(getDoc(doc(crianca(), "criancas/VENCIDO"))); // liberação vencida
+  const pai3 = env.authenticatedContext("pai3").firestore();
+  await assertSucceeds(getDoc(doc(pai3, "criancas/SEMLIB"))); // pai dono sempre
+  await assertFails(getDoc(doc(anonimo(), "criancas/ONZE")));
+});
+test("trialInicio: criança com liberação carimba uma vez; sem liberação não", async () => {
+  await assertSucceeds(updateDoc(doc(crianca(), "criancas/ONZE"), { trialInicio: serverTimestamp() }));
+  await assertFails(updateDoc(doc(crianca(), "criancas/ONZE"), { trialInicio: serverTimestamp() }));
+  await assertFails(updateDoc(doc(estranho(), "criancas/SEMLIB"), { trialInicio: serverTimestamp() }));
+});
+
+// ── Responsáveis: allowlist e tetos ──
+test("responsável: criação legítima e config dentro das faixas", async () => {
+  const novo = env.authenticatedContext("paiNovo", { email: "novo@exemplo.com" }).firestore();
+  await assertSucceeds(setDoc(doc(novo, "responsaveis/paiNovo"), {
+    email: "novo@exemplo.com", nomeResponsavel: "Novo", photoURL: "",
+    aceitouTermos: true, aceitouECA: true, plano: "trial", status: "ativo",
+    atualizadoEm: serverTimestamp(),
+  }));
+  const ref = doc(paiEmail(), "responsaveis/pai1");
+  await assertSucceeds(updateDoc(ref, { limiteMissoes: 7 }));
+  await assertSucceeds(updateDoc(ref, { limiteMissoes: 3, autoMissoes: true, tempoEstudo: 60 }));
+  await assertSucceeds(updateDoc(ref, { resumoFrequencia: "diario", serie: "8ano" }));
+});
+test("responsável: limiteMissoes absurdo, plano premium, campo extra e delete negados", async () => {
+  const ref = doc(paiEmail(), "responsaveis/pai1");
+  await assertFails(updateDoc(ref, { limiteMissoes: 99 }));
+  await assertFails(updateDoc(ref, { limiteMissoes: 2 }));
+  await assertFails(updateDoc(ref, { limiteMissoes: 5.5 }));
+  await assertFails(updateDoc(ref, { autoMissoes: "sim" }));
+  await assertFails(updateDoc(ref, { tempoEstudo: 999 }));
+  await assertFails(updateDoc(ref, { plano: "premium" }));
+  await assertFails(updateDoc(ref, { campoExtra: 1 }));
+  await assertFails(updateDoc(ref, { email: "outro@exemplo.com" }));
+  await assertFails(deleteDoc(ref));
+  const novo = env.authenticatedContext("paiNovo2", { email: "n2@exemplo.com" }).firestore();
+  await assertFails(setDoc(doc(novo, "responsaveis/paiNovo2"), { email: "n2@exemplo.com", plano: "premium" }));
+  await assertFails(setDoc(doc(novo, "responsaveis/paiNovo2"), { email: "vitima@exemplo.com" }));
+});
+
+// ── Progresso: allowlist/tetos, sem delete ──
+test("progresso: escrita legítima permitida; extra, teto e delete negados", async () => {
+  await assertSucceeds(setDoc(doc(crianca(), "progresso/xyz789"), {
+    diasAtivos: ["2026-12-22"], diasSeguidos: 1, missoesFeitas: 0, ultimoAcesso: serverTimestamp(),
+  }, { merge: true }));
+  await assertFails(setDoc(doc(crianca(), "progresso/xyz780"), { xpBonusTotal: 999999999 }, { merge: true }));
+  const ref = doc(crianca(), "progresso/ONZE");
+  await assertSucceeds(updateDoc(ref, { diasSeguidos: 2, atualizadoEm: serverTimestamp() }));
+  await assertFails(updateDoc(ref, { campoExtra: 1 }));
+  await assertFails(updateDoc(ref, { missoesFeitas: -1 }));
+  await assertFails(updateDoc(ref, { mediaGeral: 101 }));
+  await assertFails(deleteDoc(ref));
+  await assertFails(getDoc(doc(estranho(), "progresso/SEMLIB")));
+});
+
+// ── quizSessions / eca_logs / demos ──
+const sessaoLegitima = () => ({
+  codigoAcesso: "ONZE", disciplina: "matematica", tituloMissao: "Perímetro",
+  topicos: ["área"], acertos: 2, total: 3, percentual: 67, tentativas: 1,
+  notaPrimeiraTentativa: 67, tempoSegundos: 300, tipoAtividade: "forca",
+  perguntaExplique: "O que aprendeu?", explicacao: "Aprendi área.",
+  explicacaoPorVoz: false, notaExplicacao: 8, comentarioExplicacao: "Bom",
+  versaoMelhorada: "", xpBonus: 5, criadoEm: serverTimestamp(),
+});
+test("quizSessions: create legítimo; valores inválidos e extra negados", async () => {
+  await assertSucceeds(addDoc(collection(crianca(), "quizSessions"), sessaoLegitima()));
+  await assertFails(addDoc(collection(crianca(), "quizSessions"), { ...sessaoLegitima(), percentual: 101 }));
+  await assertFails(addDoc(collection(crianca(), "quizSessions"), { ...sessaoLegitima(), acertos: 5, total: 3 }));
+  await assertFails(addDoc(collection(crianca(), "quizSessions"), { ...sessaoLegitima(), disciplina: "artes" }));
+  await assertFails(addDoc(collection(crianca(), "quizSessions"), { ...sessaoLegitima(), xpBonus: 999 }));
+  await assertFails(addDoc(collection(crianca(), "quizSessions"), { ...sessaoLegitima(), campoExtra: 1 }));
+  await assertFails(addDoc(collection(estranho(), "quizSessions"), { ...sessaoLegitima(), codigoAcesso: "SEMLIB" }));
+});
+test("eca_logs: só o próprio userId, formato exato, imutável", async () => {
+  const hash = "a".repeat(64);
+  const log = { userId: "pai1", emailHash: hash, ipHash: hash, aceitouECA: true, versaoTermos: "1.0", criadoEm: serverTimestamp() };
+  await assertSucceeds(setDoc(doc(paiEmail(), "eca_logs/pai1_1"), log));
+  await assertFails(setDoc(doc(paiEmail(), "eca_logs/pai1_2"), { ...log, userId: "outro" }));
+  await assertFails(setDoc(doc(paiEmail(), "eca_logs/pai1_3"), { ...log, campoExtra: 1 }));
+  await assertFails(updateDoc(doc(paiEmail(), "eca_logs/pai1_1"), { aceitouECA: false }));
+});
+test("demos: cliente lê a própria, mas não cria/reseta/apaga", async () => {
+  const anon1 = env.authenticatedContext("anon1").firestore();
+  await assertSucceeds(getDoc(doc(anon1, "demos/anon1")));
+  await assertFails(updateDoc(doc(anon1, "demos/anon1"), { usada: false }));
+  await assertFails(deleteDoc(doc(anon1, "demos/anon1")));
+  await assertFails(setDoc(doc(anon1, "demos/anon1"), { usada: false }));
+  await assertFails(getDoc(doc(estranho(), "demos/anon1")));
+});
+test("bloqueio por tempo: pai configura limite/PIN; criança e estranho não", async () => {
+  const ref = doc(paiEmail(), "criancas/abc123");
+  const hash = "b".repeat(64);
+  await assertSucceeds(updateDoc(ref, {
+    bloqueioTempoAtivo: true, tempoEstudoMin: 45, pinParentalHash: hash,
+    atualizadoEm: serverTimestamp(),
+  }));
+  await assertFails(updateDoc(ref, { tempoEstudoMin: 10 }));
+  await assertFails(updateDoc(ref, { tempoEstudoMin: 999 }));
+  await assertFails(updateDoc(ref, { pinParentalHash: "1234" }));
+  await assertFails(updateDoc(ref, { bloqueioTempoAtivo: "sim" }));
+  // Aparelho da criança (anônimo com liberação) não desliga o bloqueio
+  await assertFails(updateDoc(doc(crianca(), "criancas/abc123"), { bloqueioTempoAtivo: false }));
+  await assertFails(updateDoc(doc(crianca(), "criancas/abc123"), { pinParentalHash: hash }));
+  await assertFails(updateDoc(doc(estranho(), "criancas/abc123"), { tempoEstudoMin: 120 }));
 });

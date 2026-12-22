@@ -212,10 +212,7 @@ export default function PrivacidadePage() {
         {/* ── SEÇÃO 1 — ATUALIZADA ── */}
         <Section titulo="1. Quem somos">
           <P>
-            O EduPlay &#233; uma plataforma educacional gamificada desenvolvida
-            pelo Instituto do Saber, com equipe formada por pedagoga
-            especializada em TEA e letramento, professor licenciado e
-            professores especialistas nas disciplinas de{" "}
+            O EduPlay &#233; uma plataforma educacional gamificada do Instituto do Saber, revisada por uma pedagoga p&#243;s-graduada e um professor, nas disciplinas de{" "}
             <strong style={{ color: cor.titulo }}>
               Hist&#243;ria, Geografia, Matem&#225;tica, Ci&#234;ncias e
               L&#237;ngua Portuguesa

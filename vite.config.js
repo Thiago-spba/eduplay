@@ -7,8 +7,11 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
+      // Ícones do manifest não entram no precache (o de 512 tem 86 KB e só
+      // é usado na instalação); eles são buscados sob demanda e ficam no
+      // cache de runtime 'imagens'. O PWA continua instalável.
+      includeManifestIcons: false,
       outDir: 'dist-eduplay',
-      includeAssets: ['favicon.svg', 'icons/*.png'],
       manifest: {
         name: 'EduPlay — Instituto do Saber',
         short_name: 'EduPlay',
@@ -27,27 +30,72 @@ export default defineConfig({
         ],
       },
       workbox: {
-        // A página (HTML) NÃO fica no cache fixo: senão o app instalado continua usando a cópia
-        // antiga (e os cabeçalhos de segurança antigos) até o HTML mudar. Ela vem da internet
-        // primeiro (abaixo) e só usa a cópia guardada quando estiver sem conexão.
-        globPatterns: ['**/*.{js,css,ico,png,svg,woff2}'],
+        // Precache enxuto: só o boot da landing (index + vendor + css).
+        // Antes eram TODOS os chunks (PaisPage, AdminPage, Firebase inteiro,
+        // og-image...): ~1,5 MB baixados na primeira visita de quem só veio
+        // conhecer a página. Chunks lazy entram no cache de runtime abaixo
+        // quando a tela é usada de verdade — e ficam para as próximas visitas.
+        globPatterns: [
+          'assets/index-*.js',
+          'assets/index-*.css',
+          'assets/vendor-core-*.js',
+        ],
         navigateFallback: null,
         skipWaiting: true,
         clientsClaim: true,
         cleanupOutdatedCaches: true,
         runtimeCaching: [
           {
+            // Navegação rápida: serve a página guardada na hora e atualiza
+            // em segundo plano (stale-while-revalidate). A visita seguinte já
+            // pega a versão nova; com autoUpdate + skipWaiting o SW novo
+            // assume sem esperar fechar o app. Os assets com hash da página
+            // antiga continuam no cache 'assets' abaixo, então nada quebra
+            // entre uma versão e outra.
             urlPattern: ({ request }) => request.mode === 'navigate',
-            handler: 'NetworkFirst',
+            handler: 'StaleWhileRevalidate',
             options: {
               cacheName: 'paginas',
-              networkTimeoutSeconds: 5,
               cacheableResponse: { statuses: [200] },
             },
           },
           {
-            urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
+            // Assets com hash no nome são imutáveis: cache-first longo.
+            // É aqui que PaisPage/Admin/Firebase ficam depois do 1º uso.
+            urlPattern: ({ url, sameOrigin }) =>
+              sameOrigin && url.pathname.startsWith('/assets/'),
             handler: 'CacheFirst',
+            options: {
+              cacheName: 'assets',
+              expiration: {
+                maxEntries: 120,
+                maxAgeSeconds: 60 * 60 * 24 * 365,
+              },
+              cacheableResponse: { statuses: [200] },
+            },
+          },
+          {
+            // Ícones e imagem de compartilhamento (sem hash): servem do
+            // cache e atualizam em segundo plano.
+            urlPattern: ({ url, sameOrigin }) =>
+              sameOrigin &&
+              (url.pathname.startsWith('/icons/') ||
+                url.pathname.startsWith('/og-')),
+            handler: 'StaleWhileRevalidate',
+            options: {
+              cacheName: 'imagens',
+              expiration: {
+                maxEntries: 20,
+                maxAgeSeconds: 60 * 60 * 24 * 30,
+              },
+              cacheableResponse: { statuses: [200] },
+            },
+          },
+          {
+            // CSS das fontes: stale-while-revalidate para acompanhar
+            // eventual troca de pesos/URLs do Google Fonts.
+            urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
+            handler: 'StaleWhileRevalidate',
             options: {
               cacheName: 'google-fonts-cache',
               expiration: { maxEntries: 10, maxAgeSeconds: 60 * 60 * 24 * 365 },
@@ -55,11 +103,12 @@ export default defineConfig({
             },
           },
           {
+            // Arquivos de fonte (woff2) têm versão na URL: cache-first.
             urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
             handler: 'CacheFirst',
             options: {
               cacheName: 'gstatic-fonts-cache',
-              expiration: { maxEntries: 10, maxAgeSeconds: 60 * 60 * 24 * 365 },
+              expiration: { maxEntries: 30, maxAgeSeconds: 60 * 60 * 24 * 365 },
               cacheableResponse: { statuses: [0, 200] },
             },
           },

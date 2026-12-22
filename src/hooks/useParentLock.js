@@ -1,72 +1,55 @@
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useRef } from "react";
+import { hashPin } from "../utils/pinParental";
 
-const KEY = 'eduplay_parent_lock'
-
-const DEFAULT_STATE = {
-  senha: '1234',
-  tentativas: 0,
-  bloqueadoAte: null,
-}
+// PIN parental sem padrão: o responsável define no painel (exigido para
+// ativar o bloqueio) e só o hash fica guardado, no documento da criança.
+// Aqui, no aparelho da criança, conferimos o PIN digitado contra esse
+// hash, com cooldown após 3 tentativas erradas. Tentativas/cooldown
+// ficam no localStorage (sem o PIN).
+const KEY = "eduplay_parent_lock_tentativas";
 
 export function useParentLock() {
   const [state, setState] = useState(() => {
-    const saved = localStorage.getItem(KEY)
-    return saved ? JSON.parse(saved) : DEFAULT_STATE
-  })
+    try {
+      return JSON.parse(localStorage.getItem(KEY)) || { tentativas: 0, bloqueadoAte: null };
+    } catch {
+      return { tentativas: 0, bloqueadoAte: null };
+    }
+  });
+  const pinRef = useRef({ hash: "", codigo: "" });
 
-  const salvar = (novoState) => {
-    setState(novoState)
-    localStorage.setItem(KEY, JSON.stringify(novoState))
-  }
+  // App chama com o hash vindo do documento da criança
+  const configurarPin = useCallback((hash, codigo) => {
+    pinRef.current = { hash: hash || "", codigo: codigo || "" };
+  }, []);
 
-  // Verifica se está em cooldown por excesso de tentativas
-  const emCooldown = state.bloqueadoAte && Date.now() < state.bloqueadoAte
+  const salvar = (novo) => {
+    setState(novo);
+    localStorage.setItem(KEY, JSON.stringify(novo));
+  };
 
+  const emCooldown = !!(state.bloqueadoAte && Date.now() < state.bloqueadoAte);
   const tempoCooldown = emCooldown
     ? Math.ceil((state.bloqueadoAte - Date.now()) / 1000)
-    : 0
+    : 0;
 
-  const verificarSenha = useCallback((digitada) => {
-    if (emCooldown) return { ok: false, motivo: 'cooldown' }
-
-    if (digitada === state.senha) {
-      salvar({ ...state, tentativas: 0, bloqueadoAte: null })
-      return { ok: true }
+  const verificarSenha = useCallback(async (digitada) => {
+    if (emCooldown) return { ok: false, motivo: "cooldown" };
+    const { hash, codigo } = pinRef.current;
+    if (!hash) return { ok: false, motivo: "sem_pin" };
+    const digitadaHash = await hashPin(codigo, digitada);
+    if (digitadaHash === hash) {
+      salvar({ tentativas: 0, bloqueadoAte: null });
+      return { ok: true };
     }
-
-    const novasTentativas = state.tentativas + 1
-
-    // Após 3 tentativas erradas, bloqueia por 60 segundos
-    if (novasTentativas >= 3) {
-      salvar({
-        ...state,
-        tentativas: 0,
-        bloqueadoAte: Date.now() + 60 * 1000,
-      })
-      return { ok: false, motivo: 'bloqueado' }
+    const novas = state.tentativas + 1;
+    if (novas >= 3) {
+      salvar({ tentativas: 0, bloqueadoAte: Date.now() + 60 * 1000 });
+      return { ok: false, motivo: "bloqueado" };
     }
+    salvar({ tentativas: novas, bloqueadoAte: null });
+    return { ok: false, motivo: "senha_errada", tentativasRestantes: 3 - novas };
+  }, [state, emCooldown]);
 
-    salvar({ ...state, tentativas: novasTentativas })
-    return { ok: false, motivo: 'senha_errada', tentativasRestantes: 3 - novasTentativas }
-  }, [state, emCooldown])
-
-  const alterarSenha = useCallback((senhaAtual, novaSenha) => {
-    if (senhaAtual !== state.senha) return { ok: false, motivo: 'senha_errada' }
-    if (!/^\d{4}$/.test(novaSenha)) return { ok: false, motivo: 'formato_invalido' }
-    salvar({ ...state, senha: novaSenha, tentativas: 0, bloqueadoAte: null })
-    return { ok: true }
-  }, [state])
-
-  const resetar = useCallback(() => {
-    salvar(DEFAULT_STATE)
-  }, [])
-
-  return {
-    verificarSenha,
-    alterarSenha,
-    resetar,
-    emCooldown,
-        tempoCooldown,
-    tentativas: state.tentativas,
-  }
+  return { verificarSenha, configurarPin, emCooldown, tempoCooldown };
 }

@@ -1,4 +1,6 @@
-@import url('https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&family=Nunito:wght@400;500;600;700&display=swap');
+/* Fontes (Fredoka + Nunito) carregam pelo <link> no index.html, com
+   preconnect e display=swap. Não usar @import aqui: ele encadeia uma
+   segunda requisição de CSS das fontes e atrasa a primeira pintura. */
 
 /* ── TEMA CLARO ─────────────────────────────────────────────── */
 :root,
