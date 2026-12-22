@@ -364,9 +364,7 @@ export default function TermosPage() {
             <strong style={{ color: cor.titulo }}>
               revis&#227;o e curadoria t&#233;cnica
             </strong>{" "}
-            da equipe do Instituto do Saber, composta por pedagoga especializada
-            em TEA e letramento, professor licenciado e professores
-            especialistas nas disciplinas de{" "}
+            por uma pedagoga p&#243;s-graduada e um professor, nas disciplinas de{" "}
             <strong style={{ color: cor.titulo }}>
               Hist&#243;ria, Geografia, Matem&#225;tica, Ci&#234;ncias e
               L&#237;ngua Portuguesa

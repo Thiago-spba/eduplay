@@ -67,6 +67,30 @@ export default function App() {
   const [authChecked, setAuthChecked] = useState(false);
 
   const { pathname } = location;
+
+  // ── Bloqueio por tempo (configurado pelo responsável no painel) ──
+  // Com criança registrada neste aparelho, busca a configuração no
+  // documento dela e aplica ao timer/PIN. Refaz a cada troca de rota
+  // para pegar mudança feita pelo pai sem precisar reabrir o app.
+  useEffect(() => {
+    const codigo = localStorage.getItem("eduplay_codigo_acesso");
+    if (!playerName || !codigo) return;
+    let cancelado = false;
+    import("./services/db")
+      .then(({ getCrianca }) => getCrianca(codigo))
+      .then((crianca) => {
+        if (cancelado || !crianca) return;
+        timer.aplicarConfig({
+          ativo: crianca.bloqueioTempoAtivo === true,
+          limiteMin: crianca.tempoEstudoMin || 0,
+          codigo,
+        });
+        lock.configurarPin(crianca.pinParentalHash || "", codigo);
+      })
+      .catch(() => {});
+    return () => { cancelado = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playerName, pathname]);
   const isRotaPublica = ROTAS_PUBLICAS.includes(pathname);
   const isRotaLogin = pathname === "/login";
   const isRotaDemo = pathname === "/demo";

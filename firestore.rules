@@ -195,7 +195,8 @@ service cloud.firestore {
       return campo in [
           'avatar', 'premio', 'premioImagemUrl', 'missoesPausadas',
           'pausaMotivo', 'autoPausadaPorInatividade', 'retomadaEm', 'status',
-          'acessoLiberado', 'atualizadoEm'
+          'acessoLiberado', 'atualizadoEm',
+          'bloqueioTempoAtivo', 'tempoEstudoMin', 'pinParentalHash'
         ] &&
         (campo != 'avatar' || textoEntre(d.avatar, 1, 32)) &&
         (campo != 'premio' || texto(d.premio, 500)) &&
@@ -210,7 +211,11 @@ service cloud.firestore {
         (campo != 'status' || d.status in ['ativo', 'inativo']) &&
         (campo != 'acessoLiberado' ||
           acessoLiberadoValido(d.acessoLiberado, request.auth.uid)) &&
-        (campo != 'atualizadoEm' || d.atualizadoEm == request.time);
+        (campo != 'atualizadoEm' || d.atualizadoEm == request.time) &&
+        (campo != 'bloqueioTempoAtivo' || d.bloqueioTempoAtivo is bool) &&
+        (campo != 'tempoEstudoMin' || inteiroEntre(d.tempoEstudoMin, 30, 120)) &&
+        (campo != 'pinParentalHash' ||
+          d.pinParentalHash.matches('^[0-9a-f]{64}$'));
     }
     match /criancas/{codigoAcesso} {
       allow create: if autenticado() &&
@@ -239,7 +244,8 @@ service cloud.firestore {
          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
            'avatar', 'premio', 'premioImagemUrl', 'missoesPausadas',
            'pausaMotivo', 'autoPausadaPorInatividade', 'retomadaEm',
-           'status', 'acessoLiberado', 'atualizadoEm'
+           'status', 'acessoLiberado', 'atualizadoEm',
+           'bloqueioTempoAtivo', 'tempoEstudoMin', 'pinParentalHash'
          ]) &&
          (!('avatar' in request.resource.data.diff(resource.data).affectedKeys()) ||
           criancaCampoPaiValido(request.resource.data, 'avatar')) &&
@@ -261,7 +267,13 @@ service cloud.firestore {
           !('acessoLiberado' in request.resource.data) ||
           criancaCampoPaiValido(request.resource.data, 'acessoLiberado')) &&
          (!('atualizadoEm' in request.resource.data.diff(resource.data).affectedKeys()) ||
-          criancaCampoPaiValido(request.resource.data, 'atualizadoEm'))) ||
+          criancaCampoPaiValido(request.resource.data, 'atualizadoEm')) &&
+         (!('bloqueioTempoAtivo' in request.resource.data.diff(resource.data).affectedKeys()) ||
+          criancaCampoPaiValido(request.resource.data, 'bloqueioTempoAtivo')) &&
+         (!('tempoEstudoMin' in request.resource.data.diff(resource.data).affectedKeys()) ||
+          criancaCampoPaiValido(request.resource.data, 'tempoEstudoMin')) &&
+         (!('pinParentalHash' in request.resource.data.diff(resource.data).affectedKeys()) ||
+          criancaCampoPaiValido(request.resource.data, 'pinParentalHash'))) ||
         // Primeiro acesso da crianca: carimba trialInicio uma unica vez, com
         // hora do servidor, e só com liberação vigente (quem só adivinhou o
         // código não dispara o relógio do trial de outra família).

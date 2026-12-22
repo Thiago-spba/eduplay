@@ -316,3 +316,19 @@ test("demos: cliente lê a própria, mas não cria/reseta/apaga", async () => {
   await assertFails(setDoc(doc(anon1, "demos/anon1"), { usada: false }));
   await assertFails(getDoc(doc(estranho(), "demos/anon1")));
 });
+test("bloqueio por tempo: pai configura limite/PIN; criança e estranho não", async () => {
+  const ref = doc(paiEmail(), "criancas/abc123");
+  const hash = "b".repeat(64);
+  await assertSucceeds(updateDoc(ref, {
+    bloqueioTempoAtivo: true, tempoEstudoMin: 45, pinParentalHash: hash,
+    atualizadoEm: serverTimestamp(),
+  }));
+  await assertFails(updateDoc(ref, { tempoEstudoMin: 10 }));
+  await assertFails(updateDoc(ref, { tempoEstudoMin: 999 }));
+  await assertFails(updateDoc(ref, { pinParentalHash: "1234" }));
+  await assertFails(updateDoc(ref, { bloqueioTempoAtivo: "sim" }));
+  // Aparelho da criança (anônimo com liberação) não desliga o bloqueio
+  await assertFails(updateDoc(doc(crianca(), "criancas/abc123"), { bloqueioTempoAtivo: false }));
+  await assertFails(updateDoc(doc(crianca(), "criancas/abc123"), { pinParentalHash: hash }));
+  await assertFails(updateDoc(doc(estranho(), "criancas/abc123"), { tempoEstudoMin: 120 }));
+});

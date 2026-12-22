@@ -8,6 +8,7 @@ import { httpsCallable } from "firebase/functions";
 import NovidadesPainel from "../components/NovidadesPainel";
 import { ConfigResumo, CaixaResumos } from "../components/ResumoPais";
 import { functions } from "../services/firebaseFunctions";
+import { hashPin, pinValido } from "../utils/pinParental";
 import { auth } from "../services/auth";
 import {
   getResponsavel,
@@ -3565,6 +3566,11 @@ export default function PaisPage({ userPai, timer }) {
   const [acessoRenovado, setAcessoRenovado] = useState(false);
   const [avatarFilho, setAvatarFilho] = useState("🧑‍🚀");
   const [mostrarAvatares, setMostrarAvatares] = useState(false);
+  const [bloqueioAtivo, setBloqueioAtivo] = useState(false);
+  const [pinNovo, setPinNovo] = useState("");
+  const [pinConfirmar, setPinConfirmar] = useState("");
+  const [msgBloqueio, setMsgBloqueio] = useState("");
+  const [salvandoBloqueio, setSalvandoBloqueio] = useState(false);
 
   const [secao, setSecao] = useState("visao");
   const [verDetalhesFilho, setVerDetalhesFilho] = useState(false);
@@ -3651,8 +3657,19 @@ export default function PaisPage({ userPai, timer }) {
         if (!resp && userPai.email) {
           const respAntigo = await getResponsavelPorEmail(userPai.email);
           if (respAntigo && respAntigo.id !== userPai.uid) {
-            await migrarResponsavel(respAntigo.id, userPai.uid, userPai);
-            resp = await getResponsavel(userPai.uid);
+            try {
+              await migrarResponsavel();
+              resp = await getResponsavel(userPai.uid);
+            } catch (err) {
+              // Não cai em cadastro duplicado: mostra o erro e para aqui
+              console.error("Erro ao migrar responsável:", err);
+              setErroECA(
+                "Encontramos seu cadastro anterior, mas a migração para esta conta falhou. " +
+                "Não crie um cadastro novo — tente entrar de novo ou fale com contato@olloapp.com.br.",
+              );
+              setEtapa("eca");
+              return;
+            }
           }
         }
         if (!resp) {
@@ -3673,6 +3690,7 @@ export default function PaisPage({ userPai, timer }) {
           return;
         }
         setFilho(crianca);
+        setBloqueioAtivo(crianca.bloqueioTempoAtivo === true);
         if (crianca.pixDiasRestantes !== undefined)
           setPixDiasRestantes(crianca.pixDiasRestantes);
         if (crianca.plano === "pix_expirado") setPixExpirado(true);
@@ -3814,14 +3832,57 @@ export default function PaisPage({ userPai, timer }) {
   }, [gerando]);
 
   useEffect(() => {
-    if (timer?.ajustarTempo) timer.ajustarTempo(config.tempoEstudo);
-  }, [config.tempoEstudo, timer]);
-
-  useEffect(() => {
     if (secao !== "assinar") return;
     const t = setInterval(() => setFrasesIdx((i) => (i + 1) % 7), 4000);
     return () => clearInterval(t);
   }, [secao]);
+
+  // ── Bloqueio por tempo + PIN parental ──
+  // O limite (tempoEstudo) fica no responsável e é espelhado no documento
+  // da criança (tempoEstudoMin), que é o que o aparelho dela consegue ler.
+  // Ativar exige PIN definido: sem PIN padrão. Só o hash é gravado.
+  const handleSalvarBloqueio = async (ativar) => {
+    if (!filho?.id) return;
+    setMsgBloqueio("");
+    const querTrocarPin = pinNovo !== "" || pinConfirmar !== "";
+    if (ativar && !filho.pinParentalHash && !querTrocarPin) {
+      setMsgBloqueio("Defina um PIN de 4 números para ativar o bloqueio.");
+      return;
+    }
+    if (querTrocarPin) {
+      if (!pinValido(pinNovo)) {
+        setMsgBloqueio("PIN inválido: use 4 números, sem sequência (1234) nem repetidos (1111).");
+        return;
+      }
+      if (pinNovo !== pinConfirmar) {
+        setMsgBloqueio("Os PINs não conferem. Digite de novo.");
+        return;
+      }
+    }
+    setSalvandoBloqueio(true);
+    try {
+      const dados = {
+        bloqueioTempoAtivo: ativar,
+        tempoEstudoMin: config.tempoEstudo,
+      };
+      if (querTrocarPin) dados.pinParentalHash = await hashPin(filho.id, pinNovo);
+      await atualizarCrianca(filho.id, dados);
+      await salvarResponsavel(userPai.uid, { tempoEstudo: config.tempoEstudo });
+      setFilho((f) => ({ ...f, ...dados }));
+      setBloqueioAtivo(ativar);
+      setPinNovo("");
+      setPinConfirmar("");
+      setMsgBloqueio(
+        ativar
+          ? `Bloqueio ativado: ${config.tempoEstudo} min por dia. Ao atingir, pede o PIN.`
+          : "Bloqueio por tempo desativado.",
+      );
+    } catch (err) {
+      setMsgBloqueio("Erro ao salvar. Tente novamente.");
+    } finally {
+      setSalvandoBloqueio(false);
+    }
+  };
 
   const handleAceitarECA = async () => {
     if (!aceitouECA || !aceitouTermos) {
@@ -7914,6 +7975,8 @@ export default function PaisPage({ userPai, timer }) {
                             { tempoEstudo: novo },
                             { merge: true },
                           );
+                          if (filho?.id)
+                            await atualizarCrianca(filho.id, { tempoEstudoMin: novo });
                         } catch (_) {}
                       }}
                       style={{
@@ -7945,6 +8008,8 @@ export default function PaisPage({ userPai, timer }) {
                             { tempoEstudo: novo },
                             { merge: true },
                           );
+                          if (filho?.id)
+                            await atualizarCrianca(filho.id, { tempoEstudoMin: novo });
                         } catch (_) {}
                       }}
                       style={{
@@ -8154,6 +8219,41 @@ export default function PaisPage({ userPai, timer }) {
                     {limiteMissoes * 20} missões/mês
                   </span>
                 </div>
+              </div>
+            </div>
+            {/* Bloqueio por tempo + PIN parental */}
+            <div style={{ background: c.card, border: `1.5px solid ${c.borda}`, borderRadius: 16, padding: "18px 18px" }}>
+              <p style={{ fontSize: "0.72rem", fontWeight: 800, color: c.textoSub, textTransform: "uppercase", letterSpacing: 1, margin: "0 0 10px" }}>
+                ⏰ Bloqueio por tempo
+              </p>
+              <p style={{ fontSize: "0.82rem", color: c.textoSub, lineHeight: 1.5, margin: "0 0 12px" }}>
+                {bloqueioAtivo
+                  ? `Ativado: a criança usa até ${config.tempoEstudo} min por dia e depois a tela bloqueia pedindo o PIN.`
+                  : "Desativado. Ao ativar, a criança usa até o tempo/dia escolhido acima e depois a tela bloqueia pedindo o PIN."}
+                {filho?.pinParentalHash ? " PIN já definido — preencha abaixo só para trocar." : " Para ativar, defina um PIN de 4 números."}
+              </p>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
+                <input type="password" inputMode="numeric" maxLength={4} placeholder="PIN (4 números)"
+                  value={pinNovo} onChange={(ev) => setPinNovo(ev.target.value.replace(/\D/g, ""))}
+                  style={{ flex: 1, minWidth: 120, padding: "12px", borderRadius: 12, border: `1.5px solid ${c.borda}`, background: c.card2, color: c.texto, fontSize: "1rem", textAlign: "center", letterSpacing: 4 }} />
+                <input type="password" inputMode="numeric" maxLength={4} placeholder="Confirmar PIN"
+                  value={pinConfirmar} onChange={(ev) => setPinConfirmar(ev.target.value.replace(/\D/g, ""))}
+                  style={{ flex: 1, minWidth: 120, padding: "12px", borderRadius: 12, border: `1.5px solid ${c.borda}`, background: c.card2, color: c.texto, fontSize: "1rem", textAlign: "center", letterSpacing: 4 }} />
+              </div>
+              {msgBloqueio && (
+                <p style={{ fontSize: "0.8rem", color: c.texto, margin: "0 0 10px" }}>{msgBloqueio}</p>
+              )}
+              <div style={{ display: "flex", gap: 8 }}>
+                <button disabled={salvandoBloqueio} onClick={() => handleSalvarBloqueio(true)}
+                  style={{ flex: 1, padding: "13px", borderRadius: 50, border: "none", background: c.accent, color: "#fff", fontWeight: 900, cursor: "pointer" }}>
+                  {bloqueioAtivo ? "Salvar bloqueio e PIN" : "Ativar bloqueio"}
+                </button>
+                {bloqueioAtivo && (
+                  <button disabled={salvandoBloqueio} onClick={() => handleSalvarBloqueio(false)}
+                    style={{ padding: "13px 18px", borderRadius: 50, border: `1.5px solid ${c.borda}`, background: "transparent", color: c.texto, fontWeight: 800, cursor: "pointer" }}>
+                    Desativar
+                  </button>
+                )}
               </div>
             </div>
             {/* Resumo para os pais: diário, semanal, mensal ou desligado */}

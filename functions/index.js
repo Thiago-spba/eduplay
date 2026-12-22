@@ -461,6 +461,58 @@ async function exigirCriancaComPlano(request, codigoAcesso) {
   return dados
 }
 
+
+// ═══════════════════════════════════════════════════════════════════════
+// migrarResponsavel — uid do Google mudou (conta recriada)
+// O cliente não pode trocar parentId (regra S15), então a migração é no
+// servidor: só migra quem prova ser dono do mesmo e-mail verificado do
+// cadastro antigo. Copia o responsável para o uid novo, reaponta as
+// crianças e marca o documento antigo como migrado (não apaga nada).
+// ═══════════════════════════════════════════════════════════════════════
+exports.migrarResponsavel = onCall(
+  { region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
+    if (ehAnonimo(request)) throw new HttpsError('permission-denied', 'Acesso restrito ao responsável.')
+    const email = request.auth.token?.email
+    if (!email || request.auth.token?.email_verified !== true) {
+      throw new HttpsError('permission-denied', 'E-mail não verificado.')
+    }
+    await consumirRateLimit('migrarResponsavel', request.auth.uid, 5)
+
+    const uidNovo = request.auth.uid
+    const antigos = await db.collection('responsaveis').where('email', '==', email).get()
+    const antigo = antigos.docs.find(d => d.id !== uidNovo && !d.data().uidMigradoPara)
+    if (!antigo) return { ok: true, migrado: false }
+
+    const dadosAntigos = antigo.data()
+    const novoRef = db.collection('responsaveis').doc(uidNovo)
+    const criancasSnap = await db.collection('criancas').where('parentId', '==', antigo.id).get()
+
+    const batch = db.batch()
+    batch.set(novoRef, {
+      ...dadosAntigos,
+      email,
+      nomeResponsavel: request.auth.token.name || dadosAntigos.nomeResponsavel || email,
+      photoURL: request.auth.token.picture || dadosAntigos.photoURL || '',
+      uidMigradoDe: antigo.id,
+      migradoEm: admin.firestore.FieldValue.serverTimestamp(),
+      atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true })
+    criancasSnap.docs.forEach(d => batch.update(d.ref, {
+      parentId: uidNovo,
+      atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+    }))
+    batch.update(antigo.ref, {
+      uidMigradoPara: uidNovo,
+      status: 'migrado',
+      atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+    })
+    await batch.commit()
+    return { ok: true, migrado: true, criancas: criancasSnap.size }
+  }
+)
+
 // ═══════════════════════════════════════════════════════════════════════
 // gerarMissao
 // ═══════════════════════════════════════════════════════════════════════
