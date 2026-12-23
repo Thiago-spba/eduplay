@@ -55,3 +55,19 @@ test("cartão ativo libera; assinaturaAtiva sozinha não", () => {
   assert.equal(planoAtivoCliente({ assinaturaAtiva: true }, HOJE).ativo, false);
   assert.equal(planoAtivoCliente(null, HOJE).ativo, false);
 });
+
+test("cartão cancelado libera até acessoAte e bloqueia depois", () => {
+  const dados = {
+    assinaturaStatus: "cancelled", assinaturaAtiva: true, plano: "assinatura",
+    acessoAte: ts(dias(10)),
+  };
+  const r = planoAtivoCliente(dados, HOJE);
+  assert.equal(r.ativo, true);
+  assert.equal(r.cancelada, true);
+  assert.equal(r.diasRestantes, 10);
+  assert.equal(planoAtivoCliente(dados, dias(11)).ativo, false);
+  assert.equal(
+    planoAtivoCliente({ ...dados, acessoAte: undefined }, HOJE).ativo,
+    false,
+  );
+});

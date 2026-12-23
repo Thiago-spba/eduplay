@@ -55,7 +55,7 @@ const PERGUNTAS = [
   ["Como sei que meu filho aprendeu de verdade?", "Além do quiz, ele explica com as próprias palavras (escrevendo ou falando) e a IA dá uma nota. No painel você vê o tempo, as tentativas e a explicação dele."],
   ["Funciona no celular?", "Sim. Funciona no navegador de qualquer celular, tablet ou computador, e pode ser instalado como aplicativo — sem loja."],
   ["Tenho mais de um filho. E agora?", "O plano é da família: 1 filho R$ 20/mês, 2 filhos R$ 35/mês e 3 filhos R$ 50/mês (anual: R$ 180, R$ 315 e R$ 450). No cadastro você escolhe quantos filhos e cada um recebe o próprio link, num painel só."],
-  ["Como cancelo?", "Quando quiser, sem fidelidade e sem multa. No Pix o acesso vale 30 dias e você renova se quiser."],
+  ["Como cancelo?", "Quando quiser, sem fidelidade e sem multa, pelo Mercado Pago ou pelo e-mail contato@olloapp.com.br. Cancelando o cartão, não há nova cobrança e o acesso continua até o fim do período já pago — depois disso, bloqueia. No Pix não há renovação automática: o acesso vale pelo período pago (30 dias no mensal) e você renova se quiser."],
   ["Como funciona a garantia?", "Se seu filho fizer as 3 missões diárias em todos os dias úteis dos primeiros 30 dias após o primeiro pagamento e você não notar evolução, peça o reembolso em até 7 dias após o fim desse período: devolvemos o valor pago em até 10 dias úteis, pelo mesmo meio de pagamento. Condições completas nos Termos de Uso."],
 ];
 
@@ -138,7 +138,7 @@ export default function VendasResponsavel({ tema, onComecar, onDemo }) {
         <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
           <span style={{ fontSize: "2rem" }}>👩‍🏫</span>
           <p style={{ margin: 0, fontSize: "0.82rem", color: p.texto, lineHeight: 1.5 }}>
-            As missões são <strong>revisadas por uma pedagoga pós-graduada e um professor</strong>.
+            As missões são <strong>elaboradas e revisadas por professores e pedagogos</strong>, com a revisão pedagógica focada nos itens que a validação automática sinaliza.
           </p>
         </div>
       </Secao>

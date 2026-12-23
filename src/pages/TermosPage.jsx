@@ -31,7 +31,7 @@ export default function TermosPage() {
       >
         <h2
           style={{
-            fontSize: "16px",
+            fontSize: "1rem",
             fontWeight: 700,
             color: cor.destaque,
             margin: 0,
@@ -46,7 +46,7 @@ export default function TermosPage() {
               background: escuro ? "#0A1A2F" : "#F0F4FF",
               border: "1px solid #4A90E2",
               borderRadius: "999px",
-              fontSize: "10px",
+              fontSize: "0.72rem",
               fontWeight: 700,
               color: "#4A90E2",
             }}
@@ -62,7 +62,7 @@ export default function TermosPage() {
   const P = ({ children }) => (
     <p
       style={{
-        fontSize: "14px",
+        fontSize: "0.9rem",
         color: cor.texto,
         lineHeight: "1.75",
         marginBottom: "12px",
@@ -75,7 +75,7 @@ export default function TermosPage() {
   const Li = ({ children }) => (
     <li
       style={{
-        fontSize: "14px",
+        fontSize: "0.9rem",
         color: cor.texto,
         lineHeight: "1.75",
         marginBottom: "6px",
@@ -106,7 +106,7 @@ export default function TermosPage() {
           <Link
             to="/"
             style={{
-              fontSize: "13px",
+              fontSize: "0.85rem",
               color: cor.link,
               textDecoration: "none",
               display: "inline-block",
@@ -117,7 +117,7 @@ export default function TermosPage() {
           </Link>
           <h1
             style={{
-              fontSize: "22px",
+              fontSize: "1.3rem",
               fontWeight: 800,
               color: cor.titulo,
               marginBottom: "6px",
@@ -125,7 +125,7 @@ export default function TermosPage() {
           >
             Termos de Uso
           </h1>
-          <p style={{ fontSize: "13px", color: cor.texto }}>
+          <p style={{ fontSize: "0.85rem", color: cor.texto }}>
             EduPlay &#8212; Instituto do Saber &#183; &#218;ltima
             atualiza&#231;&#227;o: dezembro de 2026
           </p>
@@ -148,7 +148,7 @@ export default function TermosPage() {
         >
           <p
             style={{
-              fontSize: "13px",
+              fontSize: "0.85rem",
               color: escuro ? "#F59E0B" : "#92400E",
               fontWeight: 700,
               marginBottom: "4px",
@@ -156,7 +156,7 @@ export default function TermosPage() {
           >
             &#9888;&#65039; Documento dirigido ao respons&#225;vel legal.
           </p>
-          <p style={{ fontSize: "13px", color: cor.texto, margin: 0 }}>
+          <p style={{ fontSize: "0.85rem", color: cor.texto, margin: 0 }}>
             A contrata&#231;&#227;o, gest&#227;o e cancelamento da assinatura
             s&#227;o de responsabilidade exclusiva do respons&#225;vel legal.
             Menores de idade n&#227;o podem contratar por conta pr&#243;pria.
@@ -257,8 +257,16 @@ export default function TermosPage() {
             ao fim de cada per&#237;odo (mensal ou anual); no Pix, cada
             pagamento libera o per&#237;odo contratado (30 dias no mensal,
             365 dias no anual), sem renova&#231;&#227;o autom&#225;tica.
-            . O cancelamento deve ser realizado pelo respons&#225;vel legal
-            antes da data de renova&#231;&#227;o. Pagamentos s&#227;o
+            . O cancelamento pode ser feito quando o respons&#225;vel
+            legal quiser, pelo Mercado Pago ou pelo e-mail
+            contato@olloapp.com.br, sem fidelidade e sem multa. Ao
+            cancelar o cart&#227;o, nenhuma nova cobran&#231;a &#233;
+            feita e o acesso continua ativo at&#233; o fim do per&#237;odo
+            j&#225; pago; encerrado esse per&#237;odo, o acesso &#233;
+            bloqueado at&#233; nova contrata&#231;&#227;o. No Pix, como
+            n&#227;o h&#225; renova&#231;&#227;o autom&#225;tica, basta
+            n&#227;o pagar novamente: o acesso vale at&#233; o fim do
+            per&#237;odo pago e depois bloqueia. Pagamentos s&#227;o
             processados pelo{" "}
             <strong style={{ color: cor.titulo }}>Mercado Pago</strong>, sujeito
             aos seus pr&#243;prios termos de servi&#231;o.
@@ -363,7 +371,9 @@ export default function TermosPage() {
             <strong style={{ color: cor.titulo }}>
               revis&#227;o e curadoria t&#233;cnica
             </strong>{" "}
-            por uma pedagoga p&#243;s-graduada e um professor, nas disciplinas de{" "}
+            por professores e pedagogos, com foco nos itens sinalizados
+            pela valida&#231;&#227;o autom&#225;tica de coer&#234;ncia, nas
+            disciplinas de{" "}
             <strong style={{ color: cor.titulo }}>
               Hist&#243;ria, Geografia, Matem&#225;tica, Ci&#234;ncias e
               L&#237;ngua Portuguesa
@@ -470,7 +480,7 @@ export default function TermosPage() {
         >
           <p
             style={{
-              fontSize: "13px",
+              fontSize: "0.85rem",
               color: cor.texto,
               lineHeight: "1.6",
               margin: 0,

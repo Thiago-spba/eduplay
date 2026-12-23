@@ -4,7 +4,7 @@ const { defineSecret } = require('firebase-functions/params')
 const Anthropic = require('@anthropic-ai/sdk')
 const admin = require('firebase-admin')
 const crypto = require('crypto')
-const { planoValido, cartaoAtivo, pixValido, diasUteisTrial } = require('./plano')
+const { planoValido, cartaoAtivo, cartaoCanceladoComAcesso, pixValido, diasUteisTrial } = require('./plano')
 const {
   validarAssinaturaWebhookMP, decidirPagamento, decidirPreapproval,
   refMascarada, hashCodigo, precoFamilia,
@@ -385,11 +385,14 @@ async function exigirAcessoValido(uid, codigoAcesso) {
  * (regra aplicada no app). Conferido aqui no servidor para não depender do app.
  */
 async function exigirVagaDeMissao(uid, codigoAcesso) {
-  const [respSnap, pendSnap] = await Promise.all([
+  const [respSnap, criancaSnap, pendSnap] = await Promise.all([
     db.collection('responsaveis').doc(uid).get(),
+    db.collection('criancas').doc(codigoAcesso).get(),
     db.collection('missoes').doc(codigoAcesso).collection('geradas').where('feita', '==', false).select().get(),
   ])
-  const limite = (respSnap.exists && Number(respSnap.data().limiteMissoes)) || 3
+  // Limite por filho; sem valor próprio, herda o da família.
+  const limite = (criancaSnap.exists && Number(criancaSnap.data().limiteMissoes)) ||
+    (respSnap.exists && Number(respSnap.data().limiteMissoes)) || 3
   if (pendSnap.size >= limite) {
     throw new HttpsError('failed-precondition', 'LIMITE_PENDENTES')
   }
@@ -2156,7 +2159,6 @@ async function processarLoteAutoMissoes() {
       try {
         const resp = respDoc.data()
         const paiId = respDoc.id
-        const limiteDia = resp.limiteMissoes || 3
         // Bimestre automatico pelo calendario (SP): jan-abr 1o, mai-jul 2o, ago-set 3o, out-dez 4o
         const mesSP = Number(new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }).slice(5, 7))
         const bimestre = mesSP <= 4 ? '1bimestre' : mesSP <= 7 ? '2bimestre' : mesSP <= 9 ? '3bimestre' : '4bimestre'
@@ -2174,6 +2176,12 @@ async function processarLoteAutoMissoes() {
           try {
           const criancaId = crianca.id
           const criancaData = crianca.data()
+          // Automáticas e limite por filho; sem valor próprio, herda
+          // o da família (responsável guarda "algum filho ligado").
+          const autoDesteFilho = criancaData.autoMissoes !== undefined
+            ? criancaData.autoMissoes === true : resp.autoMissoes === true
+          if (!autoDesteFilho) continue
+          const limiteDia = criancaData.limiteMissoes || resp.limiteMissoes || 3
           // Série de cada filho (irmãos podem estar em séries diferentes);
           // resp.serie é o legado de quando era um filho só.
           const serie = SERIES_PERMITIDAS.includes(criancaData.serie)
@@ -2555,6 +2563,10 @@ exports.verificarTrialExpirado = onSchedule(
           ...campos,
           atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
         }, { merge: true })
+
+        // 1b. Cartão cancelado dentro do período já pago: acesso
+        // continua até acessoAte; só depois deste job bloquear.
+        if (cartaoCanceladoComAcesso(dados, agora)) continue
 
         // 1. Cartão ativo: nada aqui pode derrubá-lo. Só limpa Pix
         // vencido que tenha ficado marcado junto.

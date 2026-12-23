@@ -71,13 +71,19 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+html {
+  /* Base confortável no celular; o controle A-/A+ ajusta de 16 a 22px
+     e as telas usam rem, então tudo cresce junto. */
+  font-size: 18px;
+}
+
 body {
   overflow-x: clip;
   font-family: 'Nunito', sans-serif;
   background: var(--bg-principal);
   color: var(--text-principal);
   min-height: 100vh;
-  font-size: 15px;
+  font-size: 1rem;
   line-height: 1.5;
   transition: background 0.3s, color 0.3s;
 }

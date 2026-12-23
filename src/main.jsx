@@ -4,6 +4,7 @@ import { BrowserRouter } from "react-router-dom";
 import { ThemeProvider } from "./context/ThemeContext";
 import App from "./App";
 import ErrorBoundary from "./components/ErrorBoundary";
+import ControleFonte from "./components/ControleFonte";
 import "./index.css";
 
 ReactDOM.createRoot(document.getElementById("root")).render(
@@ -17,6 +18,7 @@ ReactDOM.createRoot(document.getElementById("root")).render(
           }}
         >
           <App />
+          <ControleFonte />
         </BrowserRouter>
       </ThemeProvider>
     </ErrorBoundary>

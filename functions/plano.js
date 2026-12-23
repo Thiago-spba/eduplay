@@ -50,6 +50,17 @@ function cartaoAtivo(dados) {
   return !!dados && dados.assinaturaAtiva === true && dados.assinaturaStatus === 'ativa'
 }
 
+// Cancelamento do cartão NÃO bloqueia na hora: o acesso continua até
+// o fim do período já pago (acessoAte, gravado pelo webhook a partir
+// da próxima cobrança do Mercado Pago) e só então bloqueia. Sem nova
+// cobrança. Reembolso/chargeback é outra história: bloqueia na hora
+// (pixStatus refunded/charged_back, sem acessoAte de cartão válido).
+function cartaoCanceladoComAcesso(dados, agora = new Date()) {
+  if (!dados || !['cancelled', 'paused'].includes(dados.assinaturaStatus)) return false
+  const ate = paraData(dados.acessoAte)
+  return !!ate && agora.getTime() < ate.getTime()
+}
+
 // Pix pago e dentro do período comprado: mensal = 30 dias, anual =
 // 365 dias (pixDuracaoDias/pixExpiraEm gravados pelo webhook conforme
 // o valor pago; registros antigos sem esses campos = 30 dias).
@@ -73,6 +84,8 @@ function planoValido(dados, agora = new Date(), opcoes = {}) {
 
   // 1. Cartão: assinatura recorrente autorizada no Mercado Pago.
   if (cartaoAtivo(dados)) return true
+  // 1b. Cartão cancelado/pausado, mas dentro do período já pago.
+  if (cartaoCanceladoComAcesso(dados, agora)) return true
 
   // 2. Pix: pago e dentro dos 30 dias a partir da confirmação.
   if (pixValido(dados, agora)) return true
@@ -97,4 +110,4 @@ function planoValido(dados, agora = new Date(), opcoes = {}) {
   return diasUteisTrial(trialInicio, agora) < 5
 }
 
-module.exports = { planoValido, diasUteisTrial, cartaoAtivo, pixValido }
+module.exports = { planoValido, diasUteisTrial, cartaoAtivo, cartaoCanceladoComAcesso, pixValido }

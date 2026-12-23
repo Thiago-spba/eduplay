@@ -71,3 +71,15 @@ test('trial é do responsável: criança nova não renova os 5 dias', () => {
   // Responsável dentro dos 5 dias: criança nova entra no mesmo trial.
   assert.equal(planoValido(criancaNova, SEG, { trialInicioResponsavel: ts(dias(SEG, -2)) }), true)
 })
+
+test('cartão cancelado vale até o fim do período pago, depois bloqueia', () => {
+  const dados = {
+    assinaturaStatus: 'cancelled', assinaturaAtiva: true, plano: 'assinatura',
+    acessoAte: ts(dias(SEG, 10)), trialInicio: ts(dias(SEG, -60)),
+  }
+  assert.equal(planoValido(dados, dias(SEG, 9)), true)
+  assert.equal(planoValido(dados, dias(SEG, 10)), false)
+  assert.equal(planoValido(dados, dias(SEG, 11)), false)
+  // Sem acessoAte (cancelamento antigo), bloqueia como antes.
+  assert.equal(planoValido({ ...dados, acessoAte: undefined }, SEG), false)
+})

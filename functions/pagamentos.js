@@ -69,6 +69,31 @@ function validarAssinaturaWebhookMP({ secret, xSignature, xRequestId, dataId }) 
   return a.length === b.length && crypto.timingSafeEqual(a, b)
 }
 
+// Fim do período já pago do cartão, para o cancelamento não bloquear
+// na hora: vale a próxima cobrança que o Mercado Pago informa
+// (next_payment_date); sem ela (ou já vencida), projeta os ciclos a
+// partir do início da assinatura (mensal = 1 mês, anual = 12 meses)
+// até passar de agora. Sem início conhecido, não inventa período:
+// acesso encerra agora.
+function fimPeriodoPagoCartao({ assinatura, dadosCrianca, agora = new Date() }) {
+  const proxima = assinatura?.next_payment_date
+    ? new Date(assinatura.next_payment_date) : null
+  if (proxima && !Number.isNaN(proxima.getTime()) && proxima.getTime() > agora.getTime()) {
+    return proxima
+  }
+  const inicioBruto = dadosCrianca?.assinaturaCartaoInicio ||
+    (dadosCrianca?.plano === 'assinatura' ? dadosCrianca?.assinaturaInicio : null)
+  const inicio = inicioBruto?.toDate ? inicioBruto.toDate()
+    : inicioBruto ? new Date(inicioBruto) : null
+  if (!inicio || Number.isNaN(inicio.getTime())) return agora
+  const meses = dadosCrianca?.planoPeriodo === 'anual' ? 12 : 1
+  const fim = new Date(inicio)
+  for (let i = 0; i < 600 && fim.getTime() <= agora.getTime(); i++) {
+    fim.setMonth(fim.getMonth() + meses)
+  }
+  return fim
+}
+
 const mesmoId = (a, b) =>
   a !== undefined && a !== null && b !== undefined && b !== null && String(a) === String(b)
 
@@ -188,6 +213,9 @@ function decidirPreapproval({ assinatura, dadosCrianca, idAtualPreapproval, vinc
     const camposCrianca = {
       assinaturaAtiva: true,
       assinaturaStatus: 'ativa',
+      // Reativou/assinou de novo: some qualquer cancelamento anterior.
+      acessoAte: null,
+      assinaturaCanceladaEm: null,
       assinaturaCartaoInicio: agora,
       planoPeriodo: planoCartao.periodo,
       planoQtdFilhos: planoCartao.qtdFilhos,
@@ -206,15 +234,23 @@ function decidirPreapproval({ assinatura, dadosCrianca, idAtualPreapproval, vinc
       return { acao: 'registrar', motivo: 'preapproval_nao_atual' }
     }
     const temPix = pixValido(dadosCrianca, agora)
+    // Cancelar não bloqueia na hora: sem nova cobrança, mas o acesso
+    // continua até o fim do período já pago (acessoAte) e só então
+    // bloqueia (planoValido/planoCliente conferem a data).
+    const acessoAte = fimPeriodoPagoCartao({ assinatura, dadosCrianca, agora })
+    const dentroDoPago = acessoAte.getTime() > agora.getTime()
     return {
       acao: 'derrubar_cartao',
       motivo: `preapproval_${status}`,
       idAtualPreapproval: status === 'cancelled' ? null : id,
       camposCrianca: {
         assinaturaStatus: status,
-        // Cancelar o cartão não derruba Pix ainda dentro dos 30 dias.
-        assinaturaAtiva: temPix,
-        plano: temPix ? 'pix' : 'expirado',
+        assinaturaCanceladaEm: agora,
+        acessoAte,
+        // Cancelar o cartão não derruba Pix ainda dentro dos 30 dias,
+        // nem o período de cartão já pago.
+        assinaturaAtiva: temPix || dentroDoPago,
+        plano: temPix ? 'pix' : dentroDoPago ? 'assinatura' : 'expirado',
       },
     }
   }
@@ -235,4 +271,5 @@ module.exports = {
   validarAssinaturaWebhookMP,
   decidirPagamento,
   decidirPreapproval,
+  fimPeriodoPagoCartao,
 }
