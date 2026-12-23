@@ -7,6 +7,12 @@ import { doc, getDoc } from "firebase/firestore";
 import { auth } from "../services/auth";
 import { db } from "../services/firebaseDb";
 import EsperaMissao from "../components/EsperaMissao";
+import { AtividadeExtra, Explique, INFO_ATIVIDADE } from "../components/AtividadesMissao";
+import VideoAula from "../components/VideoAula";
+import { notaFinalMissao, mensagemResultado } from "../utils/notaMissao";
+import { buscaVideos, linkBuscaVideos } from "../utils/videos";
+import { httpsCallable } from "firebase/functions";
+import { functions } from "../services/firebaseFunctions";
 
 // ── Constantes ──
 const DISCIPLINAS = [
@@ -24,8 +30,32 @@ const SERIES = [
   { id: "9ano", label: "9º ano" },
 ];
 
+const BIMESTRES = [
+  { id: "1bimestre", label: "1º bim.", nome: "1º bimestre" },
+  { id: "2bimestre", label: "2º bim.", nome: "2º bimestre" },
+  { id: "3bimestre", label: "3º bim.", nome: "3º bimestre" },
+  { id: "4bimestre", label: "4º bim.", nome: "4º bimestre" },
+];
+
+// Bimestre pelo calendário (jan-abr 1º, mai-jul 2º, ago-set 3º, out-dez
+// 4º): a escolha já abre no bimestre que a escola está dando, mas quem
+// testa pode trocar — a dificuldade acompanha série + bimestre.
+function bimestreAtual() {
+  const mes = new Date().getMonth() + 1;
+  return mes <= 4 ? "1bimestre" : mes <= 7 ? "2bimestre" : mes <= 9 ? "3bimestre" : "4bimestre";
+}
+
+// O que a versão completa tem além da amostra (tudo já existe no produto)
+const VERSAO_COMPLETA = [
+  "🎯 Missões novas todo dia de aula, no conteúdo da série e do bimestre",
+  "🔊 Leitura em áudio e assistente para tirar dúvidas da missão",
+  "🗺️ Trilha do Saber: mundos por matéria, XP, medalhas e sequência de dias",
+  "👨‍👩‍👧 Painel do responsável com relatório de notas e evolução",
+  "⏰ Bloqueio por tempo com PIN e prêmio combinado com a família",
+];
+
 // ── Quiz ──
-function QuizDemo({ perguntas, onConcluir, cor, c }) {
+function QuizDemo({ perguntas, onConcluir, cor, c, textoFinal = "🏁 Ver Resultado" }) {
   // A IA devolve a certa na opção 0: embaralha as alternativas uma vez,
   // senão a resposta certa é sempre a primeira (como era na demo).
   const [perguntasEmbaralhadas] = useState(() =>
@@ -201,7 +231,7 @@ function QuizDemo({ perguntas, onConcluir, cor, c }) {
             boxShadow: "0 4px 16px rgba(0,212,170,0.3)",
           }}
         >
-          {indice + 1 >= perguntasEmbaralhadas.length ? "🏁 Ver Resultado" : "Próxima →"}
+          {indice + 1 >= perguntasEmbaralhadas.length ? textoFinal : "Próxima →"}
         </button>
       )}
     </div>
@@ -356,6 +386,17 @@ function TelaConversao({ c, e, alternarTema, demoInfo, navigate }) {
             </p>
           </div>
 
+          <div style={{ textAlign: "left", marginBottom: 20 }}>
+            <p style={{ fontSize: "0.78rem", fontWeight: 800, color: c.textoSub, textTransform: "uppercase", letterSpacing: 1, margin: "0 0 8px" }}>
+              Na versão completa, além da amostra
+            </p>
+            {VERSAO_COMPLETA.map((item) => (
+              <p key={item} style={{ fontSize: "0.85rem", color: c.texto, margin: "0 0 6px", lineHeight: 1.45 }}>
+                {item}
+              </p>
+            ))}
+          </div>
+
           <button
             onClick={() => navigate("/login")}
             style={{
@@ -479,9 +520,14 @@ export default function DemoPage() {
 
   const [disciplinaSel, setDisciplinaSel] = useState(null);
   const [serieSel, setSerieSel] = useState("6ano");
+  const [bimestreSel, setBimestreSel] = useState(bimestreAtual);
   const [missao, setMissao] = useState(null);
-  const [acertos, setAcertos] = useState(0);
-  const [total, setTotal] = useState(0);
+  // Mini-missão em etapas, igual ao começo da missão de verdade:
+  // leitura -> quiz -> atividade -> explique -> resultado (com vídeos)
+  const [passo, setPasso] = useState("leitura");
+  const [notasDemo, setNotasDemo] = useState({ quiz: null, atividade: null });
+  const [notaExplique, setNotaExplique] = useState(null);
+  const [resultado, setResultado] = useState(null);
 
   const c = {
     bg: e
@@ -539,15 +585,12 @@ export default function DemoPage() {
     try {
       const serie = serieSel;
       const disc = DISCIPLINAS.find((d) => d.id === disciplinaSel);
-      // Bimestre pelo calendário (jan-abr 1º, mai-jul 2º, ago-set 3º,
-      // out-dez 4º): a demo acompanha o conteúdo que a escola está dando.
-      const mes = new Date().getMonth() + 1;
-      const bimestreNum = mes <= 4 ? 1 : mes <= 7 ? 2 : mes <= 9 ? 3 : 4;
+      const bim = BIMESTRES.find((b) => b.id === bimestreSel) || BIMESTRES[0];
       const missaoGerada = await gerarMissaoIA({
         disciplina: disciplinaSel,
         serie,
-        bimestre: `${bimestreNum}bimestre`,
-        tema: `Conteúdo do ${SERIES.find((s) => s.id === serie)?.label} - ${bimestreNum}º Bimestre`,
+        bimestre: bim.id,
+        tema: `Conteúdo do ${SERIES.find((s) => s.id === serie)?.label} - ${bim.nome}`,
         isDemo: true, // Cloud Function grava no Firestore e bloqueia reuso
       });
 
@@ -557,6 +600,10 @@ export default function DemoPage() {
       });
 
       setMissao(missaoGerada);
+      setNotasDemo({ quiz: null, atividade: null });
+      setNotaExplique(null);
+      setResultado(null);
+      setPasso(missaoGerada.resumo ? "leitura" : "quiz");
       setEtapa("missao");
     } catch (err) {
       console.error("Erro na demo:", err);
@@ -573,10 +620,70 @@ export default function DemoPage() {
     }
   };
 
-  const handleConcluir = (ac, tot) => {
-    setAcertos(ac);
-    setTotal(tot);
+  // Mesma conta da missão de verdade: quiz (1 ponto por pergunta) +
+  // atividade (máx. 1) + explicação (máx. 1, proporcional à nota 0-10).
+  const finalizarDemo = (notas, notaExp) => {
+    const base =
+      (notas.quiz ? notas.quiz.a : 0) +
+      (notas.atividade && notas.atividade.t > 0 ? notas.atividade.a / notas.atividade.t : 0);
+    const totalBase = (notas.quiz ? notas.quiz.t : 0) + (notas.atividade ? 1 : 0);
+    setResultado(notaFinalMissao(base, totalBase, notaExp));
     setEtapa("resultado");
+    window.scrollTo({ top: 0 });
+  };
+
+  const temAtividade = Boolean(missao?.atividades?.extra);
+  const temExplique = Boolean(missao?.atividades?.explique?.pergunta);
+
+  const concluirQuiz = (a, t) => {
+    const notas = { ...notasDemo, quiz: { a, t } };
+    setNotasDemo(notas);
+    if (temAtividade) setPasso("atividade");
+    else if (temExplique) setPasso("explique");
+    else finalizarDemo(notas, null);
+    window.scrollTo({ top: 0 });
+  };
+
+  const concluirAtividade = (a, t) => {
+    const notas = { ...notasDemo, atividade: { a, t } };
+    setNotasDemo(notas);
+    if (temExplique) {
+      setPasso("explique");
+      window.scrollTo({ top: 0 });
+    } else {
+      finalizarDemo(notas, null);
+    }
+  };
+
+  // Avaliação da explicação na amostra: função própria do servidor, só
+  // para quem consumiu a demo (limite pequeno por login). Falha de rede
+  // devolve null e a explicação não conta nem a favor nem contra.
+  const avaliarExpliqueDemo = async (texto) => {
+    try {
+      const fn = httpsCallable(functions, "avaliarExplicacaoDemo");
+      const r = await fn({
+        pergunta: missao.atividades.explique.pergunta,
+        pontosChave: missao.atividades.explique.pontosChave || [],
+        resumo: missao.resumo || "",
+        resposta: texto,
+      });
+      return r.data || null;
+    } catch {
+      return null;
+    }
+  };
+
+  const concluirExplique = (exp) => {
+    setNotaExplique(exp?.nota ?? null);
+    finalizarDemo(notasDemo, exp?.nota ?? null);
+  };
+
+  // Vídeos do tema na amostra: busca própria do servidor (série da
+  // reserva da demo, limite de buscas novas por login).
+  const buscarVideosDemo = async (busca) => {
+    const fn = httpsCallable(functions, "buscarVideoAulaDemo");
+    const r = await fn({ busca });
+    return r.data?.videos || [];
   };
 
   const disc =
@@ -719,8 +826,8 @@ export default function DemoPage() {
                 lineHeight: 1.5,
               }}
             >
-              Escolha sua disciplina e série.
-              <br />A IA vai criar uma missão exclusiva para você.
+              Escolha série, bimestre e disciplina.
+              <br />A IA cria uma mini-missão no nível da sua turma, para você testar de verdade.
             </p>
           </div>
 
@@ -771,6 +878,50 @@ export default function DemoPage() {
                   }}
                 >
                   {s.label}
+                </button>
+              ))}
+            </div>
+
+            <p
+              style={{
+                fontSize: "0.78rem",
+                fontWeight: 800,
+                color: c.textoSub,
+                textTransform: "uppercase",
+                letterSpacing: 1,
+                margin: "0 0 10px",
+              }}
+            >
+              Bimestre
+            </p>
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(4, 1fr)",
+                gap: 6,
+                marginBottom: 20,
+              }}
+            >
+              {BIMESTRES.map((b) => (
+                <button
+                  key={b.id}
+                  onClick={() => setBimestreSel(b.id)}
+                  aria-label={b.nome}
+                  aria-pressed={bimestreSel === b.id}
+                  style={{
+                    padding: "8px 4px",
+                    borderRadius: 10,
+                    border: `2px solid ${bimestreSel === b.id ? "#00D4AA" : c.borda}`,
+                    background: bimestreSel === b.id ? "#00D4AA15" : "transparent",
+                    color: bimestreSel === b.id ? "#00D4AA" : c.textoSub,
+                    fontWeight: 800,
+                    fontSize: "0.78rem",
+                    cursor: "pointer",
+                    fontFamily: "'Nunito', sans-serif",
+                    transition: "all 0.2s",
+                  }}
+                >
+                  {b.label}
                 </button>
               ))}
             </div>
@@ -891,9 +1042,11 @@ export default function DemoPage() {
               marginTop: 14,
             }}
           >
-            🎯 1 missão gratuita · Sem cadastro necessário
+            📖 Leitura · 🎯 Quiz · 🕵️ Atividade · ✍️ Explique falando ou escrevendo · 🎬 Vídeos do tema
             <br />
-            A criação da missão pela IA pode levar até 1 minuto.
+            🎯 1 mini-missão gratuita · Sem cadastro necessário
+            <br />
+            A criação pela IA pode levar até 1 minuto.
           </p>
         </div>
 
@@ -984,7 +1137,7 @@ export default function DemoPage() {
             <div
               style={{ fontSize: "0.72rem", color: corDisc, fontWeight: 700 }}
             >
-              🎯 MISSÃO DEMONSTRAÇÃO
+              🎯 AMOSTRA GRÁTIS · {SERIES.find((x) => x.id === (missao.serie || serieSel))?.label} · {BIMESTRES.find((x) => x.id === (missao.bimestre || bimestreSel))?.nome}
             </div>
           </div>
           <button
@@ -1008,49 +1161,152 @@ export default function DemoPage() {
         </header>
 
         <main style={{ maxWidth: 600, margin: "0 auto", padding: "20px 16px" }}>
-          <div
-            style={{
-              background: `linear-gradient(135deg, ${corDisc}22, ${corDisc}08)`,
-              borderRadius: 20,
-              padding: "20px",
-              marginBottom: 20,
-              border: `2px solid ${corDisc}33`,
-              textAlign: "center",
-            }}
-          >
-            <div
-              style={{
-                fontSize: "0.7rem",
-                color: corDisc,
-                fontWeight: 700,
-                letterSpacing: 1,
-                textTransform: "uppercase",
-                marginBottom: 8,
-                background: `${corDisc}22`,
-                display: "inline-block",
-                padding: "4px 10px",
-                borderRadius: 8,
-              }}
-            >
-              🔍 Alvo da Investigação
-            </div>
-            <p
-              style={{
-                fontFamily: "'Fredoka', sans-serif",
-                fontSize: "clamp(1rem, 2.5vw, 1.2rem)",
-                color: c.texto,
-                margin: 0,
-                lineHeight: 1.4,
-              }}
-            >
-              {missao.perguntaCentral}
-            </p>
-          </div>
+          {/* Etapas da mini-missão, na mesma ordem da missão de verdade */}
+          {(() => {
+            const passos = [
+              ...(missao.resumo ? [{ id: "leitura", emoji: "📖", label: "Leitura" }] : []),
+              { id: "quiz", emoji: "🎯", label: "Quiz" },
+              ...(temAtividade
+                ? [{ id: "atividade", emoji: INFO_ATIVIDADE[missao.atividades.extra.tipo]?.emoji || "🕵️", label: { pares: "Pares", fakenews: "Fake News", ordem: "Ordem", erro: "Ache o erro" }[missao.atividades.extra.tipo] || "Atividade" }]
+                : []),
+              ...(temExplique ? [{ id: "explique", emoji: "✍️", label: "Explique" }] : []),
+            ];
+            const atual = passos.findIndex((x) => x.id === passo);
+            return (
+              <div style={{ display: "flex", gap: 6, marginBottom: 16, flexWrap: "wrap" }} aria-label={`Etapa ${atual + 1} de ${passos.length}`}>
+                {passos.map((x, i) => (
+                  <span
+                    key={x.id}
+                    style={{
+                      flex: "1 1 0", minWidth: 64, textAlign: "center", padding: "7px 4px", borderRadius: 10,
+                      fontSize: "0.72rem", fontWeight: 800,
+                      border: `2px solid ${i === atual ? corDisc : c.borda}`,
+                      background: i < atual ? "#00D4AA18" : i === atual ? `${corDisc}18` : "transparent",
+                      color: i < atual ? "#0B7A43" : i === atual ? c.texto : c.textoSub,
+                    }}
+                  >
+                    {i < atual ? "✅" : x.emoji} {x.label}
+                  </span>
+                ))}
+              </div>
+            );
+          })()}
 
-          {missao.atividades?.quiz && (
+          {passo === "leitura" && (
+            <>
+              <div
+                style={{
+                  background: `linear-gradient(135deg, ${corDisc}22, ${corDisc}08)`,
+                  borderRadius: 20,
+                  padding: "20px",
+                  marginBottom: 16,
+                  border: `2px solid ${corDisc}33`,
+                  textAlign: "center",
+                }}
+              >
+                <div
+                  style={{
+                    fontSize: "0.7rem",
+                    color: corDisc,
+                    fontWeight: 700,
+                    letterSpacing: 1,
+                    textTransform: "uppercase",
+                    marginBottom: 8,
+                    background: `${corDisc}22`,
+                    display: "inline-block",
+                    padding: "4px 10px",
+                    borderRadius: 8,
+                  }}
+                >
+                  🔍 Alvo da Investigação
+                </div>
+                <p
+                  style={{
+                    fontFamily: "'Fredoka', sans-serif",
+                    fontSize: "clamp(1rem, 2.5vw, 1.2rem)",
+                    color: c.texto,
+                    margin: 0,
+                    lineHeight: 1.4,
+                  }}
+                >
+                  {missao.perguntaCentral}
+                </p>
+              </div>
+
+              <div
+                style={{
+                  background: c.card,
+                  borderRadius: 20,
+                  padding: "20px",
+                  border: `2px solid ${c.borda}`,
+                  marginBottom: 16,
+                }}
+              >
+                <p style={{ fontSize: "0.72rem", fontWeight: 800, color: corDisc, textTransform: "uppercase", letterSpacing: 1, margin: "0 0 12px" }}>
+                  📖 Leitura da missão
+                </p>
+                {String(missao.resumo || "").split(/\n\s*\n/).filter(Boolean).map((bloco, i) => (
+                  <p key={i} style={{ fontSize: "0.98rem", color: c.texto, lineHeight: 1.65, margin: i === 0 ? "0 0 12px" : "0 0 12px" }}>
+                    {bloco.trim()}
+                  </p>
+                ))}
+                {Array.isArray(missao.topicos) && missao.topicos.length > 0 && (
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 4 }}>
+                    {missao.topicos.map((t) => (
+                      <span
+                        key={t}
+                        style={{
+                          fontSize: "0.75rem", fontWeight: 800, color: corDisc,
+                          background: `${corDisc}15`, border: `1.5px solid ${corDisc}44`,
+                          borderRadius: 999, padding: "4px 10px",
+                        }}
+                      >
+                        {t}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <button
+                onClick={() => { setPasso("quiz"); window.scrollTo({ top: 0 }); }}
+                style={{
+                  width: "100%", padding: "16px", borderRadius: 16, border: "none",
+                  background: "linear-gradient(135deg, #00D4AA, #0099FF)", color: "#fff",
+                  fontWeight: 900, fontSize: "1rem", cursor: "pointer",
+                  fontFamily: "'Fredoka', sans-serif",
+                  boxShadow: "0 6px 20px rgba(0,212,170,0.35)",
+                }}
+              >
+                Li! Começar o quiz →
+              </button>
+            </>
+          )}
+
+          {passo === "quiz" && missao.atividades?.quiz && (
             <QuizDemo
               perguntas={missao.atividades.quiz}
-              onConcluir={handleConcluir}
+              onConcluir={concluirQuiz}
+              cor={corDisc}
+              c={c}
+              textoFinal={temAtividade || temExplique ? "Continuar →" : "🏁 Ver Resultado"}
+            />
+          )}
+
+          {passo === "atividade" && temAtividade && (
+            <AtividadeExtra
+              dados={missao.atividades.extra}
+              onConcluir={concluirAtividade}
+              cor={corDisc}
+              c={c}
+            />
+          )}
+
+          {passo === "explique" && temExplique && (
+            <Explique
+              pergunta={missao.atividades.explique.pergunta}
+              avaliar={avaliarExpliqueDemo}
+              onFinal={concluirExplique}
               cor={corDisc}
               c={c}
             />
@@ -1064,16 +1320,31 @@ export default function DemoPage() {
     );
   }
 
-  // ══ RESULTADO → redireciona para tela de conversão ══
-  if (etapa === "resultado") {
-    const pct = Math.round((acertos / total) * 100);
-    const emoji = pct >= 80 ? "🏆" : pct >= 60 ? "🎯" : "📚";
-    const msg =
-      pct >= 80
-        ? "Missão Cumprida, Agente!"
-        : pct >= 60
-          ? "Bom Trabalho!"
-          : "Continue Praticando!";
+  // ══ RESULTADO: nota igual à da missão de verdade + vídeos + convite ══
+  if (etapa === "resultado" && resultado) {
+    const pct = resultado.percentual;
+    const mensagem = mensagemResultado(pct, notaExplique);
+    const fmt = (n) => String(Math.round(n * 100) / 100).replace(".", ",");
+    const detalhe = [
+      notasDemo.quiz ? `Quiz: ${notasDemo.quiz.a} de ${notasDemo.quiz.t}` : null,
+      notasDemo.atividade
+        ? `${INFO_ATIVIDADE[missao?.atividades?.extra?.tipo]?.label || "Atividade"}: ${notasDemo.atividade.a} de ${notasDemo.atividade.t}`
+        : null,
+      notaExplique !== null && notaExplique !== undefined
+        ? `Explicação: ${notaExplique} de 10`
+        : temExplique
+          ? "Explicação: sem nota (falha na avaliação)"
+          : null,
+    ].filter(Boolean).join(" · ");
+    const videos = missao
+      ? buscaVideos({
+          topicos: missao.topicos,
+          tema: missao.tema,
+          titulo: missao.titulo,
+          disciplinaLabel: disc.label,
+          serie: missao.serie || serieSel,
+        })
+      : null;
 
     return (
       <div
@@ -1083,8 +1354,7 @@ export default function DemoPage() {
           display: "flex",
           flexDirection: "column",
           alignItems: "center",
-          justifyContent: "center",
-          padding: "24px 20px",
+          padding: "24px 20px 40px",
           fontFamily: "'Nunito', sans-serif",
           position: "relative",
         }}
@@ -1112,25 +1382,32 @@ export default function DemoPage() {
         <div
           style={{
             width: "100%",
-            maxWidth: 420,
+            maxWidth: 520,
             animation: "fadeIn 0.5s ease",
+            display: "flex",
+            flexDirection: "column",
+            gap: 16,
           }}
         >
           {/* Score */}
-          <div style={{ textAlign: "center", marginBottom: 20 }}>
-            <div style={{ fontSize: "4rem", marginBottom: 8 }}>{emoji}</div>
+          <div style={{ textAlign: "center" }}>
+            <div style={{ fontSize: "4rem", marginBottom: 8 }}>{mensagem.emoji}</div>
             <h1
               style={{
                 fontFamily: "'Fredoka', sans-serif",
-                fontSize: "1.8rem",
+                fontSize: "1.7rem",
                 color: c.texto,
-                margin: "0 0 4px",
+                margin: "0 0 6px",
+                lineHeight: 1.25,
               }}
             >
-              {msg}
+              {mensagem.titulo}
             </h1>
-            <p style={{ fontSize: "0.85rem", color: c.textoSub, margin: 0 }}>
-              Você completou a missão de {demoInfo.disciplina}
+            <p style={{ fontSize: "0.9rem", color: c.textoSub, margin: 0, lineHeight: 1.55 }}>
+              {mensagem.sub}
+            </p>
+            <p style={{ fontSize: "0.8rem", color: c.textoSub, margin: "8px 0 0", fontWeight: 700 }}>
+              Amostra de {demoInfo.disciplina} · {SERIES.find((x) => x.id === (missao?.serie || serieSel))?.label} · {BIMESTRES.find((x) => x.id === (missao?.bimestre || bimestreSel))?.nome}
             </p>
           </div>
 
@@ -1140,7 +1417,6 @@ export default function DemoPage() {
               borderRadius: 20,
               padding: "24px",
               border: `2px solid #00D4AA33`,
-              marginBottom: 16,
               textAlign: "center",
             }}
           >
@@ -1152,17 +1428,16 @@ export default function DemoPage() {
                 fontWeight: 700,
               }}
             >
-              {acertos}/{total}
+              {fmt(resultado.acertos)}/{resultado.total}
             </div>
-            <div
-              style={{
-                fontSize: "0.9rem",
-                color: c.textoSub,
-                marginBottom: 16,
-              }}
-            >
-              {pct}% de acertos
+            <div style={{ fontSize: "0.9rem", color: c.textoSub, marginBottom: 8 }}>
+              {pct}% — nota da mini-missão, igual à da missão completa
             </div>
+            {detalhe && (
+              <div style={{ fontSize: "0.8rem", color: c.textoSub, marginBottom: 16, lineHeight: 1.5 }}>
+                {detalhe}
+              </div>
+            )}
             <div
               style={{
                 height: 12,
@@ -1186,26 +1461,59 @@ export default function DemoPage() {
             </div>
           </div>
 
-          {/* Conversão pós-resultado */}
-          <button
-            onClick={() => setEtapa("conversao")}
+          {/* Vídeos do tema, como na tela final da missão completa */}
+          {videos && (
+            <VideoAula
+              destaque
+              busca={videos.busca}
+              serie={missao.serie || serieSel}
+              tema={videos.tema}
+              linkFallback={linkBuscaVideos(videos.busca)}
+              c={c}
+              buscar={buscarVideosDemo}
+            />
+          )}
+
+          {/* O que a versão completa tem a mais + convite */}
+          <div
             style={{
-              width: "100%",
-              padding: "16px",
-              borderRadius: 16,
-              border: "none",
-              background: "linear-gradient(135deg, #00D4AA, #0099FF)",
-              color: "#fff",
-              fontWeight: 900,
-              fontSize: "1rem",
-              cursor: "pointer",
-              fontFamily: "'Fredoka', sans-serif",
-              boxShadow: "0 6px 20px rgba(0,212,170,0.35)",
-              marginBottom: 10,
+              background: c.card,
+              borderRadius: 20,
+              padding: "20px 24px",
+              border: `2px solid #00D4AA44`,
             }}
           >
-            Quero continuar aprendendo →
-          </button>
+            <p style={{ fontFamily: "'Fredoka', sans-serif", fontSize: "1.15rem", color: c.texto, margin: "0 0 4px" }}>
+              Isso foi só a amostra. 🎓
+            </p>
+            <p style={{ fontSize: "0.88rem", color: c.textoSub, margin: "0 0 14px", lineHeight: 1.55 }}>
+              Com cadastro, são <strong style={{ color: c.texto }}>5 dias úteis grátis</strong> de missões completas — depois, R$ 20,00/mês. Na versão completa tem ainda:
+            </p>
+            {VERSAO_COMPLETA.map((item) => (
+              <p key={item} style={{ fontSize: "0.88rem", color: c.texto, margin: "0 0 8px", lineHeight: 1.45 }}>
+                {item}
+              </p>
+            ))}
+            <button
+              onClick={() => setEtapa("conversao")}
+              style={{
+                width: "100%",
+                padding: "16px",
+                borderRadius: 16,
+                border: "none",
+                background: "linear-gradient(135deg, #00D4AA, #0099FF)",
+                color: "#fff",
+                fontWeight: 900,
+                fontSize: "1rem",
+                cursor: "pointer",
+                fontFamily: "'Fredoka', sans-serif",
+                boxShadow: "0 6px 20px rgba(0,212,170,0.35)",
+                marginTop: 8,
+              }}
+            >
+              Começar os 5 dias grátis →
+            </button>
+          </div>
 
           <button
             onClick={() => {
