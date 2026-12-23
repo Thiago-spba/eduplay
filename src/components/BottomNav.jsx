@@ -33,8 +33,10 @@ export default function BottomNav() {
         borderTop: `1px solid ${c.borda}`,
         display: "flex",
         justifyContent: "space-around",
-        alignItems: "center",
-        padding: "8px 8px 18px",
+        alignItems: "stretch",
+        // Altura previsível mesmo com a fonte em 22px: o controle de
+        // letra fica a 88px do rodapé e não pode avançar sobre a barra.
+        padding: "8px 8px calc(10px + env(safe-area-inset-bottom))",
         zIndex: 100,
         fontFamily: "'Nunito', sans-serif",
       }}
@@ -49,14 +51,21 @@ export default function BottomNav() {
               display: "flex",
               flexDirection: "column",
               alignItems: "center",
+              justifyContent: "center",
               gap: 3,
-              padding: "8px 22px",
+              // Sem padding lateral grande nem largura mínima fixa: com a
+              // fonte em 22px os 3 botões dividem a tela sem transbordar
+              // (antes "Conquistas" estourava e o toque caía fora).
+              flex: "1 1 0",
+              minWidth: 0,
+              padding: "8px 4px",
               background: ativo ? c.pill : "transparent",
               border: "none",
               borderRadius: 14,
               cursor: "pointer",
               transition: "all 0.2s",
-              minWidth: 72, minHeight: 52, boxSizing: "border-box",
+              minHeight: 52, boxSizing: "border-box",
+              touchAction: "manipulation",
             }}
           >
             <Icon
@@ -71,6 +80,11 @@ export default function BottomNav() {
             <span
               style={{
                 fontSize: "0.7rem",
+                // lineHeight curto: com 1.5 (herdado) e fonte 22px a
+                // barra crescia até encostar no controle de letra.
+                lineHeight: 1.15,
+                textAlign: "center",
+                overflowWrap: "anywhere",
                 color: ativo ? c.ativo : c.texto,
                 fontWeight: ativo ? 800 : 500,
                 transition: "all 0.2s",

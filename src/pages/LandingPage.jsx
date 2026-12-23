@@ -439,7 +439,8 @@ export default function LandingPage({ onComecar, onResponsavel }) {
         transition: "background 0.3s",
         overflow: "hidden",
         // Reserva espaço para a barra fixa inferior não cobrir o rodapé
-        paddingBottom: "calc(76px + env(safe-area-inset-bottom))",
+        // (com fonte 22px o botão dela quebra em duas linhas e ela cresce)
+        paddingBottom: "calc(96px + env(safe-area-inset-bottom))",
       }}
     >
       {/* Decoração fundo */}
@@ -699,16 +700,27 @@ export default function LandingPage({ onComecar, onResponsavel }) {
               : "rgba(255,255,255,0.95)",
           borderTop: `1px solid ${c.borda}`,
           backdropFilter: "blur(12px)",
-          padding: "10px 20px calc(10px + env(safe-area-inset-bottom))",
+          padding: "10px 16px calc(10px + env(safe-area-inset-bottom))",
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
           gap: 10,
           zIndex: 50,
+          boxSizing: "border-box",
         }}
       >
         <span
-          style={{ fontSize: "0.78rem", color: c.textoSub, fontWeight: 600 }}
+          style={{
+            fontSize: "0.78rem",
+            lineHeight: 1.25,
+            color: c.textoSub,
+            fontWeight: 600,
+            // Com fonte 22px texto e botão encolhem/quebram linha dentro
+            // da tela, em vez de transbordar e sair do alcance do toque.
+            flex: "1 1 auto",
+            minWidth: 0,
+            textAlign: "right",
+          }}
         >
           Já é responsável?
         </span>
@@ -717,15 +729,19 @@ export default function LandingPage({ onComecar, onResponsavel }) {
           style={{
             padding: "10px 16px",
             minHeight: 44,
+            flex: "0 1 auto",
+            minWidth: 0,
             borderRadius: 20,
             border: "2px solid #3B82F6",
             background: "transparent",
             color: "#3B82F6",
             fontWeight: 800,
             fontSize: "0.78rem",
+            lineHeight: 1.25,
             cursor: "pointer",
             fontFamily: "'Nunito', sans-serif",
             transition: "all 0.2s",
+            touchAction: "manipulation",
           }}
         >
           Entrar no painel →
