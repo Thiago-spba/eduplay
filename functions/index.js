@@ -9,6 +9,7 @@ const {
   validarAssinaturaWebhookMP, decidirPagamento, decidirPreapproval,
   refMascarada, hashCodigo,
 } = require('./pagamentos')
+const { normQuiz, validarQuiz, problemaDoExtra, revisarMissaoIA } = require('./validador')
 
 const ANTHROPIC_KEY = defineSecret('ANTHROPIC_API_KEY')
 const GOOGLE_TTS_KEY = defineSecret('GOOGLE_TTS_KEY')
@@ -20,44 +21,6 @@ const DISCIPLINAS_PERMITIDAS = ['historia', 'geografia', 'matematica', 'ciencias
 const SERIES_PERMITIDAS     = ['6ano', '7ano', '8ano', '9ano']
 const BIMESTRES_PERMITIDOS  = ['1bimestre', '2bimestre', '3bimestre', '4bimestre']
 const TEMA_MAX_CHARS        = 120
-
-// Validacao do quiz gerado pela IA. O gabarito e verificavel: a IA escreve a
-// resposta certa em "respostaCorreta", ela DEVE ser a opcao 0 e as 4 opcoes
-// devem ser diferentes. O app embaralha as opcoes ao exibir para a crianca.
-const normQuiz = (t) => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
-function validarQuiz(quiz) {
-  return Array.isArray(quiz) && quiz.length > 0 && quiz.every(q => {
-    if (!q || typeof q.pergunta !== 'string' || !q.pergunta.trim()) return false
-    if (typeof q.explicacao !== 'string' || !q.explicacao.trim()) return false
-    if (typeof q.respostaCorreta !== 'string' || !q.respostaCorreta.trim()) return false
-    if (!Array.isArray(q.opcoes) || q.opcoes.length !== 4) return false
-    if (!q.opcoes.every(o => typeof o === 'string' && o.trim())) return false
-    if (q.correta !== 0) return false
-    if (normQuiz(q.opcoes[0]) !== normQuiz(q.respostaCorreta)) return false
-    if (new Set(q.opcoes.map(normQuiz)).size !== 4) return false
-    // Duas opcoes numericamente equivalentes (ex.: 6 : 5 e 36 : 30, 1/2 e 0,5 e 50%)
-    // deixam a pergunta com mais de uma resposta certa
-    const canon = q.opcoes.map(valorCanonico).filter(v => v !== null)
-    return new Set(canon).size === canon.length
-  })
-}
-// Forma canonica de uma opcao puramente numerica: razao reduzida (a : b) ou
-// valor decimal (fracao, decimal, porcentagem). Retorna null se nao for numerica.
-function valorCanonico(opcao) {
-  let s = String(opcao).toLowerCase().replace(/r\$/g, '').replace(/\s+/g, '')
-  if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(s)) s = s.replace(/\./g, '')
-  s = s.replace(',', '.')
-  let m
-  const gcd = (a, b) => (b ? gcd(b, a % b) : a)
-  if ((m = s.match(/^(\d+):(\d+)$/))) {
-    const a = Number(m[1]), b = Number(m[2]), g = gcd(a, b) || 1
-    return `r${a / g}:${b / g}`
-  }
-  if ((m = s.match(/^(\d+(?:\.\d+)?)\/(\d+(?:\.\d+)?)$/)) && Number(m[2]) !== 0) return `v${(Number(m[1]) / Number(m[2])).toFixed(6)}`
-  if ((m = s.match(/^(-?\d+(?:\.\d+)?)%$/))) return `v${(Number(m[1]) / 100).toFixed(6)}`
-  if (/^-?\d+(?:\.\d+)?$/.test(s)) return `v${Number(s).toFixed(6)}`
-  return null
-}
 
 // Limites da palavra da forca por serie: o prompt pede ate LIMITE_FORCA_PROMPT
 // e o validador aceita uma folga (LIMITE_FORCA_MAX) antes de descartar.
@@ -162,36 +125,6 @@ function comoFazerEntregaResposta(extra) {
   if (extra.tipo === 'ordem' && Array.isArray(extra.itens)) return cita(extra.itens) >= 2
   if (extra.tipo === 'pares' && Array.isArray(extra.pares)) return cita(extra.pares.map(p => p?.conceito)) >= 2
   return false
-}
-function problemaDoExtra(e) {
-  if (!e || typeof e !== 'object') return 'sem extra'
-  const txt = (v, min = 2) => typeof v === 'string' && v.trim().length >= min
-  if (e.tipo === 'pares') {
-    if (!Array.isArray(e.pares) || e.pares.length !== 4) return 'pares precisa de 4 itens'
-    if (!e.pares.every(p => txt(p?.conceito) && txt(p?.explicacao, 5))) return 'par vazio'
-    if (new Set(e.pares.map(p => normQuiz(p.conceito))).size !== 4) return 'conceitos repetidos'
-    if (new Set(e.pares.map(p => normQuiz(p.explicacao))).size !== 4) return 'explicacoes repetidas'
-    return null
-  }
-  if (e.tipo === 'fakenews') {
-    if (!Array.isArray(e.afirmacoes) || e.afirmacoes.length !== 4) return 'fakenews precisa de 4 afirmacoes'
-    if (!e.afirmacoes.every(a => txt(a?.texto, 10) && typeof a?.verdadeira === 'boolean' && txt(a?.explicacao, 5))) return 'afirmacao invalida'
-    const v = e.afirmacoes.filter(a => a.verdadeira).length
-    if (v === 0 || v === 4) return 'fakenews sem mistura de verdadeiras e falsas'
-    return null
-  }
-  if (e.tipo === 'ordem') {
-    if (!Array.isArray(e.itens) || e.itens.length !== 4 || !e.itens.every(i => txt(i))) return 'ordem precisa de 4 itens'
-    if (new Set(e.itens.map(normQuiz)).size !== 4) return 'itens repetidos'
-    return null
-  }
-  if (e.tipo === 'erro') {
-    if (!txt(e.enunciado, 5) || !Array.isArray(e.passos) || e.passos.length !== 4 || !e.passos.every(p => txt(p))) return 'erro precisa de enunciado e 4 passos'
-    if (!Number.isInteger(e.passoErrado) || e.passoErrado < 0 || e.passoErrado > 3) return 'passoErrado invalido'
-    if (!txt(e.explicacao, 10)) return 'erro sem explicacao'
-    return null
-  }
-  return 'tipo de extra desconhecido'
 }
 // Remove dos "atividades" os campos extras que vieram inválidos (a missão segue válida)
 function limparExtras(m, origem) {
@@ -710,7 +643,7 @@ REGRAS INVIOLÁVEIS:
 - Palavra da forca: UMA única palavra real do dicionário (nunca duas palavras coladas, como NUMEROSINTEIROS), comum ao vocabulário da série, com no máximo ${LIMITE_FORCA_PROMPT[serie] || 12} letras. "palavra" apenas letras maiúsculas A-Z, sem acentos, sem espaços; "palavraAcentuada" é a mesma palavra com a grafia correta em português
 - Dicas da forca: 3 dicas progressivas em linguagem que um aluno da série indicada entende sem consultar nada; nunca use a própria palavra (nem parte dela) na dica; evite metáforas e termos mais difíceis que a própria palavra; a 1ª dica deve ser concreta e específica (nunca vaga como "conceito importante da matéria")
 - Quiz: escreva a "explicacao" ANTES (resolvendo a questão passo a passo), depois "respostaCorreta" coerente com ela. A opção 0 é SEMPRE a resposta correta (igual a "respostaCorreta") e "correta" é SEMPRE 0; as opções 1, 2 e 3 são erros plausíveis, todos DIFERENTES entre si e diferentes da correta (o app embaralha as opções depois). Nunca deixe a explicação apontar para uma opção diferente da correta
-- Nunca crie perguntas ambíguas onde mais de uma opção poderia estar certa: as opções erradas devem ser claramente erradas para quem estudou, e nunca use como erro um valor que também poderia estar certo conforme a interpretação (ex.: o mesmo número com sinal diferente quando o contexto admite os dois). Se o contexto admitir duas leituras, reescreva a pergunta
+- Nunca crie perguntas ambíguas onde mais de uma opção poderia estar certa: as opções erradas devem ser claramente erradas para quem estudou, e nunca use como erro um valor que também poderia estar certo conforme a interpretação (ex.: o mesmo número com sinal diferente quando o contexto admite os dois). Se o contexto admitir duas leituras, reescreva a pergunta escrevendo a condicao que decide (ex.: simetria DE EIXO VERTICAL, pois D, C e B tem simetria de eixo horizontal)
 - Tudo que o quiz pergunta precisa estar explicado no "resumo", nos "topicos" ou no "roteiroPodcast" — não cobre o que o aluno não leu
 - Opções erradas NUNCA podem ser formas equivalentes da resposta certa: 6 : 5 e 36 : 30 são a mesma razão; 1/2, 0,5 e 50% são o mesmo valor; 3/4 e 75% também. Use sempre valores realmente diferentes
 - As 4 opções devem ter tamanho e estilo parecidos (diferença de até ~30% no tamanho do texto). A resposta certa NÃO pode ser a mais longa nem a mais detalhada: dê às erradas o mesmo nível de detalhe, para o aluno não acertar só pelo tamanho. Nas 3 perguntas, varie a posição da opção mais longa
@@ -756,6 +689,9 @@ REGRAS INVIOLÁVEIS:
         continue
       }
       limparExtras(candidata, 'gerarMissao')
+      // Revisao de conteudo por IA (mesmo modelo): corrige pergunta ambigua,
+      // gabarito incoerente e ordem discutivel antes de chegar na crianca.
+      await revisarMissaoIA(client, candidata, 'gerarMissao')
       missao = candidata
     }
     if (!missao) {
@@ -1987,7 +1923,7 @@ Gere EXATAMENTE este JSON, sem texto adicional, sem markdown:
   "roteiroPodcast": "roteiro em 3 paragrafos separados por \\n\\n, cada um com 3 ou 4 frases curtas, de 150 a 200 palavras no total (cerca de 1 minuto e meio de audio). Paragrafo 1: situacao intrigante do dia a dia. Paragrafo 2: o conceito com o exemplo. Paragrafo 3: uma curiosidade real e o fecho. Linguagem investigativa e falada. Ultima frase: Missao registrada, Agente!"
 }
 
-REGRAS: quiz com 4 opcoes. Escreva a explicacao ANTES (resolvendo passo a passo), depois respostaCorreta coerente com ela. A opcao 0 e SEMPRE a resposta correta (igual a respostaCorreta) e correta e SEMPRE 0; as opcoes 1, 2 e 3 sao erros plausiveis, todos diferentes entre si e da correta (o app embaralha depois). Perguntas com resposta verificavel sobre fatos reais — nunca invente datas, nomes ou dados sem certeza absoluta. A explicacao nunca pode apontar para uma opcao diferente da correta. Nunca crie perguntas ambiguas onde mais de uma opcao poderia estar certa: as opcoes erradas devem ser claramente erradas para quem estudou, e nunca use como erro um valor que tambem poderia estar certo conforme a interpretacao (ex.: o mesmo numero com sinal diferente quando o contexto admite os dois); se o contexto admitir duas leituras, reescreva a pergunta. Tudo que o quiz pergunta precisa estar explicado no resumo, nos topicos ou no roteiro — nao cobre o que o aluno nao leu. Opcoes erradas NUNCA podem ser formas equivalentes da resposta certa (6 : 5 e 36 : 30 sao a mesma razao; 1/2, 0,5 e 50% sao o mesmo valor). As 4 opcoes devem ter tamanho e estilo parecidos (diferenca de ate ~30% no tamanho do texto); a resposta certa NAO pode ser a mais longa nem a mais detalhada — de as erradas o mesmo nivel de detalhe. Perguntas de porcentagem (lucro, desconto, aumento) devem dizer na propria pergunta sobre qual base calcular (ex.: "em relacao ao custo"). O resumo e o roteiro devem ensinar a MESMA definicao que o quiz cobra. NUNCA escreva a data de hoje, o ano atual ou frases como "hoje e dia" em nenhum campo; so cite datas que sejam fatos historicos do curriculo (ex.: 1822). O titulo deve dizer o tema em palavras que o aluno da serie conhece (metafora so se o tema continuar evidente). Temas sensiveis (guerras, Holocausto, ditadura, escravidao, sexualidade, saude): trate com respeito, sem detalhes graficos, com linguagem adequada a idade e foco em compreender. Forca: palavra e UMA unica palavra real do dicionario (nunca duas palavras coladas como NUMEROSINTEIROS), com no maximo ${LIMITE_FORCA_PROMPT[serie] || 12} letras, comum ao vocabulario da serie; letras A-Z sem acentos sem espacos; palavraAcentuada e a mesma palavra com a grafia correta em portugues. dicas e array com 3 strings progressivas, em linguagem que o aluno da serie entende sem consultar nada, sem usar a propria palavra (nem parte dela) e sem metaforas; a 1a dica deve ser concreta e especifica (nunca vaga como "conceito importante da materia"). O roteiroPodcast deve ter 3 paragrafos separados por linha em branco (\\n\\n), cada um com 3 ou 4 frases curtas, de 150 a 200 palavras no total, ensinando o conceito central com o exemplo — nao pare na introducao e nao passe de 200 palavras. O resumo e o roteiro devem ser enxutos: frases de no maximo 15 palavras, sem enrolacao e sem repetir a mesma ideia com outras palavras. Responda APENAS JSON puro sem markdown.`
+REGRAS: quiz com 4 opcoes. Escreva a explicacao ANTES (resolvendo passo a passo), depois respostaCorreta coerente com ela. A opcao 0 e SEMPRE a resposta correta (igual a respostaCorreta) e correta e SEMPRE 0; as opcoes 1, 2 e 3 sao erros plausiveis, todos diferentes entre si e da correta (o app embaralha depois). Perguntas com resposta verificavel sobre fatos reais — nunca invente datas, nomes ou dados sem certeza absoluta. A explicacao nunca pode apontar para uma opcao diferente da correta. Nunca crie perguntas ambiguas onde mais de uma opcao poderia estar certa: as opcoes erradas devem ser claramente erradas para quem estudou, e nunca use como erro um valor que tambem poderia estar certo conforme a interpretacao (ex.: o mesmo numero com sinal diferente quando o contexto admite os dois); se o contexto admitir duas leituras, reescreva a pergunta escrevendo a condicao que decide (ex.: simetria DE EIXO VERTICAL, pois D, C e B tem simetria de eixo horizontal). Tudo que o quiz pergunta precisa estar explicado no resumo, nos topicos ou no roteiro — nao cobre o que o aluno nao leu. Opcoes erradas NUNCA podem ser formas equivalentes da resposta certa (6 : 5 e 36 : 30 sao a mesma razao; 1/2, 0,5 e 50% sao o mesmo valor). As 4 opcoes devem ter tamanho e estilo parecidos (diferenca de ate ~30% no tamanho do texto); a resposta certa NAO pode ser a mais longa nem a mais detalhada — de as erradas o mesmo nivel de detalhe. Perguntas de porcentagem (lucro, desconto, aumento) devem dizer na propria pergunta sobre qual base calcular (ex.: "em relacao ao custo"). O resumo e o roteiro devem ensinar a MESMA definicao que o quiz cobra. NUNCA escreva a data de hoje, o ano atual ou frases como "hoje e dia" em nenhum campo; so cite datas que sejam fatos historicos do curriculo (ex.: 1822). O titulo deve dizer o tema em palavras que o aluno da serie conhece (metafora so se o tema continuar evidente). Temas sensiveis (guerras, Holocausto, ditadura, escravidao, sexualidade, saude): trate com respeito, sem detalhes graficos, com linguagem adequada a idade e foco em compreender. Forca: palavra e UMA unica palavra real do dicionario (nunca duas palavras coladas como NUMEROSINTEIROS), com no maximo ${LIMITE_FORCA_PROMPT[serie] || 12} letras, comum ao vocabulario da serie; letras A-Z sem acentos sem espacos; palavraAcentuada e a mesma palavra com a grafia correta em portugues. dicas e array com 3 strings progressivas, em linguagem que o aluno da serie entende sem consultar nada, sem usar a propria palavra (nem parte dela) e sem metaforas; a 1a dica deve ser concreta e especifica (nunca vaga como "conceito importante da materia"). O roteiroPodcast deve ter 3 paragrafos separados por linha em branco (\\n\\n), cada um com 3 ou 4 frases curtas, de 150 a 200 palavras no total, ensinando o conceito central com o exemplo — nao pare na introducao e nao passe de 200 palavras. O resumo e o roteiro devem ser enxutos: frases de no maximo 15 palavras, sem enrolacao e sem repetir a mesma ideia com outras palavras. Responda APENAS JSON puro sem markdown.`
             
             const msg = await anthropic.messages.create({
               model: 'claude-haiku-4-5-20251001',
@@ -2016,6 +1952,7 @@ REGRAS: quiz com 4 opcoes. Escreva a explicacao ANTES (resolvendo passo a passo)
               continue
             }
             limparExtras(missao, 'auto')
+            await revisarMissaoIA(anthropic, missao, 'auto')
 
             await db.collection('missoes').doc(criancaId).collection('geradas').add({
               disciplina,
@@ -2028,6 +1965,7 @@ REGRAS: quiz com 4 opcoes. Escreva a explicacao ANTES (resolvendo passo a passo)
               roteiroPodcast: missao.roteiroPodcast || '',
               video: missao.video || {},
               atividades: missao.atividades || {},
+              ...(missao.revisaoPendente ? { revisaoPendente: missao.revisaoPendente } : {}),
               feita: false,
               autoGerada: true,
               data: hoje,
