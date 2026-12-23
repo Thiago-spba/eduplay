@@ -1,6 +1,6 @@
 const { onCall, HttpsError } = require('firebase-functions/v2/https')
 const { onSchedule } = require('firebase-functions/v2/scheduler')
-const { defineSecret, defineBoolean } = require('firebase-functions/params')
+const { defineSecret } = require('firebase-functions/params')
 const Anthropic = require('@anthropic-ai/sdk')
 const admin = require('firebase-admin')
 const crypto = require('crypto')
@@ -13,10 +13,12 @@ const { normQuiz, validarQuiz, problemaDoExtra, revisarMissaoIA } = require('./v
 const { ordenarVideosPorSerie } = require('./videos')
 const { MAX_TOKENS_DEMO, montarPromptDemo, problemaDaMissaoDemo } = require('./demo')
 const { ehAdminToken, montarItemFila, itemParaTela } = require('./revisao')
+const { exigirAppCheck } = require('./appcheck')
 
 const ANTHROPIC_KEY = defineSecret('ANTHROPIC_API_KEY')
 const GOOGLE_TTS_KEY = defineSecret('GOOGLE_TTS_KEY')
-const EXIGIR_APP_CHECK = defineBoolean('EXIGIR_APP_CHECK', { default: false })
+// Boolean comum, nao parametro do Firebase: ver functions/appcheck.js.
+const EXIGIR_APP_CHECK = exigirAppCheck()
 
 admin.initializeApp()
 const db = admin.firestore()
