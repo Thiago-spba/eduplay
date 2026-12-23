@@ -4,6 +4,8 @@ rules_version = '2';
 //    (PaisPage, uploadBytes) e apagada pelo próprio dono (deleteObject com
 //    a URL salva). A criança vê a foto pela download URL (token), que não
 //    passa por estas rules; a leitura via SDK fica só para autenticados.
+//  - avatares/{uid}_{timestamp}: foto da criança enviada pelo responsável
+//    (comprimida no navegador, 256x256 JPEG); criança vê pela download URL.
 //  - podcasts/{disciplina}_{serie}_{bimestre}_{timestamp}.mp3: áudio
 //    enviado/apagado só pelo admin (AdminPage); leitura autenticada
 //    (AudioLesson toca pela download URL salva no Firestore).
@@ -34,6 +36,19 @@ service firebase.storage {
         arquivo.matches('^' + request.auth.uid + '_[0-9]+$') &&
         request.resource.size <= 2 * 1024 * 1024 &&
         request.resource.contentType.matches('image/(jpeg|png|webp|gif)');
+      allow delete: if naoAnonimo() &&
+        arquivo.matches('^' + request.auth.uid + '_[0-9]+$');
+    }
+
+    match /avatares/{arquivo} {
+      // Foto da criança enviada pelo responsável (comprimida no navegador).
+      // Leitura via SDK só do dono; a criança vê pela download URL com token.
+      allow read: if naoAnonimo() &&
+        arquivo.matches('^' + request.auth.uid + '_[0-9]+$');
+      allow create, update: if naoAnonimo() &&
+        arquivo.matches('^' + request.auth.uid + '_[0-9]+$') &&
+        request.resource.size <= 512 * 1024 &&
+        request.resource.contentType.matches('image/(jpeg|png|webp)');
       allow delete: if naoAnonimo() &&
         arquivo.matches('^' + request.auth.uid + '_[0-9]+$');
     }

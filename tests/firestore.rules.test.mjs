@@ -205,6 +205,10 @@ test("B1: acessoLiberado além do teto de 180 dias na criação é negado", asyn
 test("pai edita avatar/prêmio/pausa e renova liberação dentro do teto", async () => {
   const ref = doc(paiEmail(), "criancas/abc123");
   await assertSucceeds(updateDoc(ref, { avatar: "🦊" }));
+  await assertSucceeds(updateDoc(ref, { avatar: "svg:raposa" }));
+  await assertSucceeds(updateDoc(ref, { fotoUrl: "https://exemplo/foto.jpg" }));
+  await assertSucceeds(updateDoc(ref, { fotoUrl: null }));
+  await assertFails(updateDoc(ref, { fotoUrl: 123 }));
   await assertSucceeds(updateDoc(ref, { premio: "Semanal|Cinema", premioImagemUrl: null }));
   await assertSucceeds(updateDoc(ref, { missoesPausadas: true, pausaMotivo: "ferias" }));
   await assertSucceeds(updateDoc(ref, {

@@ -15,6 +15,8 @@ getCrianca, getResponsavel,
 import ModalPremiacao from '../components/ModalPremiacao';
 import FimDeSemana from '../components/FimDeSemana';
 import DesafioRelampago, { escolherDesafio } from '../components/DesafioRelampago';
+import AvatarCrianca from "../components/AvatarCrianca";
+import { fraseDaAbertura } from "../utils/frases";
 
 // ── Utilitários ──
 function obterSaudacao() {
@@ -96,6 +98,9 @@ export default function HomePage({ playerName }) {
   const [progresso, setProgresso] = useState(null);
   const [diasSemana, setDiasSemana] = useState([]);
   const [premioConfig, setPremioConfig] = useState(null);
+  const [perfilCrianca, setPerfilCrianca] = useState(null);
+  // Frase educativa desta abertura (muda a cada abertura, sem repetir a anterior)
+  const [frase] = useState(() => fraseDaAbertura());
   const [mostrarFesta, setMostrarFesta] = useState(false);
   const [festaVista, setFestaVista] = useState(() => sessionStorage.getItem("festaVista") === "1");
 
@@ -145,6 +150,7 @@ export default function HomePage({ playerName }) {
         try {
           // Premio agora e lido direto do doc da crianca (espelhado pelo painel do pai)
           const criancaFB = await getCrianca(codigoAcesso);
+          if (criancaFB) setPerfilCrianca({ fotoUrl: criancaFB.fotoUrl, avatar: criancaFB.avatar });
           if (criancaFB && typeof criancaFB.premio === "string" && criancaFB.premio.length > 0) {
             const [freqBruta, ...resto] = criancaFB.premio.split("|");
             setPremioConfig({
@@ -396,22 +402,45 @@ export default function HomePage({ playerName }) {
           </div>
         </div>
 
-        <p
-          style={{ margin: "0 0 2px", fontSize: "0.82rem", color: c.verdeSub }}
-        >
-          {obterSaudacao()}
-        </p>
-        <p
+        <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 16 }}>
+          <AvatarCrianca fotoUrl={perfilCrianca?.fotoUrl} avatar={perfilCrianca?.avatar} nome={nomeExibido} tamanho={56} />
+          <div style={{ minWidth: 0 }}>
+            <p style={{ margin: "0 0 2px", fontSize: "0.82rem", color: c.verdeSub }}>
+              {obterSaudacao()}
+            </p>
+            <p
+              style={{
+                margin: 0,
+                fontSize: "1.6rem",
+                fontWeight: 600,
+                color: "#E1F5EE",
+                fontFamily: "'Fredoka', sans-serif",
+                overflowWrap: "anywhere",
+              }}
+            >
+              {nomeExibido}!
+            </p>
+          </div>
+        </div>
+        {/* Frase educativa/motivacional — muda a cada abertura */}
+        <div
           style={{
-            margin: "0 0 16px",
-            fontSize: "1.6rem",
-            fontWeight: 600,
-            color: "#E1F5EE",
-            fontFamily: "'Fredoka', sans-serif",
+            display: "flex",
+            gap: 10,
+            alignItems: "flex-start",
+            background: "rgba(255,255,255,0.14)",
+            border: "1px solid rgba(255,255,255,0.22)",
+            borderRadius: 14,
+            padding: "10px 12px",
+            marginBottom: 14,
+            boxSizing: "border-box",
           }}
         >
-          {nomeExibido}!
-        </p>
+          <span style={{ fontSize: "1.15rem", lineHeight: 1.3, flexShrink: 0 }}>{frase.emoji}</span>
+          <p style={{ margin: 0, fontSize: "0.8rem", lineHeight: 1.5, color: "#E1F5EE", fontWeight: 700 }}>
+            {frase.texto}
+          </p>
+        </div>
 
         <div style={{ display: "flex", gap: 10 }}>
           {[
