@@ -44,8 +44,8 @@ function Fireworks() {
 export default function ModalPremiacao({ isOpen, fechar, premioTexto, premioImagemUrl, premioFreq, e }) {
   if (!isOpen) return null;
   const freq = premioFreq || "Semanal";
-  const freqTexto = freq === "Semanal" ? "no fim de semana" : freq === "Quinzenal" ? "a cada 15 dias" : "no fim do mês";
-  const msg = "Oi! Cumpri todas as missoes de hoje no EduPlay! Estou no caminho para conquistar: " + premioTexto + ". Se eu continuar assim, vou ganhar meu prêmio " + freqTexto + "! Me parabeniza? ";
+  const freqTexto = freq === "Semanal" ? "desta semana" : freq === "Quinzenal" ? "desta quinzena" : freq === "Bimestral" ? "deste bimestre" : "deste mês";
+  const msg = "Oi! Cumpri todas as missoes " + freqTexto + " no EduPlay e atingi a meta do prêmio combinado: " + premioTexto + "! Me parabeniza? ";
   const link = "https://api.whatsapp.com/send?text=" + encodeURIComponent(msg);
   return (
     <div style={{ position:"fixed", top:0, left:0, width:"100%", height:"100%", background:"rgba(0,0,0,0.88)", zIndex:9999, display:"flex", alignItems:"center", justifyContent:"center", padding:"16px", boxSizing:"border-box" }}>
@@ -54,10 +54,10 @@ export default function ModalPremiacao({ isOpen, fechar, premioTexto, premioImag
         <div style={{ position:"relative", zIndex:2, padding:"24px 20px 20px" }}>
           <div style={{ fontSize:"2.5rem", marginBottom:"4px", textAlign:"center" }}>🎆</div>
           <h2 style={{ margin:"0 0 6px", background:"linear-gradient(135deg,#00D4AA,#FFD700)", WebkitBackgroundClip:"text", WebkitTextFillColor:"transparent", fontSize:"clamp(1.4rem,5vw,1.8rem)", fontWeight:900, letterSpacing:1, textAlign:"center" }}>
-            Missões Concluídas!
+            Meta Atingida! 🎉
           </h2>
           <p style={{ color: e ? "#A7F3A0" : "#166534", fontWeight:700, fontSize:"clamp(0.8rem,3vw,0.92rem)", marginBottom:"16px", textAlign:"center" }}>
-            Continue assim e conquiste seu prêmio <strong style={{ color:"#FFD700" }}>{freqTexto}</strong>!
+            Você concluiu todas as missões <strong style={{ color:"#FFD700" }}>{freqTexto}</strong> e conquistou seu prêmio!
           </p>
           {premioImagemUrl && (
             <div style={{ marginBottom:"14px", borderRadius:"12px", overflow:"hidden", border:"3px solid #FFD70066", width:"100%" }}>
@@ -70,10 +70,10 @@ export default function ModalPremiacao({ isOpen, fechar, premioTexto, premioImag
             </div>
           )}
           <div style={{ background:"linear-gradient(135deg,rgba(0,212,170,0.15),rgba(255,215,0,0.15))", padding:"14px 16px", borderRadius:"14px", marginBottom:"16px", border:"1.5px dashed #FFD70088", textAlign:"center" }}>
-            <p style={{ margin:0, fontSize:"0.7rem", color:"#FFD700", textTransform:"uppercase", fontWeight:800, letterSpacing:2 }}>Seu Próximo Prêmio</p>
+            <p style={{ margin:0, fontSize:"0.7rem", color:"#FFD700", textTransform:"uppercase", fontWeight:800, letterSpacing:2 }}>Seu Prêmio Conquistado</p>
             <p style={{ margin:"6px 0 0", fontSize:"clamp(0.88rem,3.5vw,1rem)", color: e ? "#F8FAFC" : "#0F172A", fontWeight:800 }}>{premioTexto}</p>
             <p style={{ margin:"4px 0 0", fontSize:"clamp(0.7rem,2.5vw,0.78rem)", color: e ? "#A7F3A0" : "#166534", fontWeight:600 }}>
-              Combinado para ser entregue {freqTexto}
+              Meta {freqTexto} cumprida — pode cobrar do responsável! 😄
             </p>
           </div>
           <a href={link} target="_blank" rel="noreferrer"

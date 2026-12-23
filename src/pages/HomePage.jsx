@@ -11,8 +11,9 @@ import {
 getCrianca, getResponsavel,
   sequenciaAtual, diasDesdeUltimoEstudo, dataConclusaoSP, inicioSemanaSP, ehFimDeSemanaSP, ehFeriadoNacionalSP,
   statusDiaSP,
-  xpBonusDaSemana} from "../services/db";
+  xpBonusDaSemana, registrarPremioVisto} from "../services/db";
 import ModalPremiacao from '../components/ModalPremiacao';
+import { metaPremioAtingida } from "../utils/premiacao";
 import FimDeSemana from '../components/FimDeSemana';
 import DesafioRelampago, { escolherDesafio } from '../components/DesafioRelampago';
 import AvatarCrianca from "../components/AvatarCrianca";
@@ -102,7 +103,7 @@ export default function HomePage({ playerName }) {
   // Frase educativa desta abertura (muda a cada abertura, sem repetir a anterior)
   const [frase] = useState(() => fraseDaAbertura());
   const [mostrarFesta, setMostrarFesta] = useState(false);
-  const [festaVista, setFestaVista] = useState(() => sessionStorage.getItem("festaVista") === "1");
+  const [periodoFesta, setPeriodoFesta] = useState(null);
 
   const c = {
     bg: e ? "#0D141C" : "#F0F4F8",
@@ -243,30 +244,38 @@ export default function HomePage({ playerName }) {
   if (diasSeguidos >= 3)
     badges.push({ icone: "🔥", label: `${diasSeguidos} dias seguidos` });
 
-  // ── Observador de Missões (Gatilho da Festa) ──
+  // ── Premiação: festa só ao atingir a meta do período combinado ──
+  // (semanal/quinzenal/mensal/bimestral), no fim do período, 1x por período.
+  // Registro duplo: Firestore (progresso.premioPeriodosVistos, vale em
+  // qualquer aparelho) + localStorage (segura mesmo se a rede falhar).
   useEffect(() => {
-    if (!missoes || Object.keys(missoes).length === 0 || !premioConfig) return;
-
-    const fmtSP = (d) => d.toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
-    const hojeSP = fmtSP(new Date());
-    const missoesArray = Object.values(missoes).flat();
-    const missoesHoje = missoesArray.filter(m => m.data === hojeSP);
-    const totalHoje = missoesHoje.length;
-    const pendentesHoje = missoesHoje.filter(m => !m.feita).length;
-
-    const chaveFesta = "festaVista_" + hojeSP;
-
-    // Se ha missoes pendentes hoje, libera a festa para quando concluir
-    if (pendentesHoje > 0 && localStorage.getItem(chaveFesta)) {
-      localStorage.removeItem(chaveFesta);
-      setFestaVista(false);
-    }
-
-    // Festa so dispara se HOJE houve missoes e TODAS foram concluidas
-    if (totalHoje > 0 && pendentesHoje === 0 && !festaVista && !localStorage.getItem(chaveFesta)) {
+    if (!missoes || Object.keys(missoes).length === 0 || !premioConfig || mostrarFesta) return;
+    const hojeSP = new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+    const vistosLocal = (() => {
+      try { return JSON.parse(localStorage.getItem("premioPeriodosVistos") || "[]"); }
+      catch { return []; }
+    })();
+    const vistos = [...(progresso?.premioPeriodosVistos || []), ...(Array.isArray(vistosLocal) ? vistosLocal : [])];
+    const periodo = metaPremioAtingida(premioConfig.freq, hojeSP, Object.values(missoes).flat(), vistos);
+    if (periodo) {
+      setPeriodoFesta(periodo.chave);
       setMostrarFesta(true);
     }
-  }, [missoes, premioConfig, festaVista]);
+  }, [missoes, premioConfig, progresso, mostrarFesta]);
+
+  const fecharFesta = () => {
+    setMostrarFesta(false);
+    if (!periodoFesta) return;
+    try {
+      const vistos = JSON.parse(localStorage.getItem("premioPeriodosVistos") || "[]");
+      const lista = Array.isArray(vistos) ? vistos : [];
+      if (!lista.includes(periodoFesta)) {
+        localStorage.setItem("premioPeriodosVistos", JSON.stringify([...lista, periodoFesta].slice(-60)));
+      }
+    } catch { /* localStorage indisponível: fica o registro do Firestore */ }
+    if (codigoAcesso) registrarPremioVisto(codigoAcesso, periodoFesta).catch(() => {});
+    setPeriodoFesta(null);
+  };
 
   // ── Trocar usuário (Correção de Importação) ──
   const trocarUsuario = () => {
@@ -847,7 +856,7 @@ export default function HomePage({ playerName }) {
         {/* Palco da Premiação */}
         <ModalPremiacao 
           isOpen={mostrarFesta} 
-          fechar={() => { setMostrarFesta(false); setFestaVista(true); const hojeSP = new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" }); localStorage.setItem("festaVista_" + hojeSP, "1"); }} 
+          fechar={fecharFesta} 
           premioTexto={premioConfig?.texto} 
           premioImagemUrl={premioConfig?.imagemUrl}
           premioFreq={premioConfig?.freq}

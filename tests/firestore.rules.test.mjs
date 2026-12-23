@@ -279,6 +279,8 @@ test("progresso: escrita legítima permitida; extra, teto e delete negados", asy
   await assertFails(setDoc(doc(crianca(), "progresso/xyz780"), { xpBonusTotal: 999999999 }, { merge: true }));
   const ref = doc(crianca(), "progresso/ONZE");
   await assertSucceeds(updateDoc(ref, { diasSeguidos: 2, atualizadoEm: serverTimestamp() }));
+  await assertSucceeds(updateDoc(ref, { premioPeriodosVistos: ["semanal-2026-12-21"], atualizadoEm: serverTimestamp() }));
+  await assertFails(updateDoc(ref, { premioPeriodosVistos: Array(61).fill("x") }));
   await assertFails(updateDoc(ref, { campoExtra: 1 }));
   await assertFails(updateDoc(ref, { missoesFeitas: -1 }));
   await assertFails(updateDoc(ref, { mediaGeral: 101 }));
@@ -297,6 +299,8 @@ const sessaoLegitima = () => ({
 });
 test("quizSessions: create legítimo; valores inválidos e extra negados", async () => {
   await assertSucceeds(addDoc(collection(crianca(), "quizSessions"), sessaoLegitima()));
+  // acertos fracionário: atividade proporcional + explicação valendo na nota
+  await assertSucceeds(addDoc(collection(crianca(), "quizSessions"), { ...sessaoLegitima(), acertos: 4.2, total: 5, percentual: 84, notaExplicacao: 2 }));
   await assertFails(addDoc(collection(crianca(), "quizSessions"), { ...sessaoLegitima(), percentual: 101 }));
   await assertFails(addDoc(collection(crianca(), "quizSessions"), { ...sessaoLegitima(), acertos: 5, total: 3 }));
   await assertFails(addDoc(collection(crianca(), "quizSessions"), { ...sessaoLegitima(), disciplina: "artes" }));

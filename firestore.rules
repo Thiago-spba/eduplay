@@ -331,6 +331,8 @@ service cloud.firestore {
         (!('desafios' in campos) ||
           (d.desafios is map && d.desafios.size() <= 3660)) &&
         (!('badges' in campos) || (d.badges is list && d.badges.size() <= 100)) &&
+        (!('premioPeriodosVistos' in campos) ||
+          (d.premioPeriodosVistos is list && d.premioPeriodosVistos.size() <= 60)) &&
         (!('atualizadoEm' in campos) || d.atualizadoEm == request.time);
     }
     match /progresso/{codigoAcesso} {
@@ -340,7 +342,7 @@ service cloud.firestore {
           'diasAtivos', 'diasSeguidos', 'recordeDias', 'ultimoAcesso',
           'missoesCompletas', 'missoesFeitas', 'historicoPercentuais',
           'mediaGeral', 'melhorNota', 'missoesEssaSemana', 'xpBonusTotal',
-          'xpBonusLog', 'desafios', 'badges', 'atualizadoEm'
+          'xpBonusLog', 'desafios', 'badges', 'premioPeriodosVistos', 'atualizadoEm'
         ]) &&
         progressoCamposValidos(request.resource.data, request.resource.data.keys());
       allow update: if acessoAtivoParaCrianca(codigoAcesso) &&
@@ -348,7 +350,7 @@ service cloud.firestore {
           'diasAtivos', 'diasSeguidos', 'recordeDias', 'ultimoAcesso',
           'missoesCompletas', 'missoesFeitas', 'historicoPercentuais',
           'mediaGeral', 'melhorNota', 'missoesEssaSemana', 'xpBonusTotal',
-          'xpBonusLog', 'desafios', 'badges', 'atualizadoEm'
+          'xpBonusLog', 'desafios', 'badges', 'premioPeriodosVistos', 'atualizadoEm'
         ]) &&
         progressoCamposValidos(request.resource.data,
           request.resource.data.diff(resource.data).affectedKeys());
@@ -451,7 +453,7 @@ service cloud.firestore {
         texto(request.resource.data.tituloMissao, 300) &&
         request.resource.data.topicos is list &&
         request.resource.data.topicos.size() <= 20 &&
-        inteiroEntre(request.resource.data.acertos, 0, 100) &&
+        numeroEntre(request.resource.data.acertos, 0, 100) &&
         inteiroEntre(request.resource.data.total, 0, 100) &&
         request.resource.data.acertos <= request.resource.data.total &&
         inteiroEntre(request.resource.data.percentual, 0, 100) &&

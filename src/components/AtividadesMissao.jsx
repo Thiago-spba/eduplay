@@ -403,8 +403,32 @@ export function Explique({ pergunta, avaliar, onFinal, cor, c }) {
         <div style={{ fontFamily: "'Fredoka', sans-serif", fontSize: "1.08rem" }}>{pergunta}</div>
       </Caixa>
       <p style={{ margin: 0, fontSize: "0.8rem", color: c.textoSub, lineHeight: 1.5 }}>
-        Escreva ou fale 1 ou 2 frases do seu jeito, como se explicasse para um amigo. Não vale copiar!
+        Escreva ou <strong>fale</strong> 1 ou 2 frases do seu jeito, como se explicasse para um amigo. Não vale copiar!
+        Esta explicação vale na nota da missão.
       </p>
+      {podeRefazer && (
+        <div style={{ background: "#F59E0B14", border: "2px dashed #F59E0B88", borderRadius: 14, padding: "12px 14px", color: c.texto, fontSize: "0.88rem", lineHeight: 1.6 }}>
+          <strong>Quer ajuda para tentar de novo?</strong>
+          <br />
+          🎤 Você pode <strong>falar</strong> em vez de escrever: toque no microfone abaixo, fale com calma e a gente escreve para você.
+          <br />
+          Pense em 3 coisas: <strong>o que é</strong>, <strong>por que acontece</strong> e <strong>um exemplo</strong>. Ou comece com uma destas frases:
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
+            {["Eu entendi que ", "Isso acontece porque ", "Um exemplo disso é "].map((inicio) => (
+              <button
+                key={inicio}
+                onClick={() => setTexto((t) => (t.trim().startsWith(inicio.trim()) ? t : (inicio + t.trim()).slice(0, 600)))}
+                style={{
+                  padding: "6px 12px", borderRadius: 20, border: `2px solid ${cor}88`, background: "transparent",
+                  color: c.texto, fontSize: "0.82rem", fontWeight: 700, cursor: "pointer", fontFamily: "'Nunito', sans-serif",
+                }}
+              >
+                {inicio.trim()}…
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {(!avaliacao || podeRefazer) && (
         <button
           onClick={alternarMicrofone}
@@ -415,8 +439,13 @@ export function Explique({ pergunta, avaliar, onFinal, cor, c }) {
             color: ouvindo ? "#FF6B6B" : c.texto, fontSize: "0.95rem", fontWeight: 800, cursor: "pointer", fontFamily: "'Nunito', sans-serif",
           }}
         >
-          {ouvindo ? "⏹️ Parar de gravar" : "🎤 Falar minha explicação"}
+          {ouvindo ? "⏹️ Parar de gravar" : "🎤 Falar minha explicação (sem digitar)"}
         </button>
+      )}
+      {(!avaliacao || podeRefazer) && !ouvindo && (
+        <span style={{ fontSize: "0.78rem", color: c.textoSub, textAlign: "center" }}>
+          Prefere falar? Toque no microfone, fale com calma e a gente escreve para você. Depois é só conferir e enviar.
+        </span>
       )}
       {ouvindo && <span style={{ fontSize: "0.78rem", color: "#FF6B6B", textAlign: "center" }}>🔴 Ouvindo... fale com calma e toque em parar quando terminar.</span>}
       {erroMic && <span style={{ fontSize: "0.78rem", color: "#F59E0B" }}>{erroMic}</span>}
@@ -451,6 +480,11 @@ export function Explique({ pergunta, avaliar, onFinal, cor, c }) {
         >
           <strong>{avaliacao.nota >= 7 ? "Mandou muito bem! 🌟 " : fraca ? "Dá para explicar melhor 💪 " : "Boa! 👍 "}</strong>
           {avaliacao.comentario}
+          {fraca && !podeRefazer && (
+            <div style={{ marginTop: 6 }}>
+              A missão vai concluir, mas esta explicação entra na nota. Na próxima, capriche com mais atenção e empenho — explicar do seu jeito é o que fixa o conteúdo.
+            </div>
+          )}
         </div>
       )}
       {avaliacao && avaliacao.versaoMelhorada && !podeRefazer && (
