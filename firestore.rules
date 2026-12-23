@@ -507,6 +507,10 @@ service cloud.firestore {
     // O cliente nunca lê a fila (tem dados de outras famílias) nem o PIN.
     match /revisaoFila/{id} { allow read, write: if false; }
     match /pinCriancas/{id} { allow read, write: if false; }
+    // Amostras guardadas e e-mails de interessados da demonstração:
+    // só servidor/admin (a lista sai pela função listarInteressadosDemo).
+    match /amostrasDemo/{id} { allow read, write: if false; }
+    match /interessadosDemo/{id} { allow read, write: if false; }
     // Diagnóstico: gabarito e estado só no servidor; o relatório curto
     // vai espelhado no documento da criança (campo diagnostico).
     match /diagnosticos/{id} { allow read, write: if false; }

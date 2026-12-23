@@ -20,6 +20,7 @@ import { db } from "../services/firebaseDb";
 import { storage } from "../services/firebaseStorage";
 import { getFunctions, httpsCallable } from "firebase/functions";
 import { useTema } from "../context/ThemeContext";
+import { interessadosParaCsv } from "../utils/interessadosDemo";
 import { useEffect } from "react";
 
 const ADMIN_EMAIL = "thiago.rpba@gmail.com";
@@ -174,6 +175,95 @@ function FilaRevisao({ c }) {
               </div>
             </div>
           ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ListaInteressadosDemo({ c }) {
+  const [itens, setItens] = useState(null);
+  const [total, setTotal] = useState(0);
+  const [erro, setErro] = useState("");
+
+  const carregar = async () => {
+    setErro("");
+    try {
+      const fn = httpsCallable(getFunctions(undefined, "us-central1"), "listarInteressadosDemo");
+      const resp = await fn({});
+      setItens(resp.data?.interessados || []);
+      setTotal(resp.data?.total || 0);
+    } catch {
+      setErro("Não foi possível carregar os interessados. Verifique a conexão e toque em atualizar.");
+      setItens([]);
+    }
+  };
+  useEffect(() => { carregar(); }, []);
+
+  const exportarCsv = async () => {
+    let lista = itens || [];
+    try {
+      const fn = httpsCallable(getFunctions(undefined, "us-central1"), "listarInteressadosDemo");
+      const resp = await fn({ limite: 5000 });
+      lista = resp.data?.interessados || lista;
+    } catch { /* exporta a lista já carregada */ }
+    const csv = "\uFEFF" + interessadosParaCsv(lista);
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "interessados-eduplay.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const dataCurta = (iso) => iso
+    ? new Date(iso).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })
+    : "—";
+
+  return (
+    <div style={{ background: c.card, borderRadius: 20, padding: 20, border: `2px solid ${c.borda}` }}>
+      <p style={{ fontSize: "0.8rem", fontWeight: 800, color: c.textoSub, textTransform: "uppercase", letterSpacing: 1, margin: "0 0 8px" }}>
+        📧 Interessados da demonstração {itens ? `(${total})` : ""}
+      </p>
+      <p style={{ fontSize: "0.82rem", color: c.textoSub, lineHeight: 1.5, margin: "0 0 12px" }}>
+        E-mails de quem pediu a mini-missão nova e aceitou receber novidades
+        do EduPlay. A verificação por código ainda não está ativa.
+      </p>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
+        <button onClick={carregar} style={{ flex: "1 1 140px", minHeight: 44, padding: "8px 16px", borderRadius: 10, border: `2px solid ${c.accent}`, background: "transparent", color: c.accent, fontWeight: 800, fontSize: "0.82rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif" }}>
+          Atualizar lista
+        </button>
+        <button onClick={exportarCsv} disabled={!itens?.length} style={{ flex: "1 1 140px", minHeight: 44, padding: "8px 16px", borderRadius: 10, border: "none", background: itens?.length ? c.accent : c.borda, color: "#fff", fontWeight: 800, fontSize: "0.82rem", cursor: itens?.length ? "pointer" : "not-allowed", fontFamily: "'Nunito', sans-serif" }}>
+          ⬇️ Exportar CSV
+        </button>
+      </div>
+      {erro && <p style={{ fontSize: "0.82rem", color: "#EF4444", fontWeight: 700, margin: "0 0 12px", lineHeight: 1.45 }}>{erro}</p>}
+      {itens === null ? (
+        <p style={{ color: c.textoSub, fontSize: "0.85rem" }}>Carregando interessados...</p>
+      ) : itens.length === 0 ? (
+        <p style={{ color: c.textoSub, fontSize: "0.88rem", lineHeight: 1.5, margin: 0 }}>
+          Nenhum interessado ainda. Quando alguém deixar o e-mail na
+          demonstração, ele aparece aqui.
+        </p>
+      ) : (
+        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          {itens.map((item) => (
+            <div key={item.id} style={{ background: c.card2, border: `1.5px solid ${c.borda}`, borderRadius: 14, padding: "12px 14px" }}>
+              <p style={{ fontSize: "0.92rem", fontWeight: 800, color: c.texto, margin: "0 0 4px", lineHeight: 1.45, overflowWrap: "anywhere" }}>
+                {item.email}
+              </p>
+              <p style={{ fontSize: "0.8rem", color: c.textoSub, margin: 0, lineHeight: 1.5, overflowWrap: "anywhere" }}>
+                {dataCurta(item.criadoEm)} · {NOMES_SERIE[item.serie] || item.serie} · {NOMES_BIM[item.bimestre] || item.bimestre} · {NOMES_DISC[item.disciplina] || item.disciplina}
+                <br />
+                Origem: {item.origem} · Status: {item.status} · Verificação: {item.verificacaoStatus}
+              </p>
+            </div>
+          ))}
+          {total > itens.length && (
+            <p style={{ fontSize: "0.8rem", color: c.textoSub, lineHeight: 1.5, margin: 0 }}>
+              Mostrando os {itens.length} mais recentes de {total}.
+            </p>
+          )}
         </div>
       )}
     </div>
@@ -473,6 +563,7 @@ export default function AdminPage({ userPai }) {
         }}
       >
         <FilaRevisao c={c} />
+        <ListaInteressadosDemo c={c} />
 
         {/* Upload */}
         <div

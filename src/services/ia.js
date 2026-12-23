@@ -12,10 +12,10 @@ const gerarMissaoFn = httpsCallable(functions, "gerarMissao", { timeout: 160000 
  * @param {string} params.serie - Nível do agente (ex: 6ano).
  * @param {string} params.bimestre - Período atual.
  * @param {string} params.tema - Foco da operação.
- * @param {boolean} [params.isDemo] - Se true, aplica verificação e bloqueio de demo única no servidor.
+ * @param {boolean} [params.isDemo] - Se true, usa a amostra guardada ou a mini-missão nova com e-mail.
  * @returns {Promise<Object>} O dossiê completo da missão gerada.
  */
-export async function gerarMissaoIA({ disciplina, serie, bimestre, tema, isDemo, titulosJaGerados, codigoAcesso, tipo }) {
+export async function gerarMissaoIA({ disciplina, serie, bimestre, tema, isDemo, demoModo, emailInteressado, consentimentoNovidades, titulosJaGerados, codigoAcesso, tipo }) {
   // 1. BLINDAGEM DE CUSTOS (Frontend Security)
   // Evita que o sistema faça chamadas vazias à nuvem e gere custos de API.
   if (!disciplina || !serie) {
@@ -46,6 +46,9 @@ export async function gerarMissaoIA({ disciplina, serie, bimestre, tema, isDemo,
       tema,
       contextoTemporal,
       isDemo: isDemo === true,
+      demoModo: demoModo || null,
+      emailInteressado: emailInteressado || null,
+      consentimentoNovidades: consentimentoNovidades === true,
       titulosJaGerados: titulosJaGerados || [],
       codigoAcesso: codigoAcesso || null,
       tipo: tipo || null,
@@ -70,7 +73,13 @@ export async function gerarMissaoIA({ disciplina, serie, bimestre, tema, isDemo,
       throw new Error("Acesso Negado: O Agente não possui credenciais ativas no momento.");
     }
 
-    // Demo já utilizada — servidor bloqueou
+    // Códigos da demonstração com e-mail/amostra guardada
+    const codigoDemo = [
+      'EMAIL_INVALIDO', 'EMAIL_DESCARTAVEL', 'EMAIL_SEM_MX',
+      'EMAIL_SEM_CONSENTIMENTO', 'EMAIL_JA_USADO', 'EMAIL_DNS_INDISPONIVEL',
+      'DEMO_LIMITE_DIARIO', 'DEMO_LIMITE_IP', 'DEMO_GERANDO',
+    ].find(codigo => String(error?.message || '').includes(codigo));
+    if (codigoDemo) throw new Error(codigoDemo);
     if (error?.code === 'already-exists') {
       throw new Error("DEMO_JA_USADA");
     }

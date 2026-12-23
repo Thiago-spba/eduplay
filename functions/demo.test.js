@@ -3,7 +3,7 @@
 // Rodar: node --test functions/demo.test.js
 const { test } = require('node:test')
 const assert = require('node:assert')
-const { MAX_TOKENS_DEMO, montarPromptDemo, problemaDaMissaoDemo } = require('./demo')
+const { MAX_TOKENS_DEMO, montarPromptDemo, problemaDaMissaoDemo, chaveAmostraDemo } = require('./demo')
 
 const base = {
   disciplinaNome: 'Matemática',
@@ -112,4 +112,16 @@ test('quiz inválido ou que entrega o gabarito pelo tamanho é barrado', () => {
     opcoes: ['Uma resposta certa bem mais longa que todas as outras opções juntas', 'Não', 'Talvez', 'Nunca'],
   }))
   assert.match(problemaDaMissaoDemo(entrega), /mais longa/)
+})
+
+
+test('amostra guardada é uma por série + bimestre + disciplina', () => {
+  assert.strictEqual(
+    chaveAmostraDemo({ serie: '7ano', bimestre: '2bimestre', disciplina: 'matematica' }),
+    '7ano_2bimestre_matematica',
+  )
+  assert.notStrictEqual(
+    chaveAmostraDemo({ serie: '7ano', bimestre: '2bimestre', disciplina: 'matematica' }),
+    chaveAmostraDemo({ serie: '7ano', bimestre: '3bimestre', disciplina: 'matematica' }),
+  )
 })
