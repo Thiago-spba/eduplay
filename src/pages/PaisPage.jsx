@@ -5309,7 +5309,10 @@ export default function PaisPage({ userPai, timer }) {
           </div>
         )}
 
-        <div style={{ display: "flex", gap: 6 }}>
+        {/* flexWrap: com a fonte maior as 6 abas quebram em duas
+            fileiras em vez de transbordar para fora da tela (o body tem
+            overflow-x clip e as últimas abas ficavam inclicáveis). */}
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
           {[
             { id: "visao", label: "Visão", icone: "📊" },
             { id: "missoes", label: "Missões", icone: "🤖" },
@@ -5322,7 +5325,11 @@ export default function PaisPage({ userPai, timer }) {
               key={aba.id}
               onClick={() => setSecao(aba.id)}
               style={{
-                flex: 1,
+                // 3 por fileira: cabe "Relatório" mesmo com fonte 22px,
+                // sem cortar nem empurrar aba para fora da tela.
+                flex: "1 1 30%",
+                minWidth: 0,
+                boxSizing: "border-box",
                 padding: "10px 4px",
                 borderRadius: 12,
                 border: `2px solid ${secao === aba.id ? c.accent : c.borda}`,
@@ -5330,14 +5337,17 @@ export default function PaisPage({ userPai, timer }) {
                 color: secao === aba.id ? c.accent : c.textoSub,
                 fontWeight: 800,
                 fontSize: "0.78rem",
+                lineHeight: 1.2,
+                overflowWrap: "anywhere",
                 cursor: "pointer",
                 display: "flex",
                 flexDirection: "column",
                 alignItems: "center",
                 gap: 4,
+                touchAction: "manipulation",
               }}
             >
-              <span style={{ fontSize: "1.2rem" }}>{aba.icone}</span>
+              <span style={{ fontSize: "1.2rem", lineHeight: 1.1 }}>{aba.icone}</span>
               {aba.label}
             </button>
           ))}

@@ -1,0 +1,46 @@
+import { test } from "node:test";
+import assert from "node:assert";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+// Regressão (relato do Thiago no celular): ao aumentar a fonte, os
+// botões de navegar paravam de funcionar. Causas: controle flutuante
+// interceptando toque, barra inferior crescendo até o controle e
+// abas/rodapé transbordando para fora da tela (overflow-x: clip).
+// Sem navegador neste ambiente, o teste trava as regras no código.
+const raiz = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+const ler = (p) => fs.readFileSync(path.join(raiz, p), "utf8");
+
+test("controle de letra: contêiner nunca intercepta toque, só o botão", () => {
+  const fonte = ler("components/ControleFonte.jsx");
+  // Contêiner sempre pointerEvents none (toque fora do botão passa).
+  assert.ok(fonte.includes('pointerEvents: "none"'));
+  // Botões só recebem toque quando visíveis (rolando = invisível).
+  const botoes = fonte.match(/pointerEvents: rolando \? "none" : "auto"/g) || [];
+  assert.equal(botoes.length, 2); // Aa recolhido + A−/A+ expandido
+  // Tamanho fixo em px: não cresce junto com a fonte da página.
+  assert.ok(!/fontSize: "[0-9.]+rem"/.test(fonte));
+});
+
+test("barra inferior da criança não transborda nem encosta no controle", () => {
+  const nav = ler("components/BottomNav.jsx");
+  assert.ok(nav.includes('flex: "1 1 0"'));
+  assert.ok(nav.includes("minWidth: 0"));
+  assert.ok(!nav.includes("minWidth: 72"));
+  assert.ok(nav.includes("lineHeight: 1.15")); // não herda 1.5 do body
+  assert.ok(nav.includes("safe-area-inset-bottom"));
+});
+
+test("abas do painel quebram em fileiras em vez de sair da tela", () => {
+  const pais = ler("pages/PaisPage.jsx");
+  assert.ok(pais.includes('flexWrap: "wrap"'));
+  assert.ok(pais.includes('flex: "1 1 30%"'));
+});
+
+test("rodapé fixo da página inicial encolhe dentro da tela", () => {
+  const landing = ler("pages/LandingPage.jsx");
+  const rodape = landing.slice(landing.indexOf("Acesso rápido fixo"));
+  assert.ok(rodape.includes("minWidth: 0"));
+  assert.ok(landing.includes("calc(96px + env(safe-area-inset-bottom))"));
+});
