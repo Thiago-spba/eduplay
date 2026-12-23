@@ -228,7 +228,7 @@ function gerarMensagens(progresso, missoesPorDisc, nome) {
   if (recorde > 0 && dias < recorde)
     msgs.push({
       emoji: "🏆",
-      texto: `Seu recorde é ${recorde} dias seguidos. Você já provou que consegue — agora é só repetir a fórmula!`,
+      texto: `Seu recorde é ${recorde} ${recorde === 1 ? "dia seguido" : "dias seguidos"}. Você já provou que consegue — agora é só repetir a fórmula!`,
     });
 
   msgs.push({
@@ -251,7 +251,7 @@ function RadarHabilidades({ missoesPorDisc, c, e }) {
     "Ciências",
     "Português",
   ];
-  const cores = ["#C4A882", "#5A8F8C", "#6B5B95", "#2E8B57", "#C0392B"];
+  const cores = e ? ["#E8C39A", "#7FD1C0", "#C4B5FD", "#6EE7A8", "#FCA5A5"] : ["#9A6206", "#0B7A6E", "#6D28D9", "#0B7A43", "#C81E3A"];
 
   const qtds = ids.map(
     (d) => (missoesPorDisc[d] || []).filter((m) => m.feita).length,
@@ -283,7 +283,7 @@ function RadarHabilidades({ missoesPorDisc, c, e }) {
       }}
     >
       <svg
-        viewBox="0 0 300 280"
+        viewBox="-24 -6 348 292"
         width="100%"
         style={{ maxWidth: 300, margin: "0 auto" }}
       >
@@ -353,7 +353,7 @@ function RadarHabilidades({ missoesPorDisc, c, e }) {
         <p
           style={{
             fontSize: "0.82rem",
-            color: "#0F6E56",
+            color: e ? "#5DCAA5" : "#0B5C4B",
             fontWeight: 700,
             margin: "4px 0 0",
           }}
@@ -480,18 +480,28 @@ export default function ConquistasPage() {
   const desafio = qtdsDisc.reduce((a, b) => (b.n < a.n ? b : a), qtdsDisc[0]);
 
   const SecHeader = ({ titulo, chave }) => (
-    <div
+    <button
+      type="button"
       onClick={() => tog(chave)}
+      aria-expanded={!!exp[chave]}
       style={{
+        width: "100%",
+        minHeight: 48,
+        boxSizing: "border-box",
         padding: "14px 16px",
         display: "flex",
         justifyContent: "space-between",
         alignItems: "center",
+        gap: 8,
         cursor: "pointer",
+        background: "transparent",
+        border: "none",
+        fontFamily: "'Nunito', sans-serif",
+        textAlign: "left",
         borderBottom: exp[chave] ? `0.5px solid ${c.borda}` : "none",
       }}
     >
-      <span style={{ fontSize: "0.88rem", fontWeight: 700, color: c.texto }}>
+      <span style={{ fontSize: "0.88rem", fontWeight: 700, color: c.texto, minWidth: 0, overflowWrap: "anywhere" }}>
         {titulo}
       </span>
       <span
@@ -505,7 +515,7 @@ export default function ConquistasPage() {
       >
         ›
       </span>
-    </div>
+    </button>
   );
 
   return (
@@ -554,12 +564,13 @@ export default function ConquistasPage() {
           </div>
           <button
             onClick={alternarTema}
+            aria-label={e ? "Usar tema claro" : "Usar tema escuro"}
             style={{
               background: "rgba(255,255,255,0.12)",
               border: "none",
               borderRadius: 9,
-              width: 32,
-              height: 32,
+              width: 44,
+              height: 44,
               cursor: "pointer",
               fontSize: "0.95rem",
               display: "flex",
@@ -590,6 +601,7 @@ export default function ConquistasPage() {
             padding: 20,
             position: "relative",
             overflow: "hidden",
+            boxSizing: "border-box",
             animation: "edu-surgir 0.5s ease",
           }}
         >
@@ -620,10 +632,13 @@ export default function ConquistasPage() {
             <p
               style={{
                 fontSize: "0.65rem",
-                letterSpacing: 2,
+                letterSpacing: 1.2,
                 color: "#9FE1CB",
                 margin: 0,
                 textTransform: "uppercase",
+                minWidth: 0,
+                lineHeight: 1.45,
+                overflowWrap: "anywhere",
               }}
             >
               Agente {tit.titulo}
@@ -635,6 +650,8 @@ export default function ConquistasPage() {
               fontWeight: 800,
               color: "#E1F5EE",
               margin: "0 0 2px",
+              paddingRight: 44,
+              overflowWrap: "anywhere",
               fontFamily: "'Fredoka', sans-serif",
             }}
           >
@@ -767,7 +784,7 @@ export default function ConquistasPage() {
         {totalFeitas > 0 && desafio && (
           <div
             style={{
-              background: e ? "#1A2633" : "#FFF9E6",
+              background: e ? "#2A2410" : "#FFFBEB",
               border: `1.5px dashed ${e ? "#FFD70066" : "#FFD700"}`,
               borderRadius: 16,
               padding: "14px 16px",
@@ -819,8 +836,8 @@ export default function ConquistasPage() {
           }}
         >
           {[
-            { emoji: "🔥", num: dias, label: "dias seguidos", cor: "#FF8A3D", apagado: dias === 0 },
-            { emoji: "🎯", num: totalFeitas, label: "missões feitas", cor: "#9B7BFF" },
+            { emoji: "🔥", num: dias, label: dias === 1 ? "dia seguido" : "dias seguidos", cor: "#FF8A3D", apagado: dias === 0 },
+            { emoji: "🎯", num: totalFeitas, label: totalFeitas === 1 ? "missão feita" : "missões feitas", cor: "#9B7BFF" },
             {
               emoji: "⭐",
               num: totalFeitas > 0 ? `${media}%` : "--",
@@ -909,7 +926,7 @@ export default function ConquistasPage() {
                     borderRadius: 18,
                     padding: "12px 6px",
                     textAlign: "center",
-                    opacity: cq.ok ? 1 : 0.55,
+                    opacity: cq.ok ? 1 : 0.82,
                     boxShadow: cq.ok ? "0 0 14px #3DDC8444" : "none",
                     animation: cq.ok
                       ? `edu-pop 0.4s ease ${i * 0.05}s backwards`
@@ -939,7 +956,7 @@ export default function ConquistasPage() {
                   <div
                     style={{
                       fontSize: "0.6rem",
-                      color: cq.ok ? "#0F6E56" : c.textoSub,
+                      color: cq.ok ? (e ? "#5DCAA5" : "#0B5C4B") : c.textoSub,
                       lineHeight: 1.3,
                     }}
                   >
@@ -961,7 +978,7 @@ export default function ConquistasPage() {
           }}
         >
           <SecHeader
-            titulo={`Consistência · ${diasAtivos.length} dias ativos`}
+            titulo={`Consistência · ${diasAtivos.length} ${diasAtivos.length === 1 ? "dia ativo" : "dias ativos"}`}
             chave="consistencia"
           />
           {exp.consistencia && (
@@ -977,7 +994,7 @@ export default function ConquistasPage() {
                   ? `Você está em ${dias} ${dias === 1 ? "dia" : "dias"} seguidos de estudo.`
                   : "Comece uma sequência de dias de estudo!"}{" "}
                 {progresso?.recordeDias > 0 &&
-                  `Seu recorde é ${progresso.recordeDias} dias.`}
+                  `Seu recorde é ${progresso.recordeDias} ${progresso.recordeDias === 1 ? "dia" : "dias"}.`}
               </p>
               <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
                 {diasAtivos.slice(-14).map((d, i) => (
@@ -1026,7 +1043,7 @@ export default function ConquistasPage() {
           }}
         >
           <SecHeader
-            titulo={`Missões · ${totalFeitas} concluídas`}
+            titulo={`Missões · ${totalFeitas} ${totalFeitas === 1 ? "concluída" : "concluídas"}`}
             chave="missoes"
           />
           {exp.missoes && (
@@ -1067,7 +1084,7 @@ export default function ConquistasPage() {
                         <span
                           style={{ fontSize: "0.72rem", color: c.textoSub }}
                         >
-                          {feitas} feitas
+                          {feitas} {feitas === 1 ? "feita" : "feitas"}
                         </span>
                       </div>
                       <div
@@ -1153,7 +1170,7 @@ export default function ConquistasPage() {
                                 ? "#FFD700"
                                 : "#0F6E56"
                               : incompleto
-                                ? "#FFF4D6"
+                                ? e ? "#3A2E10" : "#FFF4D6"
                                 : c.borda,
                             border: isHoje && !feito
                               ? "2px dashed #FFD700"
@@ -1203,7 +1220,7 @@ export default function ConquistasPage() {
                     textAlign: "center",
                   }}
                 >
-                  🏆 Recorde: {progresso?.recordeDias || dias} dias seguidos.
+                  🏆 Recorde: {progresso?.recordeDias || dias} {(progresso?.recordeDias || dias) === 1 ? "dia seguido" : "dias seguidos"}.
                   Você está em {dias} agora. Consegue superar?
                 </p>
               )}

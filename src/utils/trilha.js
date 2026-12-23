@@ -82,16 +82,19 @@ export function notaDaMissao(m) {
       t += etapa.t;
     }
   }
-  return t > 0 ? Math.round((a / t) * 100) : null;
+  if (t > 0) return Math.round((a / t) * 100);
+  // Missões antigas podem ter só o percentual final salvo
+  const p = Number(m?.percentual);
+  return Number.isFinite(p) && p >= 0 && p <= 100 ? Math.round(p) : null;
 }
 
 // Mundos da trilha: uma região por matéria
 export const MUNDOS = [
-  { id: "matematica", mundo: "Vale dos Números", label: "Matemática", icone: "📐", cor: "#9B7BFF", cenario: "montanhas" },
-  { id: "portugues", mundo: "Reino das Palavras", label: "Português", icone: "✍️", cor: "#FF6B7A", cenario: "castelo" },
-  { id: "ciencias", mundo: "Floresta das Descobertas", label: "Ciências", icone: "🔬", cor: "#3DDC84", cenario: "floresta" },
-  { id: "historia", mundo: "Estrada do Tempo", label: "História", icone: "📜", cor: "#F5A623", cenario: "piramide" },
-  { id: "geografia", mundo: "Terra dos Mapas", label: "Geografia", icone: "🗺️", cor: "#1FC1B0", cenario: "rio" },
+  { id: "matematica", mundo: "Vale dos Números", label: "Matemática", icone: "📐", cor: "#9B7BFF", corTexto: "#6D28D9", cenario: "montanhas" },
+  { id: "portugues", mundo: "Reino das Palavras", label: "Português", icone: "✍️", cor: "#FF6B7A", corTexto: "#C81E3A", cenario: "castelo" },
+  { id: "ciencias", mundo: "Floresta das Descobertas", label: "Ciências", icone: "🔬", cor: "#3DDC84", corTexto: "#0B7A43", cenario: "floresta" },
+  { id: "historia", mundo: "Estrada do Tempo", label: "História", icone: "📜", cor: "#F5A623", corTexto: "#9A6206", cenario: "piramide" },
+  { id: "geografia", mundo: "Terra dos Mapas", label: "Geografia", icone: "🗺️", cor: "#1FC1B0", corTexto: "#0B7A6E", cenario: "rio" },
 ];
 
 const MAX_ESTACOES_FEITAS = 6;

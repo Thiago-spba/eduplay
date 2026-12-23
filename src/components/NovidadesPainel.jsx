@@ -17,11 +17,11 @@ export default function NovidadesPainel({ c }) {
           border: `1.5px solid ${c.borda}`, borderRadius: 16, padding: "14px 16px",
         }}
       >
-        <span style={{ fontSize: "1.6rem" }}>👨‍👩‍👧‍👦</span>
-        <span>
+        <span style={{ fontSize: "1.6rem", flexShrink: 0 }}>👨‍👩‍👧‍👦</span>
+        <span style={{ minWidth: 0 }}>
           <span style={{ display: "block", fontSize: "0.88rem", fontWeight: 800, color: c.texto }}>Tem mais de um filho?</span>
           <span style={{ display: "block", fontSize: "0.76rem", color: c.textoSub, lineHeight: 1.4 }}>
-            Fale com a gente que montamos o acesso para todos: {CONTATO_EMAIL}
+            Fale com a gente que montamos o acesso para todos: <span style={{ overflowWrap: "anywhere" }}>{CONTATO_EMAIL}</span>
           </span>
         </span>
       </a>
@@ -33,10 +33,10 @@ export default function NovidadesPainel({ c }) {
         {EM_BREVE.map(([ic, t, d]) => (
           <div key={t} style={{ display: "flex", gap: 10, alignItems: "flex-start", marginBottom: 10 }}>
             <span style={{ fontSize: "1.2rem", flexShrink: 0 }}>{ic}</span>
-            <div>
-              <p style={{ margin: "0 0 2px", fontSize: "0.84rem", fontWeight: 800, color: c.texto }}>
+            <div style={{ minWidth: 0 }}>
+              <p style={{ margin: "0 0 2px", fontSize: "0.84rem", fontWeight: 800, color: c.texto, lineHeight: 1.4 }}>
                 {t}{" "}
-                <span style={{ fontSize: "0.62rem", fontWeight: 800, color: "#B45309", background: "#F59E0B22", borderRadius: 6, padding: "1px 6px" }}>EM BREVE</span>
+                <span style={{ display: "inline-block", fontSize: "0.62rem", fontWeight: 800, color: "#3A2500", background: "#F5A623", borderRadius: 6, padding: "2px 6px", verticalAlign: "middle" }}>EM BREVE</span>
               </p>
               <p style={{ margin: 0, fontSize: "0.76rem", color: c.textoSub, lineHeight: 1.4 }}>{d}</p>
             </div>

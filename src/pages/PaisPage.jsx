@@ -2026,9 +2026,9 @@ function RelatorioTab({ c, e, filho, getMissoesConcluidas, getProgresso }) {
                       fontSize: "0.82rem",
                       fontWeight: 700,
                       color: c.texto,
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
+                      minWidth: 0,
+                      lineHeight: 1.35,
+                      overflowWrap: "anywhere",
                     }}
                   >
                     {s.tituloMissao || disc.label}
@@ -2057,9 +2057,9 @@ function RelatorioTab({ c, e, filho, getMissoesConcluidas, getProgresso }) {
                   style={{
                     fontSize: "0.68rem",
                     color: c.textoSub,
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                    whiteSpace: "nowrap",
+                    minWidth: 0,
+                    lineHeight: 1.35,
+                    overflowWrap: "anywhere",
                   }}
                 >
                   {topicoPrincipal}
@@ -3707,8 +3707,8 @@ export default function PaisPage({ userPai, timer }) {
     card: e ? "#1A2B3C" : "#FFFFFF",
     card2: e ? "#0D1820" : "#F8FBFF",
     texto: e ? "#E8F4F8" : "#1A2B3C",
-    textoSub: e ? "#6B8A9A" : "#7A9AAA",
-    borda: e ? "#1A3347" : "#EEF5FF",
+    textoSub: e ? "#9FB8C6" : "#4F6B7A",
+    borda: e ? "#2A4356" : "#D7E5F0",
     accent: "#00D4AA",
     azul: "#3B82F6",
   };
@@ -5589,9 +5589,10 @@ export default function PaisPage({ userPai, timer }) {
                   onClick={copiarLink}
                   style={{
                     marginLeft: "auto",
+                    minHeight: 44,
                     padding: "8px 12px",
                     background: c.accent,
-                    color: "#fff",
+                    color: "#04382C",
                     border: "none",
                     borderRadius: 10,
                     fontWeight: 800,
@@ -5623,11 +5624,15 @@ export default function PaisPage({ userPai, timer }) {
                 }}
               >
                 <div style={{ position: "relative" }}>
-                  <div
+                  <button
+                    type="button"
+                    aria-label="Foto ou avatar da criança"
+                    aria-expanded={mostrarAvatares}
                     onClick={() => setMostrarAvatares(!mostrarAvatares)}
                     style={{
                       width: 56,
                       height: 56,
+                      padding: 0,
                       borderRadius: "50%",
                       background: `${c.accent}22`,
                       border: `2px solid ${c.accent}44`,
@@ -5657,7 +5662,7 @@ export default function PaisPage({ userPai, timer }) {
                     >
                       ✏️
                     </div>
-                  </div>
+                  </button>
                   {mostrarAvatares && (
                     <div
                       style={{
@@ -5675,13 +5680,25 @@ export default function PaisPage({ userPai, timer }) {
                         boxShadow: "0 8px 24px rgba(0,0,0,0.2)",
                         width: 248,
                         maxWidth: "calc(100vw - 48px)",
+                        maxHeight: "min(70dvh, 520px)",
+                        overflowY: "auto",
                         boxSizing: "border-box",
                       }}
                     >
                       <div style={{ gridColumn: "1 / -1" }}>
-                        <p style={{ margin: "0 0 6px", fontSize: "0.72rem", fontWeight: 900, color: c.texto }}>
-                          Foto da criança
-                        </p>
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                          <p style={{ margin: 0, fontSize: "0.72rem", fontWeight: 900, color: c.texto }}>
+                            Foto da criança
+                          </p>
+                          <button
+                            type="button"
+                            aria-label="Fechar foto e avatares"
+                            onClick={() => setMostrarAvatares(false)}
+                            style={{ width: 44, height: 44, margin: "-8px -8px -8px 0", border: "none", background: "transparent", color: c.textoSub, fontSize: "1rem", cursor: "pointer" }}
+                          >
+                            ✕
+                          </button>
+                        </div>
                         <input
                           type="file"
                           accept="image/*"
@@ -5719,7 +5736,7 @@ export default function PaisPage({ userPai, timer }) {
                             type="button"
                             disabled={enviandoFotoFilho}
                             onClick={() => document.getElementById("fotoFilhoInput")?.click()}
-                            style={{ flex: "1 1 120px", minWidth: 0, boxSizing: "border-box", padding: "9px 10px", borderRadius: 10, border: `1.5px solid ${c.accent}`, background: `${c.accent}18`, color: c.texto, fontWeight: 900, fontSize: "0.78rem", cursor: "pointer" }}
+                            style={{ flex: "1 1 120px", minWidth: 0, minHeight: 44, boxSizing: "border-box", padding: "9px 10px", borderRadius: 10, border: `1.5px solid ${c.accent}`, background: `${c.accent}18`, color: c.texto, fontWeight: 900, fontSize: "0.78rem", cursor: "pointer" }}
                           >
                             {enviandoFotoFilho ? "Enviando..." : fotoFilhoUrl ? "Trocar foto" : "Enviar foto"}
                           </button>
@@ -5742,7 +5759,7 @@ export default function PaisPage({ userPai, timer }) {
                                 }
                                 setEnviandoFotoFilho(false);
                               }}
-                              style={{ flex: "1 1 90px", minWidth: 0, boxSizing: "border-box", padding: "9px 10px", borderRadius: 10, border: `1.5px solid ${c.borda}`, background: "transparent", color: c.texto, fontWeight: 800, fontSize: "0.78rem", cursor: "pointer" }}
+                              style={{ flex: "1 1 90px", minWidth: 0, minHeight: 44, boxSizing: "border-box", padding: "9px 10px", borderRadius: 10, border: `1.5px solid ${c.borda}`, background: "transparent", color: c.texto, fontWeight: 800, fontSize: "0.78rem", cursor: "pointer" }}
                             >
                               Remover
                             </button>
@@ -6818,7 +6835,7 @@ export default function PaisPage({ userPai, timer }) {
                           borderRadius: 12, border: `1.5px solid ${c.accent}33`, position: "relative",
                         }}>
                           <span style={{
-                            position: "absolute", top: -10, left: 14, background: c.accent, color: "#fff",
+                            position: "absolute", top: -10, left: 14, background: c.accent, color: "#04382C",
                             fontSize: "0.62rem", fontWeight: 800, padding: "2px 8px", borderRadius: 6,
                           }}>
                             PERGUNTA DO DIA
@@ -8445,22 +8462,22 @@ export default function PaisPage({ userPai, timer }) {
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
                 <input type="password" inputMode="numeric" maxLength={4} placeholder="Novo PIN" aria-label="Novo PIN de 4 números"
                   value={pinNovo} onChange={(ev) => setPinNovo(ev.target.value.replace(/\D/g, ""))}
-                  style={{ flex: "1 1 170px", minWidth: 0, width: "100%", boxSizing: "border-box", padding: "12px 6px", borderRadius: 12, border: `1.5px solid ${c.borda}`, background: c.card2, color: c.texto, fontSize: "0.95rem", lineHeight: 1.2, textAlign: "center", letterSpacing: 2, textIndent: 2 }} />
+                  style={{ flex: "1 1 170px", minWidth: 0, width: "100%", minHeight: 52, boxSizing: "border-box", padding: "12px 6px", borderRadius: 12, border: `1.5px solid ${c.borda}`, background: c.card2, color: c.texto, fontSize: "0.95rem", lineHeight: 1.2, textAlign: "center", letterSpacing: 1, textIndent: 1 }} />
                 <input type="password" inputMode="numeric" maxLength={4} placeholder="Confirmar PIN" aria-label="Confirmar PIN de 4 números"
                   value={pinConfirmar} onChange={(ev) => setPinConfirmar(ev.target.value.replace(/\D/g, ""))}
-                  style={{ flex: "1 1 170px", minWidth: 0, width: "100%", boxSizing: "border-box", padding: "12px 6px", borderRadius: 12, border: `1.5px solid ${c.borda}`, background: c.card2, color: c.texto, fontSize: "0.95rem", lineHeight: 1.2, textAlign: "center", letterSpacing: 2, textIndent: 2 }} />
+                  style={{ flex: "1 1 170px", minWidth: 0, width: "100%", minHeight: 52, boxSizing: "border-box", padding: "12px 6px", borderRadius: 12, border: `1.5px solid ${c.borda}`, background: c.card2, color: c.texto, fontSize: "0.95rem", lineHeight: 1.2, textAlign: "center", letterSpacing: 1, textIndent: 1 }} />
               </div>
               {msgBloqueio && (
                 <p style={{ fontSize: "0.8rem", color: c.texto, margin: "0 0 10px" }}>{msgBloqueio}</p>
               )}
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                 <button disabled={salvandoBloqueio} onClick={() => handleSalvarBloqueio(true)}
-                  style={{ flex: "1 1 180px", minWidth: 0, boxSizing: "border-box", padding: "13px 16px", borderRadius: 50, border: "none", background: c.accent, color: "#fff", fontWeight: 900, lineHeight: 1.2, whiteSpace: "normal", cursor: "pointer" }}>
+                  style={{ flex: "1 1 180px", minWidth: 0, minHeight: 48, boxSizing: "border-box", padding: "13px 16px", borderRadius: 50, border: "none", background: c.accent, color: "#04382C", fontWeight: 900, lineHeight: 1.2, whiteSpace: "normal", cursor: "pointer" }}>
                   {bloqueioAtivo ? "Salvar bloqueio e PIN" : "Ativar bloqueio"}
                 </button>
                 {bloqueioAtivo && (
                   <button disabled={salvandoBloqueio} onClick={() => handleSalvarBloqueio(false)}
-                    style={{ flex: "1 1 120px", minWidth: 0, boxSizing: "border-box", padding: "13px 16px", borderRadius: 50, border: `1.5px solid ${c.borda}`, background: "transparent", color: c.texto, fontWeight: 800, lineHeight: 1.2, whiteSpace: "normal", cursor: "pointer" }}>
+                    style={{ flex: "1 1 120px", minWidth: 0, minHeight: 48, boxSizing: "border-box", padding: "13px 16px", borderRadius: 50, border: `1.5px solid ${c.borda}`, background: "transparent", color: c.texto, fontWeight: 800, lineHeight: 1.2, whiteSpace: "normal", cursor: "pointer" }}>
                     Desativar
                   </button>
                 )}

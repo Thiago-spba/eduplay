@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { estadoBaus, proximoTitulo, tituloDoNivel } from "../utils/trilha";
 import AvatarCrianca from "./AvatarCrianca";
 
@@ -157,6 +157,70 @@ function ConfeteNivel({ nivel, titulo }) {
   );
 }
 
+// Detalhe da estação: abre DENTRO do mundo tocado, logo abaixo das
+// estações — nunca longe do toque, no fim da página.
+function DetalheEstacao({ mundo, est, c, e, onAbrirMateria, onFechar }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    ref.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, [mundo.id, est.id]);
+  const corTexto = e ? mundo.cor : mundo.corTexto || mundo.cor;
+  return (
+    <div
+      ref={ref}
+      role="status"
+      style={{
+        margin: "2px 12px 12px",
+        background: e ? "#0F6E5622" : "#E1F5EE",
+        border: `1.5px solid ${mundo.cor}`,
+        borderRadius: 12,
+        padding: "12px 14px",
+        animation: "edu-surgir 0.35s ease",
+        boxSizing: "border-box",
+        maxWidth: "100%",
+      }}
+    >
+      <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
+        <p style={{ flex: 1, minWidth: 0, fontSize: "0.85rem", fontWeight: 900, color: c.texto, margin: 0, lineHeight: 1.4, overflowWrap: "anywhere" }}>
+          {est.tipo === "feita" ? "✅" : est.tipo === "proxima" ? "⭐" : "🔒"} {est.titulo}
+        </p>
+        <button
+          type="button"
+          onClick={onFechar}
+          aria-label="Fechar detalhe da estação"
+          style={{ flexShrink: 0, width: 44, height: 44, margin: "-10px -10px 0 0", border: "none", background: "transparent", color: c.textoSub, fontSize: "1rem", cursor: "pointer" }}
+        >
+          ✕
+        </button>
+      </div>
+      <p style={{ fontSize: "0.78rem", color: c.textoSub, margin: 0, lineHeight: 1.55 }}>
+        {mundo.label} · {mundo.mundo}
+        {est.tipo === "feita" &&
+          (est.nota !== null
+            ? ` — concluída com ${est.nota}%. Revisar o tema fixa o conteúdo.`
+            : " — missão concluída (sem nota registrada). Revisar o tema fixa o conteúdo.")}
+        {est.tipo === "proxima" && " — sua próxima missão aqui. Toque para começar."}
+        {est.tipo === "bloqueada" && " — a próxima missão desta matéria aparece aqui quando for gerada."}
+      </p>
+      {est.tipo !== "bloqueada" && onAbrirMateria && (
+        <button
+          type="button"
+          onClick={() => onAbrirMateria(mundo.id)}
+          style={{
+            marginTop: 10, minHeight: 44, border: "none", borderRadius: 999,
+            padding: "10px 16px", background: corTexto, color: "#fff",
+            fontWeight: 900, fontSize: "0.82rem", cursor: "pointer",
+            fontFamily: "'Nunito', sans-serif", maxWidth: "100%",
+            boxSizing: "border-box", whiteSpace: "normal", lineHeight: 1.3,
+          }}
+        >
+          {est.tipo === "proxima" ? "Fazer esta missão →" : `Abrir ${mundo.label} para revisar →`}
+        </button>
+      )}
+    </div>
+  );
+}
+
 export default function TrilhaDoSaber({
   mundos,
   nivelInfo,
@@ -191,14 +255,6 @@ export default function TrilhaDoSaber({
     }
   }, [nivelInfo.nivel]);
 
-  const detalhe = (() => {
-    if (!selecionada) return null;
-    const mundo = mundos.find((m) => m.id === selecionada.mundoId);
-    const est = mundo?.estacoes.find((x) => x.id === selecionada.estacaoId);
-    if (!mundo || !est) return null;
-    return { mundo, est };
-  })();
-
   return (
     <div
       style={{
@@ -221,7 +277,7 @@ export default function TrilhaDoSaber({
           tamanho={46}
           borda="#0F6E56"
         />
-        <div style={{ flex: "1 1 160px", minWidth: 0 }}>
+        <div style={{ flex: "1 1 128px", minWidth: 0 }}>
           <p style={{ fontSize: "0.95rem", fontWeight: 700, color: c.texto, margin: 0, fontFamily: "'Fredoka', sans-serif" }}>
             🗺️ Trilha do Saber
           </p>
@@ -241,7 +297,7 @@ export default function TrilhaDoSaber({
             borderRadius: 999,
             padding: "5px 11px",
             fontWeight: 900,
-            color: diasSeguidos > 0 ? "#E65100" : c.textoSub,
+            color: diasSeguidos > 0 ? (e ? "#FFB27A" : "#C2410C") : c.textoSub,
             fontSize: "0.85rem",
           }}
         >
@@ -274,7 +330,7 @@ export default function TrilhaDoSaber({
               border: `1.5px solid ${b.aberto ? "#FFD700" : c.borda}`,
               background: b.aberto ? (e ? "#332A08" : "#FFF9E6") : c.bg,
               borderRadius: 12,
-              padding: "7px 2px 5px",
+              padding: "7px 2px 5px", minHeight: 56,
               cursor: "pointer",
               fontFamily: "'Nunito', sans-serif",
             }}
@@ -290,7 +346,7 @@ export default function TrilhaDoSaber({
             >
               {b.aberto ? "🎁" : "🔒"}
             </span>
-            <span style={{ fontSize: "0.6rem", fontWeight: 800, color: c.textoSub }}>
+            <span style={{ display: "block", fontSize: "0.65rem", fontWeight: 800, color: c.textoSub, lineHeight: 1.25 }}>
               {b.missoes} missões
             </span>
           </button>
@@ -312,17 +368,17 @@ export default function TrilhaDoSaber({
         {mundos.map((mundo) => {
           const n = mundo.estacoes.length;
           const largura = 320;
-          const altura = 54 + n * 62;
+          const altura = 58 + n * 68;
           const pos = mundo.estacoes.map((est, i) => ({
             est,
             x: i % 2 === 0 ? 78 : 242,
-            y: 44 + i * 62,
+            y: 46 + i * 68,
           }));
           let caminho = `M ${pos[0].x} ${pos[0].y}`;
           for (let i = 1; i < pos.length; i++) {
             const a = pos[i - 1];
             const b = pos[i];
-            caminho += ` C ${a.x} ${a.y + 31}, ${b.x} ${b.y - 31}, ${b.x} ${b.y}`;
+            caminho += ` C ${a.x} ${a.y + 34}, ${b.x} ${b.y - 34}, ${b.x} ${b.y}`;
           }
           const feitasNoMundo = mundo.estacoes.filter((x) => x.tipo === "feita").length;
           return (
@@ -390,7 +446,7 @@ export default function TrilhaDoSaber({
                       role="button"
                       aria-label={`${est.titulo}${feita ? ", concluída" : proxima ? ", próxima missão" : ", bloqueada"}`}
                     >
-                      <circle cx={x} cy={y} r="26" fill="transparent" />
+                      <circle cx={x} cy={y} r="30" fill="transparent" />
                       {proxima && (
                         <circle
                           cx={x}
@@ -422,17 +478,17 @@ export default function TrilhaDoSaber({
                       >
                         {feita ? "✓" : proxima ? "★" : "🔒"}
                       </text>
-                      {feita && est.nota !== null && (
+                      {feita && (
                         <text
                           x={x}
                           y={y + 32}
                           textAnchor="middle"
-                          fontSize="9.5"
+                          fontSize="10"
                           fontWeight="800"
-                          fill={mundo.cor}
+                          fill={e ? mundo.cor : mundo.corTexto || mundo.cor}
                           fontFamily="Nunito, sans-serif"
                         >
-                          {est.nota}%
+                          {est.nota !== null ? `${est.nota}%` : "feita"}
                         </text>
                       )}
                       {proxima && (
@@ -452,63 +508,25 @@ export default function TrilhaDoSaber({
                   );
                 })}
               </svg>
+              {selecionada?.mundoId === mundo.id &&
+                (() => {
+                  const est = mundo.estacoes.find((x) => x.id === selecionada.estacaoId);
+                  return est ? (
+                    <DetalheEstacao
+                      key={est.id}
+                      mundo={mundo}
+                      est={est}
+                      c={c}
+                      e={e}
+                      onAbrirMateria={onAbrirMateria}
+                      onFechar={() => setSelecionada(null)}
+                    />
+                  ) : null;
+                })()}
             </section>
           );
         })}
       </div>
-
-      {/* Detalhe da estação tocada */}
-      {detalhe && (
-        <div
-          key={`${detalhe.mundo.id}-${detalhe.est.id}`}
-          style={{
-            marginTop: 12,
-            background: e ? "#0F6E5622" : "#E1F5EE",
-            border: `1.5px solid ${detalhe.mundo.cor}`,
-            borderRadius: 12,
-            padding: "12px 14px",
-            animation: "edu-surgir 0.35s ease",
-            boxSizing: "border-box",
-          }}
-        >
-          <p style={{ fontSize: "0.82rem", fontWeight: 900, color: c.texto, margin: "0 0 3px" }}>
-            {detalhe.est.tipo === "feita" ? "✅" : detalhe.est.tipo === "proxima" ? "⭐" : "🔒"}{" "}
-            {detalhe.est.titulo}
-          </p>
-          <p style={{ fontSize: "0.76rem", color: c.textoSub, margin: 0, lineHeight: 1.55 }}>
-            {detalhe.mundo.label} · {detalhe.mundo.mundo}
-            {detalhe.est.tipo === "feita" &&
-              (detalhe.est.nota !== null
-                ? ` — concluída com ${detalhe.est.nota}%. Revisar o tema fixa o conteúdo.`
-                : " — missão concluída. Revisar o tema fixa o conteúdo.")}
-            {detalhe.est.tipo === "proxima" && " — sua próxima missão aqui. Toque para começar."}
-            {detalhe.est.tipo === "bloqueada" &&
-              " — a próxima missão desta matéria aparece aqui quando for gerada."}
-          </p>
-          {detalhe.est.tipo !== "bloqueada" && onAbrirMateria && (
-            <button
-              type="button"
-              onClick={() => onAbrirMateria(detalhe.mundo.id)}
-              style={{
-                marginTop: 10,
-                border: "none",
-                borderRadius: 999,
-                padding: "9px 16px",
-                background: detalhe.mundo.cor,
-                color: "#fff",
-                fontWeight: 900,
-                fontSize: "0.8rem",
-                cursor: "pointer",
-                fontFamily: "'Nunito', sans-serif",
-                maxWidth: "100%",
-                boxSizing: "border-box",
-              }}
-            >
-              {detalhe.est.tipo === "proxima" ? "Fazer esta missão →" : `Abrir ${detalhe.mundo.label} para revisar →`}
-            </button>
-          )}
-        </div>
-      )}
 
       <style>{`
         @keyframes edu-confete{0%{transform:translateY(0) rotate(0deg);opacity:1}100%{transform:translateY(105vh) rotate(620deg);opacity:0.85}}
