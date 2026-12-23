@@ -11,8 +11,9 @@
 //
 // Custo contido: uma chamada de geração com teto de saída pequeno
 // (MAX_TOKENS_DEMO) + a mesma revisão de coerência das missões pagas.
-// Os limites anti-abuso (1 demo por login anônimo, 5/IP/dia, 100/dia)
-// continuam no index.js, na reserva da demo.
+// Amostra guardada é reutilizada sem nova IA. Geração nova (primeira de
+// uma combinação ou mini-missão com e-mail) respeita 5/IP/dia e 100/dia
+// no index.js; a gerada com e-mail é 1 por e-mail, para sempre.
 
 const { validarQuiz, problemaDoExtra } = require('./validador')
 
@@ -107,4 +108,10 @@ function problemaDaMissaoDemo(m) {
   return null
 }
 
-module.exports = { MAX_TOKENS_DEMO, CALIBRAGEM_SERIE, CALIBRAGEM_BIMESTRE, montarPromptDemo, problemaDaMissaoDemo }
+// Uma amostra guardada por combinação: depois da primeira geração, quem
+// pedir a mesma série + bimestre + disciplina recebe esta, sem nova IA.
+function chaveAmostraDemo({ serie, bimestre, disciplina }) {
+  return `${serie}_${bimestre}_${disciplina}`
+}
+
+module.exports = { MAX_TOKENS_DEMO, CALIBRAGEM_SERIE, CALIBRAGEM_BIMESTRE, montarPromptDemo, problemaDaMissaoDemo, chaveAmostraDemo }

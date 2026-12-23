@@ -328,6 +328,14 @@ test("demos: cliente lê a própria, mas não cria/reseta/apaga", async () => {
   await assertFails(setDoc(doc(anon1, "demos/anon1"), { usada: false }));
   await assertFails(getDoc(doc(estranho(), "demos/anon1")));
 });
+test("amostrasDemo e interessadosDemo: só servidor/admin, cliente não lê nem grava", async () => {
+  const anon1 = env.authenticatedContext("anon1").firestore();
+  await assertFails(getDoc(doc(anon1, "amostrasDemo/7ano_2bimestre_matematica")));
+  await assertFails(setDoc(doc(anon1, "amostrasDemo/7ano_2bimestre_matematica"), { missao: {} }));
+  await assertFails(getDoc(doc(anon1, "interessadosDemo/abc")));
+  await assertFails(setDoc(doc(anon1, "interessadosDemo/abc"), { email: "a@b.com" }));
+  await assertFails(getDoc(doc(paiEmail(), "interessadosDemo/abc")));
+});
 test("bloqueio por tempo: pai configura limite/PIN; criança e estranho não", async () => {
   const ref = doc(paiEmail(), "criancas/abc123");
   const hash = "b".repeat(64);

@@ -3,9 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { useTema } from "../context/ThemeContext";
 import { gerarMissaoIA } from "../services/ia";
 import { signInAnonymously } from "firebase/auth";
-import { doc, getDoc } from "firebase/firestore";
 import { auth } from "../services/auth";
-import { db } from "../services/firebaseDb";
 import EsperaMissao from "../components/EsperaMissao";
 import { AtividadeExtra, Explique, INFO_ATIVIDADE } from "../components/AtividadesMissao";
 import VideoAula from "../components/VideoAula";
@@ -547,6 +545,9 @@ export default function DemoPage() {
   const [notaExplique, setNotaExplique] = useState(null);
   const [resultado, setResultado] = useState(null);
   const [avisoDemo, setAvisoDemo] = useState("");
+  const [mostrarEmail, setMostrarEmail] = useState(false);
+  const [emailInteressado, setEmailInteressado] = useState("");
+  const [consentimentoNovidades, setConsentimentoNovidades] = useState(false);
 
   const c = {
     bg: e
@@ -559,47 +560,40 @@ export default function DemoPage() {
     borda: e ? "#2A3F52" : "#E0EEF5",
   };
 
-  // ── 1. Verificar demo no Firestore (1 vez única) ──
+  // ── 1. Entrar sem cadastro ──
+  // A amostra guardada pode ser refeita; quem já fez não cai mais numa
+  // tela de limite. A mini-missão nova com e-mail é que é 1 por e-mail.
   useEffect(() => {
     const verificar = async () => {
       try {
-        // Sem cadastro: login anônimo. Se já houver sessão (responsável
-        // logado), reaproveita — signInAnonymously derrubaria essa sessão.
+        // Se já houver sessão (responsável logado), reaproveita —
+        // signInAnonymously derrubaria essa sessão.
         const usuario = auth.currentUser || (await signInAnonymously(auth)).user;
-        const uidAnon = usuario.uid;
-        setUid(uidAnon);
-
-        const ref = doc(db, "demos", uidAnon);
-        const snap = await getDoc(ref);
-
-        const dadosDemo = snap.exists() ? snap.data() : null;
-        // Reserva abandonada (geração morreu no meio) expira em 10 min:
-        // o servidor deixa retomar, então a tela também deixa.
-        const reservadaEm = dadosDemo?.reservadaEm?.toDate
-          ? dadosDemo.reservadaEm.toDate().getTime() : 0;
-        const reservaAbandonada = dadosDemo?.concluida === false &&
-          reservadaEm > 0 && Date.now() - reservadaEm > 10 * 60 * 1000;
-        if (dadosDemo?.usada === true && !reservaAbandonada) {
-          const dados = dadosDemo;
-          setDemoInfo({
-            disciplina: dados.disciplina || "",
-            assunto: dados.assunto || "",
-          });
-          setEtapa("limite");
-        } else {
-          setEtapa("escolha");
-        }
+        setUid(usuario.uid);
       } catch (err) {
-        console.error("Erro ao verificar demo:", err);
-        setEtapa("escolha"); // fallback: deixa tentar
+        console.error("Erro ao entrar na demo:", err);
+      } finally {
+        setEtapa("escolha");
       }
     };
     verificar();
   }, []);
 
-  // ── Gerar missão ──
-  const handleGerar = async () => {
+  // ── Fazer a mini-missão ──
+  // modo "amostra": guardada por série+bimestre+disciplina, sem e-mail.
+  // modo "nova_email": gerada na hora só para esta pessoa, 1 por e-mail.
+  const handleGerar = async (modo = "amostra") => {
     if (!disciplinaSel) return;
+    if (modo === "nova_email") {
+      if (!emailInteressado.trim()) {
+        setAvisoDemo("Digite seu e-mail para gerar a mini-missão nova.");
+        return;
+      }
+      if (!consentimentoNovidades) {
+        setAvisoDemo("Marque a caixinha de consentimento para continuar.");
+        return;
+      }
+    }
     setAvisoDemo("");
     setEtapa("gerando");
     try {
@@ -611,14 +605,16 @@ export default function DemoPage() {
         serie,
         bimestre: bim.id,
         tema: `Conteúdo do ${SERIES.find((s) => s.id === serie)?.label} - ${bim.nome}`,
-        isDemo: true, // Cloud Function grava no Firestore e bloqueia reuso
+        isDemo: true,
+        demoModo: modo,
+        emailInteressado: modo === "nova_email" ? emailInteressado.trim() : null,
+        consentimentoNovidades: modo === "nova_email" ? consentimentoNovidades : false,
       });
 
       setDemoInfo({
         disciplina: disc.label,
         assunto: missaoGerada.titulo || disc.label,
       });
-
       setMissao(missaoGerada);
       setNotasDemo({ quiz: null, atividade: null });
       setNotaExplique(null);
@@ -627,16 +623,20 @@ export default function DemoPage() {
       setEtapa("missao");
     } catch (err) {
       console.error("Erro na demo:", err);
-      if (err.message === "DEMO_JA_USADA") {
-        setEtapa("limite"); // Servidor confirmou: demo já foi usada
-      } else if (String(err.message || "").includes("LIMITE")) {
-        setAvisoDemo("Muitas demonstrações hoje. Tente novamente amanhã — sua demonstração gratuita continua guardada.");
-        setEtapa("escolha");
-      } else {
-        // Falha de geração não queima a demo (servidor libera a reserva)
-        setAvisoDemo("Não consegui gerar a demonstração agora. Ela continua guardada — tente novamente em alguns instantes.");
-        setEtapa("escolha");
-      }
+      const codigo = String(err.message || "");
+      const avisos = {
+        EMAIL_INVALIDO: "Esse e-mail não parece válido. Confira e tente de novo.",
+        EMAIL_DESCARTAVEL: "Use um e-mail de verdade, não um endereço temporário/descartável.",
+        EMAIL_SEM_MX: "Esse domínio não recebe e-mail. Confira o endereço e tente de novo.",
+        EMAIL_SEM_CONSENTIMENTO: "Marque a caixinha de consentimento para continuar.",
+        EMAIL_JA_USADO: "Este e-mail já gerou a mini-missão nova. Você ainda pode fazer a amostra guardada, sem e-mail.",
+        EMAIL_DNS_INDISPONIVEL: "Não consegui conferir esse e-mail agora. Tente novamente em alguns instantes.",
+        DEMO_LIMITE_DIARIO: "Muitas mini-missões novas hoje. A amostra guardada continua disponível; tente a nova amanhã.",
+        DEMO_LIMITE_IP: "Muitas mini-missões novas desta rede hoje. A amostra guardada continua disponível; tente a nova amanhã.",
+        DEMO_GERANDO: "Esta amostra está sendo preparada agora. Aguarde um instante e tente de novo.",
+      };
+      setAvisoDemo(avisos[codigo] || "Não consegui preparar a demonstração agora. Tente novamente em alguns instantes — nada foi consumido.");
+      setEtapa("escolha");
     }
   };
 
@@ -764,11 +764,10 @@ export default function DemoPage() {
           display: "flex",
           flexDirection: "column",
           alignItems: "center",
-          justifyContent: "center",
-          padding: "24px 20px",
+          justifyContent: "flex-start",
+          padding: "24px 20px 40px",
           fontFamily: "'Nunito', sans-serif",
           position: "relative",
-          overflow: "hidden",
         }}
       >
         <div
@@ -847,7 +846,7 @@ export default function DemoPage() {
               }}
             >
               Escolha série, bimestre e disciplina.
-              <br />A IA cria uma mini-missão no nível da sua turma, para você testar de verdade.
+              <br />Faça a amostra guardada sem cadastro — ou peça uma mini-missão nova, gerada só para você.
             </p>
           </div>
 
@@ -1040,7 +1039,7 @@ export default function DemoPage() {
             )}
 
             <button
-              onClick={handleGerar}
+              onClick={() => handleGerar("amostra")}
               disabled={!disciplinaSel}
               style={{
                 width: "100%",
@@ -1062,9 +1061,86 @@ export default function DemoPage() {
               }}
             >
               {disciplinaSel
-                ? `Iniciar Missão de ${DISCIPLINAS.find((d) => d.id === disciplinaSel)?.label} →`
+                ? `Fazer a amostra de ${DISCIPLINAS.find((d) => d.id === disciplinaSel)?.label} →`
                 : "Selecione uma disciplina"}
             </button>
+            <p style={{ fontSize: "0.78rem", color: c.textoSub, lineHeight: 1.5, margin: "10px 0 0", textAlign: "center" }}>
+              Amostra guardada da série, do bimestre e da disciplina escolhidos. Sem cadastro e sem e-mail.
+            </p>
+
+            <div style={{ borderTop: `2px solid ${c.borda}`, marginTop: 18, paddingTop: 18 }}>
+              <button
+                type="button"
+                onClick={() => setMostrarEmail((v) => !v)}
+                aria-expanded={mostrarEmail}
+                style={{
+                  width: "100%", minHeight: 52, padding: "13px 14px", borderRadius: 14,
+                  border: "2px solid #00D4AA", background: "transparent", color: c.texto,
+                  fontWeight: 900, fontSize: "0.95rem", cursor: "pointer",
+                  fontFamily: "'Nunito', sans-serif", lineHeight: 1.4,
+                }}
+              >
+                ✨ Quero uma mini-missão nova, gerada só para mim
+              </button>
+              {mostrarEmail && (
+                <div style={{ marginTop: 14 }}>
+                  <p style={{ fontSize: "0.85rem", color: c.textoSub, lineHeight: 1.55, margin: "0 0 12px" }}>
+                    Deixe o e-mail do responsável e a IA gera uma mini-missão nova
+                    na hora, na série, no bimestre e na disciplina escolhidos.
+                    É <strong style={{ color: c.texto }}>1 mini-missão nova por e-mail</strong>.
+                  </p>
+                  <label htmlFor="email-demo" style={{ display: "block", fontSize: "0.82rem", fontWeight: 800, color: c.texto, margin: "0 0 6px" }}>
+                    Seu e-mail
+                  </label>
+                  <input
+                    id="email-demo"
+                    type="email"
+                    autoComplete="email"
+                    inputMode="email"
+                    value={emailInteressado}
+                    onChange={(ev) => setEmailInteressado(ev.target.value)}
+                    placeholder="responsavel@exemplo.com.br"
+                    style={{
+                      width: "100%", minHeight: 52, boxSizing: "border-box",
+                      padding: "12px 14px", borderRadius: 14,
+                      border: `2px solid ${c.borda}`, background: c.card2,
+                      color: c.texto, fontSize: "1rem", fontFamily: "'Nunito', sans-serif",
+                      outline: "none", marginBottom: 12,
+                    }}
+                  />
+                  <label style={{ display: "flex", gap: 10, alignItems: "flex-start", cursor: "pointer", marginBottom: 14 }}>
+                    <input
+                      type="checkbox"
+                      checked={consentimentoNovidades}
+                      onChange={(ev) => setConsentimentoNovidades(ev.target.checked)}
+                      style={{ width: 22, height: 22, flexShrink: 0, marginTop: 1, accentColor: "#00D4AA" }}
+                    />
+                    <span style={{ fontSize: "0.85rem", color: c.texto, lineHeight: 1.55 }}>
+                      Ao deixar meu e-mail, aceito receber novidades do EduPlay.
+                      Ele fica guardado na lista de interessados.
+                    </span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => handleGerar("nova_email")}
+                    disabled={!disciplinaSel || !emailInteressado.trim() || !consentimentoNovidades}
+                    style={{
+                      width: "100%", minHeight: 52, padding: "14px", borderRadius: 14, border: "none",
+                      background: !disciplinaSel || !emailInteressado.trim() || !consentimentoNovidades
+                        ? c.borda : "linear-gradient(135deg, #6B5B95, #0099FF)",
+                      color: !disciplinaSel || !emailInteressado.trim() || !consentimentoNovidades ? c.textoSub : "#fff",
+                      fontWeight: 900, fontSize: "0.98rem",
+                      cursor: !disciplinaSel || !emailInteressado.trim() || !consentimentoNovidades ? "not-allowed" : "pointer",
+                      fontFamily: "'Nunito', sans-serif", lineHeight: 1.4,
+                    }}
+                  >
+                    {!disciplinaSel
+                      ? "Escolha a disciplina para gerar"
+                      : "Gerar minha mini-missão nova →"}
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
 
           <p
@@ -1077,9 +1153,9 @@ export default function DemoPage() {
           >
             📖 Leitura · 🎯 Quiz · 🕵️ Atividade · ✍️ Explique falando ou escrevendo · 🎬 Vídeos do tema
             <br />
-            🎯 1 mini-missão gratuita · Sem cadastro necessário
+            🎯 Amostra guardada sem cadastro · Mini-missão nova com e-mail
             <br />
-            A criação pela IA pode levar até 1 minuto.
+            Quando uma mini-missão é gerada, pode levar até 1 minuto.
           </p>
         </div>
 
@@ -1108,7 +1184,7 @@ export default function DemoPage() {
       >
         <EsperaMissao
           c={c}
-          subtitulo="A IA está criando sua missão do zero: isso pode levar até 1 minuto. Não feche esta tela — sua missão aparece aqui assim que ficar pronta."
+          subtitulo="Preparando sua mini-missão: se ela precisar ser gerada agora, pode levar até 1 minuto. Não feche esta tela."
         />
       </div>
     );
@@ -1557,6 +1633,27 @@ export default function DemoPage() {
               Começar os 5 dias grátis →
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMissao(null);
+              setResultado(null);
+              setNotasDemo({ quiz: null, atividade: null });
+              setNotaExplique(null);
+              setAvisoDemo("");
+              setEtapa("escolha");
+              window.scrollTo({ top: 0 });
+            }}
+            style={{
+              width: "100%", minHeight: 52, padding: "13px 14px", borderRadius: 14,
+              border: `2px solid ${c.borda}`, background: "transparent", color: c.texto,
+              fontWeight: 900, fontSize: "0.95rem", cursor: "pointer",
+              fontFamily: "'Nunito', sans-serif", lineHeight: 1.4,
+            }}
+          >
+            🔁 Fazer outra amostra guardada
+          </button>
 
           {/* Enviar o resultado para quem pode liberar a versão completa */}
           <EnviarResponsavel c={c} mensagem={mensagemResponsavel} />

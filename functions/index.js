@@ -11,7 +11,8 @@ const {
 } = require('./pagamentos')
 const { normQuiz, validarQuiz, problemaDoExtra, revisarMissaoIA } = require('./validador')
 const { ordenarVideosPorSerie } = require('./videos')
-const { MAX_TOKENS_DEMO, montarPromptDemo, problemaDaMissaoDemo } = require('./demo')
+const { MAX_TOKENS_DEMO, montarPromptDemo, problemaDaMissaoDemo, chaveAmostraDemo } = require('./demo')
+const { validarEmailDemo, estruturaVerificacaoEmailFutura } = require('./emailDemo')
 const { ehAdminToken, montarItemFila, itemParaTela } = require('./revisao')
 const { exigirAppCheck } = require('./appcheck')
 const { estadoDescanso, ehFeriadoNacionalISO, ehSextaSP, hojeISO_SP, segundaDaSemanaISO, proximaSegundaISO } = require('./calendario')
@@ -526,58 +527,36 @@ function hashIpDemo(request) {
   return crypto.createHash('sha256').update(String(bruto)).digest('hex').slice(0, 32)
 }
 
-// Demo: reserva a demo única do uid, uma vaga do teto global e uma do
-// teto por IP na MESMA transação — teto cheio não queima a demo de quem
-// chegou, e demo já usada não consome vaga (anti-DoS do contador).
-// É reserva, não consumo definitivo: se a IA falhar, liberarReservaDemo
-// devolve tudo e a pessoa não perde a demonstração sem receber missão.
-async function reivindicarDemo(uid, ipHash) {
-  const demoRef = db.collection('demos').doc(uid)
-  const tetoRef = db.collection('limitesGlobais').doc(`demo_${hojeSP()}`)
-  const ipRef = ipHash ? db.collection('rateLimits').doc(`demoIp_${ipHash}_${hojeSP()}`) : null
-  const reservaId = crypto.randomUUID()
+// Geração de demonstração consome uma vaga do teto global e uma do teto
+// por rede na MESMA transação. Amostra guardada não passa por aqui: só a
+// primeira geração de uma combinação e a mini-missão nova com e-mail
+// gastam IA. Se a geração falhar, liberarGeracaoDemo devolve as vagas.
+async function reivindicarGeracaoDemo(ipHash) {
+  const dia = hojeSP()
+  const tetoRef = db.collection('limitesGlobais').doc(`demo_${dia}`)
+  const ipRef = ipHash ? db.collection('rateLimits').doc(`demoIp_${ipHash}_${dia}`) : null
   return db.runTransaction(async (tx) => {
-    const refs = ipRef ? [demoRef, tetoRef, ipRef] : [demoRef, tetoRef]
-    const [demoSnap, tetoSnap, ipSnap] = await Promise.all(refs.map((ref) => tx.get(ref)))
-    const demoAtual = demoSnap.exists ? demoSnap.data() : null
-    // Reserva abandonada (função morreu no meio) expira em 10 min e pode
-    // ser retomada; demo concluída ou legada continua bloqueando.
-    const reservadaEm = demoAtual?.reservadaEm?.toDate
-      ? demoAtual.reservadaEm.toDate().getTime() : 0
-    const reservaAbandonada = demoAtual?.usada === true &&
-      demoAtual.concluida === false && demoAtual.reservaId &&
-      reservadaEm > 0 && Date.now() - reservadaEm > 10 * 60 * 1000
-    if (demoAtual?.usada === true && !reservaAbandonada) return { status: 'ja_usada' }
-    // Retomada no mesmo dia já consumiu as vagas dos tetos: não conta de novo.
-    const jaContouHoje = reservaAbandonada && demoAtual.reservaDia === hojeSP()
+    const refs = ipRef ? [tetoRef, ipRef] : [tetoRef]
+    const [tetoSnap, ipSnap] = await Promise.all(refs.map((ref) => tx.get(ref)))
     const total = tetoSnap.exists ? (Number(tetoSnap.data().total) || 0) : 0
-    if (!jaContouHoje && total >= TETO_DEMO_DIA) return { status: 'teto_global' }
+    if (total >= TETO_DEMO_DIA) return { status: 'teto_global', dia }
     const totalIp = ipSnap?.exists ? (Number(ipSnap.data().total) || 0) : 0
-    if (!jaContouHoje && ipRef && totalIp >= TETO_DEMO_IP_DIA) return { status: 'teto_ip' }
+    if (ipRef && totalIp >= TETO_DEMO_IP_DIA) return { status: 'teto_ip', dia }
     const agora = admin.firestore.FieldValue.serverTimestamp()
-    if (!jaContouHoje) {
-      tx.set(tetoRef, { total: total + 1, atualizadoEm: agora }, { merge: true })
-      if (ipRef) tx.set(ipRef, { total: totalIp + 1, atualizadoEm: agora }, { merge: true })
-    }
-    tx.set(demoRef, {
-      usada: true, concluida: false, reservaId, reservaDia: hojeSP(),
-      reservadaEm: agora, usadaEm: agora,
-    }, { merge: true })
-    return { status: 'ok', reservaId }
+    tx.set(tetoRef, { total: total + 1, atualizadoEm: agora }, { merge: true })
+    if (ipRef) tx.set(ipRef, { total: totalIp + 1, atualizadoEm: agora }, { merge: true })
+    return { status: 'ok', dia }
   })
 }
 
-async function liberarReservaDemo(uid, reservaId, ipHash) {
-  if (!reservaId) return
-  const demoRef = db.collection('demos').doc(uid)
-  const tetoRef = db.collection('limitesGlobais').doc(`demo_${hojeSP()}`)
-  const ipRef = ipHash ? db.collection('rateLimits').doc(`demoIp_${ipHash}_${hojeSP()}`) : null
+async function liberarGeracaoDemo(ipHash, dia) {
+  if (!dia) return
+  const tetoRef = db.collection('limitesGlobais').doc(`demo_${dia}`)
+  const ipRef = ipHash ? db.collection('rateLimits').doc(`demoIp_${ipHash}_${dia}`) : null
   try {
     await db.runTransaction(async (tx) => {
-      const refs = ipRef ? [demoRef, tetoRef, ipRef] : [demoRef, tetoRef]
-      const [demoSnap, tetoSnap, ipSnap] = await Promise.all(refs.map((ref) => tx.get(ref)))
-      const demo = demoSnap.exists ? demoSnap.data() : null
-      if (!demo || demo.reservaId !== reservaId || demo.concluida === true) return
+      const refs = ipRef ? [tetoRef, ipRef] : [tetoRef]
+      const [tetoSnap, ipSnap] = await Promise.all(refs.map((ref) => tx.get(ref)))
       const agora = admin.firestore.FieldValue.serverTimestamp()
       const total = tetoSnap.exists ? (Number(tetoSnap.data().total) || 0) : 0
       tx.set(tetoRef, { total: Math.max(0, total - 1), atualizadoEm: agora }, { merge: true })
@@ -585,14 +564,152 @@ async function liberarReservaDemo(uid, reservaId, ipHash) {
         const totalIp = ipSnap?.exists ? (Number(ipSnap.data().total) || 0) : 0
         tx.set(ipRef, { total: Math.max(0, totalIp - 1), atualizadoEm: agora }, { merge: true })
       }
-      tx.set(demoRef, {
-        usada: false, concluida: false,
+    })
+  } catch (err) {
+    console.warn('[demo] nao conseguiu liberar vagas apos falha:', err.message)
+  }
+}
+
+const amostraDemoRef = ({ serie, bimestre, disciplina }) =>
+  db.collection('amostrasDemo').doc(chaveAmostraDemo({ serie, bimestre, disciplina }))
+
+function missaoGuardadaValida(dados) {
+  return dados?.missao && !problemaDaMissaoDemo(dados.missao) ? dados.missao : null
+}
+
+// Reserva a primeira geração de uma combinação. Sem isto, duas pessoas
+// pedindo a mesma amostra nova ao mesmo tempo pagariam duas gerações.
+async function reivindicarAmostraDemo(combinacao) {
+  const ref = amostraDemoRef(combinacao)
+  const reservaId = crypto.randomUUID()
+  const resultado = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref)
+    const dados = snap.exists ? snap.data() : null
+    const guardada = missaoGuardadaValida(dados)
+    if (guardada) return { status: 'guardada', missao: guardada }
+    if (Number(dados?.gerandoAte || 0) > Date.now()) return { status: 'gerando' }
+    tx.set(ref, {
+      ...combinacao,
+      gerandoAte: Date.now() + 3 * 60 * 1000,
+      reservaId,
+      atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true })
+    return { status: 'ok', reservaId }
+  })
+  return { ...resultado, ref }
+}
+
+async function liberarAmostraDemo(ref, reservaId) {
+  try {
+    await db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref)
+      if (!snap.exists || snap.data().reservaId !== reservaId) return
+      tx.set(ref, {
+        gerandoAte: admin.firestore.FieldValue.delete(),
         reservaId: admin.firestore.FieldValue.delete(),
-        liberadaEm: agora,
+        atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
       }, { merge: true })
     })
   } catch (err) {
-    console.warn('[demo] nao conseguiu liberar reserva apos falha:', err.message)
+    console.warn('[demo] nao conseguiu liberar amostra apos falha:', err.message)
+  }
+}
+
+async function aguardarAmostraDemo(combinacao) {
+  const ref = amostraDemoRef(combinacao)
+  for (let i = 0; i < 12; i++) {
+    await new Promise(resolve => setTimeout(resolve, 2000))
+    const snap = await ref.get()
+    const dados = snap.exists ? snap.data() : null
+    const guardada = missaoGuardadaValida(dados)
+    if (guardada) return guardada
+    if (Number(dados?.gerandoAte || 0) <= Date.now()) return null
+  }
+  return null
+}
+
+// Mini-missão nova: 1 por e-mail, para sempre. A reserva é atômica para
+// pedidos simultâneos com o mesmo endereço não gerarem duas missões. Se
+// a IA falhar, a reserva é liberada e a pessoa pode tentar de novo; o
+// contato consentido continua na lista de interessados.
+async function reivindicarDemoEmail(validacao, combinacao) {
+  const ref = db.collection('interessadosDemo').doc(validacao.hash)
+  const reservaId = crypto.randomUUID()
+  const resultado = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref)
+    const atual = snap.exists ? snap.data() : null
+    if (atual?.demoGeradaEm || atual?.status === 'concluido') return { status: 'ja_usado' }
+    if (atual?.status === 'reservado' && Number(atual.reservaExpiraEm || 0) > Date.now()) {
+      return { status: 'ja_usado' }
+    }
+    const agora = admin.firestore.FieldValue.serverTimestamp()
+    tx.set(ref, {
+      email: validacao.email,
+      emailCanonico: validacao.emailCanonico,
+      origem: 'demo',
+      ...combinacao,
+      consentimentoNovidades: true,
+      consentimentoTextoVersao: 'demo-email-2026-12-23',
+      consentidoEm: agora,
+      status: 'reservado',
+      reservaId,
+      reservaExpiraEm: Date.now() + 3 * 60 * 1000,
+      // Código por e-mail entra quando o envio for ligado; por enquanto
+      // só a estrutura fica preparada, sem gerar nem enviar código.
+      verificacaoEmail: atual?.verificacaoEmail || estruturaVerificacaoEmailFutura(),
+      criadoEm: atual?.criadoEm || agora,
+      atualizadoEm: agora,
+    }, { merge: true })
+    return { status: 'ok', reservaId }
+  })
+  return { ...resultado, ref }
+}
+
+async function liberarDemoEmail(ref, reservaId) {
+  try {
+    await db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref)
+      if (!snap.exists || snap.data().reservaId !== reservaId || snap.data().demoGeradaEm) return
+      tx.set(ref, {
+        status: 'liberado',
+        reservaId: admin.firestore.FieldValue.delete(),
+        reservaExpiraEm: admin.firestore.FieldValue.delete(),
+        atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true })
+    })
+  } catch (err) {
+    console.warn('[demo] nao conseguiu liberar e-mail apos falha:', err.message)
+  }
+}
+
+// Marca neste login que uma demonstração foi entregue. É esta marca que
+// libera a avaliação da explicação e os vídeos da amostra, com a série e
+// o bimestre guardados no servidor.
+async function registrarDemoEntregue(uid, { disciplina, serie, bimestre, missao, origemDemo }) {
+  await db.collection('demos').doc(uid).set({
+    usada: true,
+    concluida: true,
+    disciplina: NOMES.disciplina[disciplina] || disciplina,
+    disciplinaId: disciplina,
+    serie,
+    bimestre,
+    assunto: missao.titulo || NOMES.disciplina[disciplina],
+    origemDemo,
+    timestamp: new Date().toISOString(),
+    ultimaDemoEm: admin.firestore.FieldValue.serverTimestamp(),
+  }, { merge: true })
+}
+
+function respostaDemo({ missao, disciplina, serie, bimestre, temaSanitizado, origemDemo }) {
+  return {
+    ok: true,
+    origemDemo,
+    missao: {
+      ...missao,
+      id: `demo_${disciplina}_${serie}_${Date.now()}`,
+      disciplina, serie, bimestre, tema: temaSanitizado,
+      geradaPorIA: true, desbloqueada: true, criadaEm: new Date().toISOString(),
+    },
   }
 }
 
@@ -655,12 +772,11 @@ async function gerarMissaoDemo({ disciplina, serie, bimestre, temaSanitizado }) 
 }
 
 // Trava das funções da amostra (avaliar explicação, vídeos): só quem já
-// consumiu a demonstração neste login pode usar, e com limites diários
-// pequenos por login. Sem isso, avaliarExplicacao/buscarVideoAula virariam
-// IA gratuita para qualquer conta anônima descartável. Criar um login
-// novo não basta: é preciso consumir uma demo nova, que já tem os tetos
-// de 1 por login, 5/IP/dia e 100/dia. A série/bimestre guardados na
-// reserva mandam (o navegador não escolhe outra faixa depois).
+// recebeu uma demonstração neste login pode usar, e com limites diários
+// pequenos por login e por rede. A amostra guardada pode ser refeita sem
+// gerar missão nova, mas avaliação e busca de vídeo continuam limitadas.
+// A série/bimestre guardados na entrega mandam (o navegador não escolhe
+// outra faixa depois).
 async function exigirDemoConsumida(uid) {
   const snap = await db.collection('demos').doc(uid).get()
   const demo = snap.exists ? snap.data() : null
@@ -755,9 +871,9 @@ exports.gerarMissao = onCall(
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso Negado: Agente não identificado.')
 
     let { disciplina, tema } = request.data || {}
-    const { serie, bimestre, contextoTemporal, isDemo, titulosJaGerados, codigoAcesso, tipo } = request.data || {}
+    const { serie, bimestre, contextoTemporal, isDemo, demoModo, emailInteressado, consentimentoNovidades, titulosJaGerados, codigoAcesso, tipo } = request.data || {}
     // Valida ANTES de consumir demo/rate limit: entrada inválida não
-    // pode queimar a demo única nem vagas dos tetos.
+    // pode queimar vagas dos tetos nem a demonstração com e-mail.
     if (!DISCIPLINAS_PERMITIDAS.includes(disciplina)) throw new HttpsError('invalid-argument', 'Disciplina inválida.')
     if (!SERIES_PERMITIDAS.includes(serie))           throw new HttpsError('invalid-argument', 'Série inválida.')
     if (!BIMESTRES_PERMITIDOS.includes(bimestre))     throw new HttpsError('invalid-argument', 'Bimestre inválido.')
@@ -769,36 +885,99 @@ exports.gerarMissao = onCall(
 
     const uidMissao = request.auth.uid
     if (isDemo === true) {
-      // Demo única + tetos global e por IP, atômicos (ver reivindicarDemo).
+      const combinacao = { disciplina, serie, bimestre }
       const ipHash = hashIpDemo(request)
-      const resultadoDemo = await reivindicarDemo(uidMissao, ipHash)
-      if (resultadoDemo.status === 'ja_usada') throw new HttpsError('already-exists', 'Demo já utilizada.')
-      if (resultadoDemo.status === 'teto_global') throw new HttpsError('resource-exhausted', 'DEMO_LIMITE_DIARIO')
-      if (resultadoDemo.status === 'teto_ip') throw new HttpsError('resource-exhausted', 'DEMO_LIMITE_IP')
+      const modo = demoModo === 'nova_email' ? 'nova_email' : 'amostra'
+
+      // Amostra guardada: mesma combinação para todo mundo, sem e-mail e
+      // sem nova geração. Só a primeira vez de cada combinação gera (e
+      // guarda), respeitando os tetos global e por rede.
+      if (modo === 'amostra') {
+        let reivindicacao = await reivindicarAmostraDemo(combinacao)
+        if (reivindicacao.status === 'gerando') {
+          const aguardada = await aguardarAmostraDemo(combinacao)
+          if (aguardada) {
+            await registrarDemoEntregue(uidMissao, { ...combinacao, missao: aguardada, origemDemo: 'amostra_guardada' })
+            return respostaDemo({ missao: aguardada, ...combinacao, temaSanitizado, origemDemo: 'amostra_guardada' })
+          }
+          reivindicacao = await reivindicarAmostraDemo(combinacao)
+          if (reivindicacao.status === 'guardada') {
+            await registrarDemoEntregue(uidMissao, { ...combinacao, missao: reivindicacao.missao, origemDemo: 'amostra_guardada' })
+            return respostaDemo({ missao: reivindicacao.missao, ...combinacao, temaSanitizado, origemDemo: 'amostra_guardada' })
+          }
+          if (reivindicacao.status !== 'ok') {
+            throw new HttpsError('resource-exhausted', 'DEMO_GERANDO')
+          }
+        }
+        if (reivindicacao.status === 'guardada') {
+          await registrarDemoEntregue(uidMissao, { ...combinacao, missao: reivindicacao.missao, origemDemo: 'amostra_guardada' })
+          return respostaDemo({ missao: reivindicacao.missao, ...combinacao, temaSanitizado, origemDemo: 'amostra_guardada' })
+        }
+
+        const vagas = await reivindicarGeracaoDemo(ipHash)
+        if (vagas.status !== 'ok') {
+          await liberarAmostraDemo(reivindicacao.ref, reivindicacao.reservaId)
+          throw new HttpsError('resource-exhausted', vagas.status === 'teto_ip' ? 'DEMO_LIMITE_IP' : 'DEMO_LIMITE_DIARIO')
+        }
+        try {
+          const missaoDemo = await gerarMissaoDemo({ disciplina, serie, bimestre, temaSanitizado })
+          await reivindicacao.ref.set({
+            ...combinacao,
+            missao: missaoDemo,
+            gerandoAte: admin.firestore.FieldValue.delete(),
+            reservaId: admin.firestore.FieldValue.delete(),
+            geradaEm: admin.firestore.FieldValue.serverTimestamp(),
+            atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+          }, { merge: true })
+          await registrarDemoEntregue(uidMissao, { ...combinacao, missao: missaoDemo, origemDemo: 'amostra_guardada' })
+          return respostaDemo({ missao: missaoDemo, ...combinacao, temaSanitizado, origemDemo: 'amostra_guardada' })
+        } catch (err) {
+          await liberarAmostraDemo(reivindicacao.ref, reivindicacao.reservaId)
+          await liberarGeracaoDemo(ipHash, vagas.dia)
+          throw err
+        }
+      }
+
+      // Mini-missão nova, gerada só para esta pessoa: exige e-mail válido
+      // e consentimento. É 1 por e-mail, para sempre; os tetos por rede e
+      // do site continuam valendo.
+      if (consentimentoNovidades !== true) {
+        throw new HttpsError('invalid-argument', 'EMAIL_SEM_CONSENTIMENTO')
+      }
+      let validacao
+      try {
+        validacao = await validarEmailDemo(emailInteressado)
+      } catch (err) {
+        if (err?.code === 'EMAIL_DNS_INDISPONIVEL') {
+          throw new HttpsError('unavailable', 'EMAIL_DNS_INDISPONIVEL')
+        }
+        throw err
+      }
+      if (!validacao.ok) throw new HttpsError('invalid-argument', validacao.codigo)
+
+      const reservaEmail = await reivindicarDemoEmail(validacao, combinacao)
+      if (reservaEmail.status === 'ja_usado') {
+        throw new HttpsError('already-exists', 'EMAIL_JA_USADO')
+      }
+      const vagas = await reivindicarGeracaoDemo(ipHash)
+      if (vagas.status !== 'ok') {
+        await liberarDemoEmail(reservaEmail.ref, reservaEmail.reservaId)
+        throw new HttpsError('resource-exhausted', vagas.status === 'teto_ip' ? 'DEMO_LIMITE_IP' : 'DEMO_LIMITE_DIARIO')
+      }
       try {
         const missaoDemo = await gerarMissaoDemo({ disciplina, serie, bimestre, temaSanitizado })
-        await db.collection('demos').doc(uidMissao).set({
-          usada: true, concluida: true,
+        await registrarDemoEntregue(uidMissao, { ...combinacao, missao: missaoDemo, origemDemo: 'nova_email' })
+        await reservaEmail.ref.set({
+          status: 'concluido',
+          demoGeradaEm: admin.firestore.FieldValue.serverTimestamp(),
           reservaId: admin.firestore.FieldValue.delete(),
-          disciplina: NOMES.disciplina[disciplina] || disciplina,
-          // Série/bimestre da amostra: mandam na avaliação da explicação
-          // e no filtro de vídeos da demo (o navegador não troca a faixa).
-          disciplinaId: disciplina, serie, bimestre,
-          assunto: missaoDemo.titulo || NOMES.disciplina[disciplina],
-          timestamp: new Date().toISOString(),
+          reservaExpiraEm: admin.firestore.FieldValue.delete(),
+          atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
         }, { merge: true })
-        return {
-          ok: true,
-          missao: {
-            ...missaoDemo,
-            id: `demo_${disciplina}_${serie}_${Date.now()}`,
-            disciplina, serie, bimestre, tema: temaSanitizado,
-            geradaPorIA: true, desbloqueada: true, criadaEm: new Date().toISOString(),
-          },
-        }
+        return respostaDemo({ missao: missaoDemo, ...combinacao, temaSanitizado, origemDemo: 'nova_email' })
       } catch (err) {
-        // Sem missão entregue, sem demo queimada.
-        await liberarReservaDemo(uidMissao, resultadoDemo.reservaId, ipHash)
+        await liberarDemoEmail(reservaEmail.ref, reservaEmail.reservaId)
+        await liberarGeracaoDemo(ipHash, vagas.dia)
         throw err
       }
     } else {
@@ -1252,6 +1431,8 @@ exports.avaliarExplicacaoDemo = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secr
     if (typeof resposta !== 'string' || !resposta.trim()) throw new HttpsError('invalid-argument', 'Resposta vazia.')
     const demo = await exigirDemoConsumida(request.auth.uid)
     await consumirRateLimit('avaliarExplicacaoDemo', request.auth.uid, 4)
+    const ipHash = hashIpDemo(request)
+    if (ipHash) await consumirRateLimit('avaliarExplicacaoDemoIp', ipHash, 12)
     return avaliarExplicacaoIA({ pergunta, pontosChave, resumo, resposta, serie: demo.serie })
   }
 )
@@ -1360,7 +1541,11 @@ exports.buscarVideoAulaDemo = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secret
     return buscarVideosTema({
       busca,
       serieEfetiva: SERIES_PERMITIDAS.includes(demo.serie) ? demo.serie : null,
-      consumirLimite: () => consumirRateLimit('buscarVideoAulaDemo', request.auth.uid, 5),
+      consumirLimite: async () => {
+        await consumirRateLimit('buscarVideoAulaDemo', request.auth.uid, 5)
+        const ipHash = hashIpDemo(request)
+        if (ipHash) await consumirRateLimit('buscarVideoAulaDemoIp', ipHash, 15)
+      },
     })
   }
 )
@@ -2812,6 +2997,40 @@ exports.marcarRevisaoConcluida = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, reg
         }, { merge: true }).catch(() => {})
     }
     return { ok: true }
+  }
+)
+
+// Lista de interessados da demonstração — só o admin. E-mails ficam numa
+// coleção negada ao cliente; esta função é a única porta de leitura.
+exports.listarInteressadosDemo = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
+  async (request) => {
+    exigirAdmin(request)
+    const limitePedido = Number(request.data?.limite)
+    const limite = Number.isFinite(limitePedido)
+      ? Math.max(1, Math.min(5000, Math.floor(limitePedido))) : 500
+    const [snap, contagem] = await Promise.all([
+      db.collection('interessadosDemo').orderBy('criadoEm', 'desc').limit(limite).get(),
+      db.collection('interessadosDemo').count().get(),
+    ])
+    const dataISO = (v) => v?.toDate ? v.toDate().toISOString() : null
+    const interessados = snap.docs.map(d => {
+      const dados = d.data()
+      return {
+        id: d.id,
+        email: dados.email || '',
+        origem: dados.origem || 'demo',
+        disciplina: dados.disciplina || '',
+        serie: dados.serie || '',
+        bimestre: dados.bimestre || '',
+        status: dados.status || '',
+        consentimentoNovidades: dados.consentimentoNovidades === true,
+        verificacaoStatus: dados.verificacaoEmail?.status || 'nao_iniciada',
+        criadoEm: dataISO(dados.criadoEm),
+        consentidoEm: dataISO(dados.consentidoEm),
+        demoGeradaEm: dataISO(dados.demoGeradaEm),
+      }
+    }).sort((a, b) => String(b.criadoEm || '').localeCompare(String(a.criadoEm || '')))
+    return { ok: true, interessados, total: contagem.data().count }
   }
 )
 
