@@ -111,7 +111,7 @@ export default function HomePage({ playerName }) {
   };
 
   const codigoAcesso = localStorage.getItem("eduplay_codigo_acesso");
-  const nomeExibido = playerName?.split(" ")[0] || "Agente";
+  const nomeExibido = (typeof playerName === "string" ? playerName : "").split(" ")[0] || "Agente";
 
   // ── Carrega dados do Firestore ──
   useEffect(() => {
@@ -145,7 +145,7 @@ export default function HomePage({ playerName }) {
         try {
           // Premio agora e lido direto do doc da crianca (espelhado pelo painel do pai)
           const criancaFB = await getCrianca(codigoAcesso);
-          if (criancaFB && criancaFB.premio && criancaFB.premio.length > 0) {
+          if (criancaFB && typeof criancaFB.premio === "string" && criancaFB.premio.length > 0) {
             setPremioConfig({
               texto: criancaFB.premio.includes("|") ? criancaFB.premio.split("|")[1] : criancaFB.premio,
               imagemUrl: criancaFB.premioImagemUrl || null,
@@ -156,13 +156,13 @@ export default function HomePage({ playerName }) {
           console.warn("Aviso: leitura do prêmio indisponível.", errSeguranca.message);
         }
         setProgresso(progressoFB);
-        setDiasSemana(obterDiasSemana(progressoFB?.diasAtivos || []));
+        setDiasSemana(obterDiasSemana(Array.isArray(progressoFB?.diasAtivos) ? progressoFB.diasAtivos : []));
       } catch (err) {
         console.error("Erro ao carregar HomePage:", err);
         try {
           const prog = await getProgresso(codigoAcesso);
           setProgresso(prog);
-          setDiasSemana(obterDiasSemana(prog?.diasAtivos || []));
+          setDiasSemana(obterDiasSemana(Array.isArray(prog?.diasAtivos) ? prog.diasAtivos : []));
         } catch {
           /* silencia */
         }
@@ -210,7 +210,7 @@ export default function HomePage({ playerName }) {
   const restamHoje = fimDeSemana ? 0 : missoesPendentesResto.length;
   // Dias anteriores da semana que ficaram com missão pendente (aparecem com ☆ na faixa da semana)
   const diasIncompletos = diasSemana
-    .filter((d) => !d.hoje && statusDiaSP(missoes, d.iso, progresso?.diasAtivos || []) === "incompleto")
+    .filter((d) => !d.hoje && statusDiaSP(missoes, d.iso, Array.isArray(progresso?.diasAtivos) ? progresso.diasAtivos : []) === "incompleto")
     .map((d) => d.label);
   // Pendentes de dias anteriores: ficam no topo da lista, com selo "Ficou pendente de ontem"
   const ehAtrasada = (m) => typeof m?.data === "string" && m.data < hojeSPData;
@@ -648,7 +648,7 @@ export default function HomePage({ playerName }) {
           }}
         >
           {diasSemana
-            .map((d) => (statusDiaSP(missoes, d.iso, progresso?.diasAtivos || []) === "incompleto" ? { ...d, feito: false, incompleto: true } : d))
+            .map((d) => (statusDiaSP(missoes, d.iso, Array.isArray(progresso?.diasAtivos) ? progresso.diasAtivos : []) === "incompleto" ? { ...d, feito: false, incompleto: true } : d))
             .map((d) => (
             <div
               key={d.iso}
