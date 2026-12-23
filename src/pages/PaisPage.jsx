@@ -8316,24 +8316,24 @@ export default function PaisPage({ userPai, timer }) {
                 {filho?.pinParentalHash ? " PIN já definido — preencha abaixo só para trocar." : " Para ativar, defina um PIN de 4 números."}
               </p>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
-                <input type="password" inputMode="numeric" maxLength={4} placeholder="PIN (4 números)"
+                <input type="password" inputMode="numeric" maxLength={4} placeholder="Novo PIN" aria-label="Novo PIN de 4 números"
                   value={pinNovo} onChange={(ev) => setPinNovo(ev.target.value.replace(/\D/g, ""))}
-                  style={{ flex: 1, minWidth: 120, padding: "12px", borderRadius: 12, border: `1.5px solid ${c.borda}`, background: c.card2, color: c.texto, fontSize: "1rem", textAlign: "center", letterSpacing: 4 }} />
-                <input type="password" inputMode="numeric" maxLength={4} placeholder="Confirmar PIN"
+                  style={{ flex: "1 1 150px", minWidth: 0, width: "100%", boxSizing: "border-box", padding: "12px 10px", borderRadius: 12, border: `1.5px solid ${c.borda}`, background: c.card2, color: c.texto, fontSize: "1rem", lineHeight: 1.2, textAlign: "center", letterSpacing: 3, textIndent: 3 }} />
+                <input type="password" inputMode="numeric" maxLength={4} placeholder="Confirmar PIN" aria-label="Confirmar PIN de 4 números"
                   value={pinConfirmar} onChange={(ev) => setPinConfirmar(ev.target.value.replace(/\D/g, ""))}
-                  style={{ flex: 1, minWidth: 120, padding: "12px", borderRadius: 12, border: `1.5px solid ${c.borda}`, background: c.card2, color: c.texto, fontSize: "1rem", textAlign: "center", letterSpacing: 4 }} />
+                  style={{ flex: "1 1 150px", minWidth: 0, width: "100%", boxSizing: "border-box", padding: "12px 10px", borderRadius: 12, border: `1.5px solid ${c.borda}`, background: c.card2, color: c.texto, fontSize: "1rem", lineHeight: 1.2, textAlign: "center", letterSpacing: 3, textIndent: 3 }} />
               </div>
               {msgBloqueio && (
                 <p style={{ fontSize: "0.8rem", color: c.texto, margin: "0 0 10px" }}>{msgBloqueio}</p>
               )}
-              <div style={{ display: "flex", gap: 8 }}>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                 <button disabled={salvandoBloqueio} onClick={() => handleSalvarBloqueio(true)}
-                  style={{ flex: 1, padding: "13px", borderRadius: 50, border: "none", background: c.accent, color: "#fff", fontWeight: 900, cursor: "pointer" }}>
+                  style={{ flex: "1 1 180px", minWidth: 0, boxSizing: "border-box", padding: "13px 16px", borderRadius: 50, border: "none", background: c.accent, color: "#fff", fontWeight: 900, lineHeight: 1.2, whiteSpace: "normal", cursor: "pointer" }}>
                   {bloqueioAtivo ? "Salvar bloqueio e PIN" : "Ativar bloqueio"}
                 </button>
                 {bloqueioAtivo && (
                   <button disabled={salvandoBloqueio} onClick={() => handleSalvarBloqueio(false)}
-                    style={{ padding: "13px 18px", borderRadius: 50, border: `1.5px solid ${c.borda}`, background: "transparent", color: c.texto, fontWeight: 800, cursor: "pointer" }}>
+                    style={{ flex: "1 1 120px", minWidth: 0, boxSizing: "border-box", padding: "13px 16px", borderRadius: 50, border: `1.5px solid ${c.borda}`, background: "transparent", color: c.texto, fontWeight: 800, lineHeight: 1.2, whiteSpace: "normal", cursor: "pointer" }}>
                     Desativar
                   </button>
                 )}
