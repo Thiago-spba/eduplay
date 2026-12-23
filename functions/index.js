@@ -1320,7 +1320,7 @@ async function exigirCriancaDoResponsavel(request, codigoAcesso) {
 // do servidor (vínculo do webhook) + campo pendente no responsável.
 // Não altera nenhum campo de plano — plano ativo continua valendo até
 // o webhook confirmar o pagamento novo.
-async function registrarCheckoutPendente({ tipo, id, codigoAcesso, parentId, validadeDias }) {
+async function registrarCheckoutPendente({ tipo, id, codigoAcesso, parentId, validadeDias, periodo = 'mensal' }) {
   const agora = new Date()
   const batch = db.batch()
   batch.set(db.collection('checkoutPendentes').doc(`${tipo}_${id}`), {
@@ -1328,6 +1328,7 @@ async function registrarCheckoutPendente({ tipo, id, codigoAcesso, parentId, val
     // Hash, não o código: o vínculo confere o external_reference sem
     // espalhar a credencial da criança por mais uma coleção.
     codigoHash: hashCodigo(codigoAcesso),
+    periodo,
     parentId,
     criadoEm: admin.firestore.Timestamp.fromDate(agora),
     expiraEm: admin.firestore.Timestamp.fromDate(
@@ -1346,7 +1347,8 @@ exports.criarAssinatura = onCall(
   { secrets: [MP_ACCESS_TOKEN], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
-    const { codigoAcesso, emailResponsavel, nomeResponsavel } = request.data || {}
+    const { codigoAcesso, emailResponsavel, nomeResponsavel, periodo } = request.data || {}
+    const anual = periodo === 'anual'
 
     await exigirCriancaDoResponsavel(request, codigoAcesso)
     await consumirRateLimit('criarAssinatura', request.auth.uid, 5)
@@ -1360,11 +1362,11 @@ exports.criarAssinatura = onCall(
           'Authorization': `Bearer ${MP_ACCESS_TOKEN.value()}`,
         },
         body: JSON.stringify({
-          reason: 'EduPlay — Plano Mensal',
+          reason: anual ? 'EduPlay — Plano Anual' : 'EduPlay — Plano Mensal',
           auto_recurring: {
-            frequency: 1,
+            frequency: anual ? 12 : 1,
             frequency_type: 'months',
-            transaction_amount: 20.00,
+            transaction_amount: anual ? 180.00 : 20.00,
             currency_id: 'BRL',
           },
           back_url: 'https://eduplay.olloapp.com.br/pais',
@@ -1388,7 +1390,7 @@ exports.criarAssinatura = onCall(
       // depois: vínculo válido por 30 dias.
       await registrarCheckoutPendente({
         tipo: 'preapproval', id: data.id, codigoAcesso: codigoAcesso.trim(),
-        parentId: request.auth.uid, validadeDias: 30,
+        parentId: request.auth.uid, validadeDias: 30, periodo: anual ? 'anual' : 'mensal',
       })
 
       return { ok: true, checkoutUrl: data.init_point, preapprovalId: data.id }
@@ -1408,7 +1410,8 @@ exports.criarPagamentoPix = onCall(
   { secrets: [MP_ACCESS_TOKEN], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
-    const { codigoAcesso, emailResponsavel, nomeResponsavel } = request.data || {}
+    const { codigoAcesso, emailResponsavel, nomeResponsavel, periodo } = request.data || {}
+    const anual = periodo === 'anual'
 
     await exigirCriancaDoResponsavel(request, codigoAcesso)
     await consumirRateLimit('criarPagamentoPix', request.auth.uid, 5)
@@ -1425,8 +1428,8 @@ exports.criarPagamentoPix = onCall(
           'X-Idempotency-Key': `pix-${hashCodigo(codigoAcesso.trim()).slice(0, 24)}-${Date.now()}`,
         },
         body: JSON.stringify({
-          transaction_amount: 20.00,
-          description: 'EduPlay — Acesso Mensal',
+          transaction_amount: anual ? 180.00 : 20.00,
+          description: anual ? 'EduPlay — Acesso Anual (365 dias)' : 'EduPlay — Acesso Mensal (30 dias)',
           payment_method_id: 'pix',
           payer: {
             email: emailResponsavel || 'pagador@eduplay.com.br',
@@ -1448,7 +1451,7 @@ exports.criarPagamentoPix = onCall(
       // cobre atraso de webhook). Plano ativo intacto até confirmar.
       await registrarCheckoutPendente({
         tipo: 'pix', id: data.id, codigoAcesso: codigoAcesso.trim(),
-        parentId: request.auth.uid, validadeDias: 7,
+        parentId: request.auth.uid, validadeDias: 7, periodo: anual ? 'anual' : 'mensal',
       })
 
       return {
@@ -2104,13 +2107,15 @@ exports.verificarTrialExpirado = onSchedule(
           continue
         }
 
-        // 2. Pix pago: expira em 30 dias da confirmação.
+        // 2. Pix pago: expira no fim do período comprado
+        // (mensal 30 dias, anual 365 dias).
         if (dados.plano === 'pix' && dados.pixStatus === 'pago') {
           const inicio = dados.assinaturaInicio?.toDate
             ? dados.assinaturaInicio.toDate()
             : new Date(dados.assinaturaInicio)
           if (Number.isNaN(inicio.getTime())) continue
-          const diasRestantes = 30 - Math.floor((agora - inicio) / (24 * 60 * 60 * 1000))
+          const duracao = dados.pixDuracaoDias === 365 ? 365 : 30
+          const diasRestantes = duracao - Math.floor((agora - inicio) / (24 * 60 * 60 * 1000))
           if (diasRestantes <= 0) {
             await gravar({
               assinaturaAtiva: false,

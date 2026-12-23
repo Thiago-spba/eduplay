@@ -1276,7 +1276,7 @@ function CardAssinatura({ c, e, filho, functions, userPai }) {
                 lineHeight: 1.5,
               }}
             >
-              ⚠️ PIX garante 30 dias de acesso. Renove manualmente todo mês.
+              {periodo === "anual" ? "⚠️ PIX anual garante 365 dias de acesso." : "⚠️ PIX mensal garante 30 dias de acesso. Renove manualmente todo mês."}
             </p>
           </p>
           <button
@@ -1580,8 +1580,22 @@ function RelatorioTab({ c, e, filho, getMissoesConcluidas, getProgresso }) {
 
     Promise.all([getMissoesConcluidas(filho.id), getProgresso(filho.id)])
       .then(([s, p]) => {
-        setSessoes(s || []);
+        const lista = s || [];
+        setSessoes(lista);
         setProgresso(p);
+        // Histórico antigo não pode parecer "sem relatório": se nada
+        // caiu nos últimos 30 dias mas há missões anteriores, abre
+        // direto em "Todo histórico".
+        if (lista.length > 0) {
+          const limite = Date.now() - 30 * 24 * 60 * 60 * 1000;
+          const temRecente = lista.some((sessao) => {
+            const d = sessao.criadoEm?.toDate
+              ? sessao.criadoEm.toDate()
+              : new Date(sessao.criadoEm);
+            return d.getTime() >= limite;
+          });
+          if (!temRecente) setPeriodo("todo");
+        }
         setCarregando(false);
       })
       .catch((err) => {
@@ -2212,7 +2226,7 @@ const SUGESTOES_ORIENTACAO = [
   "Como conversar com meu filho sobre a escola sem que ele feche?",
 ];
 
-function OrientacaoTab({ c, e }) {
+function OrientacaoTab({ c, e, filho, getMissoesConcluidas }) {
   const [mensagens, setMensagens] = useState([]);
   const [input, setInput] = useState("");
   const [carregando, setCarregando] = useState(false);
@@ -2229,6 +2243,30 @@ function OrientacaoTab({ c, e }) {
       100,
     );
   };
+
+  const [historico, setHistorico] = useState(null);
+  useEffect(() => {
+    if (!filho?.id || !getMissoesConcluidas) return;
+    getMissoesConcluidas(filho.id)
+      .then((lista) => {
+        const sessoes = lista || [];
+        if (!sessoes.length) { setHistorico({ total: 0 }); return; }
+        const porDisc = {};
+        sessoes.forEach((s) => {
+          if (!porDisc[s.disciplina]) porDisc[s.disciplina] = [];
+          porDisc[s.disciplina].push(s.percentual || 0);
+        });
+        const medias = Object.entries(porDisc).map(([disc, vals]) => ({
+          disc, media: Math.round(vals.reduce((a, b) => a + b, 0) / vals.length), qtd: vals.length,
+        })).sort((a, b) => a.media - b.media);
+        setHistorico({
+          total: sessoes.length,
+          mediaGeral: Math.round(sessoes.reduce((a, s) => a + (s.percentual || 0), 0) / sessoes.length),
+          reforcar: medias[0], forte: medias[medias.length - 1],
+        });
+      })
+      .catch(() => setHistorico(null));
+  }, [filho?.id, getMissoesConcluidas]);
 
   const [restantes, setRestantes] = useState(10);
   const [limiteEsgotado, setLimiteEsgotado] = useState(false);
@@ -2321,6 +2359,21 @@ function OrientacaoTab({ c, e }) {
         animation: "fadeIn 0.3s ease",
       }}
     >
+      {historico && historico.total > 0 && (
+        <div style={{ background: c.card, border: `1.5px solid ${c.borda}`, borderRadius: 16, padding: "14px 16px" }}>
+          <p style={{ margin: "0 0 6px", fontSize: "0.88rem", fontWeight: 800, color: c.texto }}>
+            📚 Histórico de {filho?.nome?.split(" ")[0] || "seu filho"}
+          </p>
+          <p style={{ margin: 0, fontSize: "0.8rem", color: c.textoSub, lineHeight: 1.6 }}>
+            {historico.total} missões concluídas, média geral de {historico.mediaGeral}%.
+            {historico.forte && <> Ponto forte: <strong>{historico.forte.disc}</strong> ({historico.forte.media}%).</>}
+            {historico.reforcar && historico.reforcar.disc !== historico.forte?.disc && (
+              <> Para reforçar em casa: <strong>{historico.reforcar.disc}</strong> ({historico.reforcar.media}%) — peça uma dica abaixo sobre essa matéria.</>
+            )}
+          </p>
+        </div>
+      )}
+
       <div
         style={{
           background: e ? "rgba(245,158,11,0.08)" : "rgba(245,158,11,0.07)",
@@ -3070,6 +3123,7 @@ function OrientacaoTab({ c, e }) {
 }
 function CardAssinaturaCompacto({ c, e, filho, functions, userPai }) {
   const [metodo, setMetodo] = useState("cartao");
+  const [periodo, setPeriodo] = useState("mensal"); // "mensal" R$20 | "anual" R$180
   const [carregando, setCarregando] = useState(false);
   const [pixData, setPixData] = useState(null);
   const [pixCopiado, setPixCopiado] = useState(false);
@@ -3093,6 +3147,7 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai }) {
           codigoAcesso: filho.id,
           emailResponsavel: emailFinal,
           nomeResponsavel: userPai?.displayName || "Responsavel",
+          periodo,
         });
         if (r.data?.qrCode) {
           setPixData(r.data);
@@ -3105,6 +3160,7 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai }) {
           codigoAcesso: filho.id,
           emailResponsavel: emailFinal,
           nomeResponsavel: userPai?.displayName || "Responsavel",
+          periodo,
         });
         if (r.data?.checkoutUrl) {
           window.open(r.data.checkoutUrl, "_blank");
@@ -3157,7 +3213,7 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai }) {
               textTransform: "uppercase",
             }}
           >
-            Plano Mensal
+            {periodo === "anual" ? "Plano Anual" : "Plano Mensal"}
           </p>
           <div style={{ display: "flex", alignItems: "baseline", gap: 3 }}>
             <span style={{ fontSize: "0.9rem", fontWeight: 700, color: verde }}>
@@ -3171,10 +3227,10 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai }) {
                 lineHeight: 1,
               }}
             >
-              20
+              {periodo === "anual" ? 180 : 20}
             </span>
             <span style={{ fontSize: "0.9rem", fontWeight: 700, color: verde }}>
-              /mês
+              {periodo === "anual" ? "/ano" : "/mês"}
             </span>
           </div>
           <p
@@ -3184,7 +3240,7 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai }) {
               margin: "4px 0 0",
             }}
           >
-            Menos que R$1 por dia
+            {periodo === "anual" ? "Equivale a R$ 15/mês — 365 dias de acesso" : "Menos de R$ 1 por dia — 30 dias de acesso"}
           </p>
         </div>
         <div
@@ -3213,6 +3269,29 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai }) {
             ),
           )}
         </div>
+      </div>
+
+      {/* Seletor período: mensal R$ 20 ou anual R$ 180 */}
+      <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
+        {[
+          { id: "mensal", label: "Mensal · R$ 20" },
+          { id: "anual", label: "Anual · R$ 180 (R$ 15/mês)" },
+        ].map((m) => (
+          <button
+            key={m.id}
+            onClick={() => { setPeriodo(m.id); setPixData(null); }}
+            style={{
+              flex: 1, padding: "10px 8px", borderRadius: 10,
+              border: `1.5px solid ${periodo === m.id ? "#5DCAA5" : c.borda}`,
+              background: periodo === m.id ? verdeBg : "transparent",
+              color: periodo === m.id ? "#085041" : c.textoSub,
+              fontSize: "0.8rem", fontWeight: 700, cursor: "pointer",
+              fontFamily: "'Nunito', sans-serif", transition: "all 0.2s",
+            }}
+          >
+            {m.label}
+          </button>
+        ))}
       </div>
 
       {/* Seletor metodo */}
@@ -3388,8 +3467,8 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai }) {
         {carregando
           ? "Aguarde..."
           : metodo === "pix"
-            ? "⚡ Gerar QR Code PIX — R$20"
-            : "🚀 Garantir acesso — R$20/mês"}
+            ? `⚡ Gerar QR Code PIX — R$${periodo === "anual" ? 180 : 20}`
+            : `🚀 Garantir acesso — R$${periodo === "anual" ? "180/ano" : "20/mês"}`}
       </button>
 
       <p
@@ -7325,7 +7404,9 @@ export default function PaisPage({ userPai, timer }) {
             getProgresso={getProgresso}
           />
         )}
-        {secao === "orientacao" && <OrientacaoTab c={c} e={e} />}
+        {secao === "orientacao" && (
+          <OrientacaoTab c={c} e={e} filho={filho} getMissoesConcluidas={getMissoesConcluidas} />
+        )}
 
         {/* Já assinante: mostra o status em vez da oferta (evita assinar duas vezes).
             PIX com 5 dias ou menos volta a mostrar a oferta, para renovar. */}

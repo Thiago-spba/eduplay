@@ -193,3 +193,33 @@ test('segundo preapproval autorizado não troca cartão já ativo', () => {
   assert.equal(d.motivo, 'cartao_ja_ativo')
   assert.equal(d.camposCrianca, undefined)
 })
+
+test('pix anual R$180 libera 365 dias; valor divergente não ativa', () => {
+  const d = decidirPagamento({
+    pagamento: { ...pixAprovado, transaction_amount: 180 },
+    dadosCrianca: {}, idAtualPix: null, vinculado: true, statusProcessado: null, agora: AGORA,
+  })
+  assert.equal(d.acao, 'ativar_pix')
+  assert.equal(d.camposCrianca.pixDuracaoDias, 365)
+  assert.equal(d.camposCrianca.planoPeriodo, 'anual')
+  const errado = decidirPagamento({
+    pagamento: { ...pixAprovado, transaction_amount: 99.9 },
+    dadosCrianca: {}, idAtualPix: null, vinculado: true, statusProcessado: null, agora: AGORA,
+  })
+  assert.equal(errado.motivo, 'valor_moeda_divergente')
+})
+
+test('cartão anual: 180 com frequência 12 meses ativa; frequência errada não', () => {
+  const anual = { ...preapprovalOk, auto_recurring: { frequency: 12, frequency_type: 'months', transaction_amount: 180, currency_id: 'BRL' } }
+  const d = decidirPreapproval({
+    assinatura: anual, dadosCrianca: {}, idAtualPreapproval: null,
+    vinculado: true, statusProcessado: null, agora: AGORA,
+  })
+  assert.equal(d.acao, 'ativar_cartao')
+  assert.equal(d.camposCrianca.planoPeriodo, 'anual')
+  const errado = decidirPreapproval({
+    assinatura: { ...anual, auto_recurring: { ...anual.auto_recurring, frequency: 1 } },
+    dadosCrianca: {}, idAtualPreapproval: null, vinculado: true, statusProcessado: null, agora: AGORA,
+  })
+  assert.equal(errado.motivo, 'valor_moeda_divergente')
+})

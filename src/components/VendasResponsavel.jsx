@@ -119,7 +119,7 @@ export default function VendasResponsavel({ tema, onComecar, onDemo }) {
           <p style={{ margin: "2px 0", fontSize: "2.2rem", fontWeight: 900, color: p.texto, fontFamily: "'Fredoka', sans-serif" }}>
             R$ 20<span style={{ fontSize: "1rem", color: p.sub }}>/mês</span>
           </p>
-          <p style={{ margin: "0 0 10px", fontSize: "0.8rem", color: p.sub }}>Menos de R$ 1 por dia · Cartão ou Pix · Sem fidelidade</p>
+          <p style={{ margin: "0 0 10px", fontSize: "0.8rem", color: p.sub }}>Menos de R$ 1 por dia · Cartão ou Pix · Sem fidelidade<br />Ou plano anual de R$ 180/ano (equivale a R$ 15/mês)</p>
           <div style={{ background: "#FFD70018", border: "1.5px solid #FFD70066", borderRadius: 12, padding: "8px 10px", fontSize: "0.78rem", color: p.texto, lineHeight: 1.5 }}>
             🛡️ <strong>Garantia de 30 dias:</strong> se seu filho fizer as 3
             missões diárias em todos os dias úteis dos primeiros 30 dias após
