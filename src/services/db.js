@@ -291,7 +291,12 @@ export function sequenciaAtual(prog) {
 export function dataConclusaoSP(m) {
   // Aceita Timestamp do Firestore ou data em texto (o painel converte para ISO no listener)
   const f = m?.feitaEm;
-  const dt = f?.toDate ? f.toDate() : f ? new Date(f) : null;
+  let dt = null;
+  try {
+    dt = typeof f?.toDate === "function" ? f.toDate() : f ? new Date(f) : null;
+  } catch {
+    dt = null;
+  }
   return m?.feita && dt && !isNaN(dt) ? fmtDataSP(dt) : null;
 }
 

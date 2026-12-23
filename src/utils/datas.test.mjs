@@ -1,0 +1,22 @@
+import { test } from "node:test";
+import assert from "node:assert";
+import { fmtDataSP, ehFimDeSemanaSP } from "./datas.js";
+
+test("fmtDataSP sem argumento retorna hoje em SP (crash da conta Onze)", () => {
+  // useTimer chama fmtDataSP() para "hoje"; sem padrão lançava TypeError
+  // e a criança caía no ErrorBoundary ao entrar na home.
+  assert.match(fmtDataSP(), /^\d{4}-\d{2}-\d{2}$/);
+  assert.equal(fmtDataSP(), fmtDataSP(new Date()));
+});
+
+test("fmtDataSP formata data dada e tolera data inválida", () => {
+  assert.equal(fmtDataSP(new Date("2026-12-23T15:00:00Z")), "2026-12-23");
+  assert.match(fmtDataSP(new Date("invalida")), /^\d{4}-\d{2}-\d{2}$/);
+  assert.match(fmtDataSP(null), /^\d{4}-\d{2}-\d{2}$/);
+});
+
+test("ehFimDeSemanaSP sem argumento não lança", () => {
+  assert.equal(typeof ehFimDeSemanaSP(), "boolean");
+  assert.equal(ehFimDeSemanaSP(new Date("2026-12-23T15:00:00Z")), false); // quarta
+  assert.equal(ehFimDeSemanaSP(new Date("2026-12-26T15:00:00Z")), true); // sábado
+});

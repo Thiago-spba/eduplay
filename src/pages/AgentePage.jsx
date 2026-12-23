@@ -839,7 +839,7 @@ export default function AgentePage() {
 
         // ── Missões pausadas temporariamente pelo responsável ──
         if (crianca.missoesPausadas === true) {
-          setNomeFilho(crianca.nome || "Agente");
+          setNomeFilho(typeof crianca.nome === "string" && crianca.nome ? crianca.nome : "Agente");
           setPausaMotivo(crianca.pausaMotivo || "descanso");
           try {
             const porDisc = await getTodasMissoes(codigo);
@@ -853,7 +853,7 @@ export default function AgentePage() {
           return;
         }
 
-        const nome = crianca.nome || "Agente";
+        const nome = typeof crianca.nome === "string" && crianca.nome ? crianca.nome : "Agente";
         setNomeFilho(nome);
         localStorage.setItem("eduplay_player_name", nome);
         localStorage.setItem("eduplay_codigo_acesso", codigo);

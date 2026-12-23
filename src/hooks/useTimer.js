@@ -10,17 +10,24 @@ const STORAGE_KEY = "eduplay_timer";
 
 function lerSalvo() {
   try {
-    return JSON.parse(localStorage.getItem(STORAGE_KEY)) || {};
+    const salvo = JSON.parse(localStorage.getItem(STORAGE_KEY));
+    return salvo && typeof salvo === "object" ? salvo : {};
   } catch {
     return {};
   }
 }
+
+const comoMinutos = (v) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.min(120, Math.max(0, n)) : 0;
+};
 
 export function useTimer() {
   const [config, setConfig] = useState({ ativo: false, limite: 0, codigo: "" });
   const [tempoRestante, setTempoRestante] = useState(0);
   const [bloqueado, setBloqueado] = useState(false);
   const intervalRef = useRef(null);
+  const configRef = useRef(config);
 
   const semLimite = !config.ativo || config.limite === 0;
 
@@ -28,25 +35,29 @@ export function useTimer() {
   // criança). Restaura a contagem de hoje se for do mesmo código/dia;
   // se o pai mudou o limite, ajusta o restante pela diferença.
   const aplicarConfig = useCallback(({ ativo, limiteMin, codigo }) => {
-    const limite = ativo ? Math.min(120, Math.max(0, limiteMin || 0)) : 0;
-    setConfig((prev) => {
-      if (prev.ativo === !!ativo && prev.limite === limite && prev.codigo === codigo)
-        return prev;
-      const hoje = fmtDataSP();
-      const salvo = lerSalvo();
-      let restante;
-      if (salvo.codigo === codigo && salvo.data === hoje && limite > 0) {
-        restante = Math.max(
-          0,
-          Math.min(limite * 60, (salvo.restante ?? limite * 60) + (limite - (salvo.limite ?? limite)) * 60),
-        );
-      } else {
-        restante = limite * 60;
-      }
-      setTempoRestante(restante);
-      setBloqueado(limite > 0 && restante <= 0);
-      return { ativo: !!ativo, limite, codigo };
-    });
+    const limite = ativo ? comoMinutos(limiteMin) : 0;
+    const prev = configRef.current;
+    if (prev.ativo === !!ativo && prev.limite === limite && prev.codigo === codigo)
+      return;
+    const hoje = fmtDataSP();
+    const salvo = lerSalvo();
+    let restante;
+    if (salvo.codigo === codigo && salvo.data === hoje && limite > 0) {
+      const restanteSalvo = Number.isFinite(Number(salvo.restante))
+        ? Number(salvo.restante)
+        : limite * 60;
+      restante = Math.max(
+        0,
+        Math.min(limite * 60, restanteSalvo + (limite - comoMinutos(salvo.limite ?? limite)) * 60),
+      );
+    } else {
+      restante = limite * 60;
+    }
+    const nova = { ativo: !!ativo, limite, codigo };
+    configRef.current = nova;
+    setConfig(nova);
+    setTempoRestante(restante);
+    setBloqueado(limite > 0 && restante <= 0);
   }, []);
 
   useEffect(() => {
