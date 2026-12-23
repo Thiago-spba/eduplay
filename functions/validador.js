@@ -55,6 +55,115 @@ function valorCanonico(opcao) {
 }
 
 
+// ── "Ache o erro": conferência determinística ─────────────────────────
+// Caso real (23/12/2026, demo 9º ano): os 4 passos estavam TODOS corretos
+// (soma de PA), o gabarito marcava um passo certo como errado
+// e a explicação admitia que estava tudo certo — a criança era punida por
+// uma atividade sem erro para achar. A revisora por IA aprovou, então a
+// camada estrutural precisa barrar o que dá para conferir sem IA:
+// explicação que admite "tudo certo", passoCorreto igual ao passo errado
+// ou com o mesmo resultado, e conta errada num passo fora do gabarito.
+
+// Avalia uma expressão aritmética simples (+ - * / ^ parênteses, decimal
+// com vírgula) sem eval. Retorna null se não for só aritmética.
+function avaliarExpressao(expr) {
+  let s = String(expr).trim().toLowerCase()
+    .replace(/[×x]/g, '*').replace(/÷/g, '/')
+    .replace(/(\d)\s*:\s*(\d)/g, '$1/$2')
+    .replace(/(\d)\.(\d{3})(?!\d)/g, '$1$2')
+    .replace(/,/g, '.')
+    .replace(/\s+/g, '')
+  if (!s || !/\d/.test(s) || !/^[\d.+\-*/()^%]+$/.test(s)) return null
+  let i = 0
+  const peek = () => s[i]
+  function primario() {
+    if (peek() === '(') {
+      i++
+      const v = soma()
+      if (peek() !== ')') throw new Error('parentese')
+      i++
+      return v
+    }
+    const m = s.slice(i).match(/^\d+(?:\.\d+)?/)
+    if (!m) throw new Error('numero')
+    i += m[0].length
+    let v = Number(m[0])
+    if (peek() === '%') { i++; v /= 100 }
+    return v
+  }
+  function potencia() {
+    let v = primario()
+    if (peek() === '^') { i++; v = Math.pow(v, unario()) }
+    return v
+  }
+  function unario() {
+    if (peek() === '-') { i++; return -unario() }
+    if (peek() === '+') { i++; return unario() }
+    return potencia()
+  }
+  function produto() {
+    let v = unario()
+    while (peek() === '*' || peek() === '/') {
+      const op = s[i++]
+      const d = unario()
+      if (op === '/' && d === 0) throw new Error('divisao por zero')
+      v = op === '*' ? v * d : v / d
+    }
+    return v
+  }
+  function soma() {
+    let v = produto()
+    while (peek() === '+' || peek() === '-') {
+      const op = s[i++]
+      v = op === '+' ? v + produto() : v - produto()
+    }
+    return v
+  }
+  try {
+    const v = soma()
+    return i === s.length && Number.isFinite(v) ? v : null
+  } catch {
+    return null
+  }
+}
+
+// Valores dos trechos aritméticos de um passo ("S = 9*(3+27)/2 = 135"
+// vira [135, 135]; "Somar 4 + 6 + 8 = 18" vira [18, 18]).
+function valoresDoPasso(passo) {
+  return String(passo || '').split('=').map((trecho) => {
+    // Rótulo puro ("a1", "an", "r", "S") não é valor: sem isso, "a1 = 3"
+    // viraria a igualdade falsa 1 = 3 e barraria atividade boa.
+    if (/^[a-zà-ÿ]+\d*$/i.test(trecho.trim())) return null
+    const limpo = trecho.trim()
+      .replace(/^[a-zà-ÿ\s]+(?=[\d(])/i, '') // "Somar 4+6" -> "4+6"
+      .replace(/[a-zà-ÿ²³]+$/i, '') // unidade no fim: "135 cm" -> "135"
+      .trim()
+    return avaliarExpressao(limpo)
+  }).filter((v) => v !== null)
+}
+// true = conta internamente errada; false = conta conferida e certa;
+// null = não dá para conferir (passo conceitual, sem igualdade numérica)
+function inconsistenciaAritmetica(passo) {
+  const valores = valoresDoPasso(passo)
+  if (valores.length < 2) return null
+  return valores.some((v, k) => k > 0
+    && Math.abs(v - valores[k - 1]) > 1e-6 * Math.max(1, Math.abs(v), Math.abs(valores[k - 1])))
+}
+function valorFinalDoPasso(passo) {
+  const valores = valoresDoPasso(passo)
+  return valores.length ? valores[valores.length - 1] : null
+}
+// Explicação que admite que não há erro contradiz o gabarito da atividade
+function explicacaoAdmiteSemErro(explicacao) {
+  const t = normQuiz(explicacao)
+  return /(todos os passos|os 4 passos|os quatro passos|todas as etapas).{0,25}(corret|cert)/.test(t)
+    || /nao ha (nenhum )?erro/.test(t)
+    || /nenhum passo (esta )?errado/.test(t)
+    || /(esta|estao) tudo (certo|correto)/.test(t)
+    || /tudo (esta|estao) (certo|correto)/.test(t)
+    || /na verdade,? (o passo|esta|estao|todos)/.test(t) && /(corret|cert)/.test(t)
+}
+
 function problemaDoExtra(e) {
   if (!e || typeof e !== 'object') return 'sem extra'
   const txt = (v, min = 2) => typeof v === 'string' && v.trim().length >= min
@@ -82,6 +191,28 @@ function problemaDoExtra(e) {
     if (!txt(e.enunciado, 5) || !Array.isArray(e.passos) || e.passos.length !== 4 || !e.passos.every(p => txt(p))) return 'erro precisa de enunciado e 4 passos'
     if (!Number.isInteger(e.passoErrado) || e.passoErrado < 0 || e.passoErrado > 3) return 'passoErrado invalido'
     if (!txt(e.explicacao, 10)) return 'erro sem explicacao'
+    if (new Set(e.passos.map(normQuiz)).size !== 4) return 'passos repetidos'
+    // O passo errado reescrito do jeito certo: obriga quem gera a dizer
+    // qual é o erro. Igual ao passo marcado = não há erro plantado.
+    if (!txt(e.passoCorreto)) return 'erro sem passoCorreto'
+    if (normQuiz(e.passoCorreto) === normQuiz(e.passos[e.passoErrado])) return 'passoCorreto igual ao passo errado (sem erro plantado)'
+    if (explicacaoAdmiteSemErro(e.explicacao)) return 'explicacao admite que esta tudo certo, mas o gabarito marca um passo errado'
+    // Conta errada fora do passo marcado = mais de um passo errado
+    for (let k = 0; k < 4; k++) {
+      if (k !== e.passoErrado && inconsistenciaAritmetica(e.passos[k]) === true) {
+        return `passo ${k + 1} (fora do gabarito) tem conta errada`
+      }
+    }
+    if (inconsistenciaAritmetica(e.passoCorreto) === true) return 'passoCorreto com conta errada'
+    // Passo marcado com a conta certa e o "correto" chegando ao mesmo
+    // resultado: o erro não existe ou não é visível para o aluno.
+    const resultadoErrado = valorFinalDoPasso(e.passos[e.passoErrado])
+    const resultadoCorreto = valorFinalDoPasso(e.passoCorreto)
+    if (resultadoErrado !== null && resultadoCorreto !== null
+      && inconsistenciaAritmetica(e.passos[e.passoErrado]) === false
+      && Math.abs(resultadoErrado - resultadoCorreto) <= 1e-6 * Math.max(1, Math.abs(resultadoCorreto))) {
+      return 'passo marcado chega ao mesmo resultado do passoCorreto (sem erro plantado)'
+    }
     return null
   }
   return 'tipo de extra desconhecido'
@@ -102,10 +233,11 @@ function montarPromptRevisao(missao) {
 REPROVE um item se:
 - Quiz: mais de uma alternativa pode ser defendida como certa (falta condicao no enunciado, ex.: eixo, base de calculo, unidade, "na vertical/horizontal"); a alternativa do gabarito esta errada; a explicacao discorda do gabarito ou ensina algo errado; duas opcoes dizem a mesma coisa com palavras diferentes.
 - Ordem certa: a ordem nao e a UNICA logica (dois itens poderiam trocar de lugar sem erro), um passo depende de outro que vem depois, ou a explicacao/feedback contradiz a ordem do gabarito.
-- Pares/fakenews/erro: conceito ligado a explicacao errada ou ambigua, afirmacao marcada verdadeira sendo falsa (ou o contrario), ou mais de um passo errado / passo marcado errado estando certo.
+- Pares/fakenews: conceito ligado a explicacao errada ou ambigua, afirmacao marcada verdadeira sendo falsa (ou o contrario).
+- Ache o erro (extra tipo "erro") — AUDITORIA OBRIGATORIA PASSO A PASSO: primeiro resolva o enunciado do zero, por conta propria. Depois classifique CADA um dos 4 passos como certo ou errado, recalculando cada conta e conferindo cada fato, sem confiar no "passoErrado" nem na "explicacao". So aprove se EXATAMENTE UM passo estiver errado, esse passo for o do indice "passoErrado", o "passoCorreto" for a versao certa dele (diferente do passo errado) e a "explicacao" apontar somente esse erro. REPROVE se: nenhum passo estiver errado (atividade sem erro para achar — ja aconteceu: soma de PA com os 4 passos certos e gabarito marcando passo certo); mais de um passo estiver errado; o passo errado for outro; ou a explicacao admitir que esta tudo certo, disser que nao ha erro ou contradizer o gabarito de qualquer forma.
 
-Se reprovar, devolva a CORRECAO completa do item, no mesmo formato e tamanho, sobre o mesmo conteudo, sem o problema. No quiz corrigido: "correta": 0, opcao 0 igual a "respostaCorreta", 4 opcoes distintas de tamanho parecido, explicacao coerente com o gabarito. Na ordem corrigida: exatamente 4 itens na ordem correta e explicacao que concorda com ela. Se nao souber corrigir com certeza, use "correcao": null.
-Nao reprove por estilo, dificuldade ou gosto — so por erro, ambiguidade ou contradicao real. Na duvida entre aprovar e reprovar um quiz, reprove: pergunta ambigua pune quem estudou.
+Se reprovar, devolva a CORRECAO completa do item, no mesmo formato e tamanho, sobre o mesmo conteudo, sem o problema. No quiz corrigido: "correta": 0, opcao 0 igual a "respostaCorreta", 4 opcoes distintas de tamanho parecido, explicacao coerente com o gabarito. Na ordem corrigida: exatamente 4 itens na ordem correta e explicacao que concorda com ela. No "ache o erro" corrigido: enunciado, exatamente 4 passos com APENAS UM errado (plante um erro claro: um numero, sinal, operacao ou fato trocado), "passoErrado" com o indice dele, "passoCorreto" com esse passo reescrito do jeito certo e "explicacao" apontando so esse erro, sem citar o numero do passo e sem dizer que esta tudo certo. Se nao souber corrigir com certeza, use "correcao": null.
+Nao reprove por estilo, dificuldade ou gosto — so por erro, ambiguidade ou contradicao real. Na duvida entre aprovar e reprovar um quiz, reprove: pergunta ambigua pune quem estudou. Na duvida sobre o "ache o erro" ter exatamente um passo errado, reprove tambem: atividade sem erro pune quem acertou tudo.
 
 Responda APENAS este JSON, sem markdown:
 {"problemas": [{"parte": "quiz" | "quizReserva" | "extra", "indice": numero do item no quiz/quizReserva (omitir no extra), "motivo": "curto e concreto", "correcao": item corrigido completo ou null}]}
@@ -199,6 +331,7 @@ async function revisarMissaoIA(client, missao, origem = 'revisao') {
 
 module.exports = {
   normQuiz, validarQuiz, valorCanonico, problemaDoExtra,
+  inconsistenciaAritmetica, explicacaoAdmiteSemErro,
   montarPromptRevisao, interpretarRevisao, aplicarCorrecoes, revisarMissaoIA,
   MODELO_REVISAO,
 }

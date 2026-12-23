@@ -230,9 +230,11 @@ export default function VideoAula({
           </button>
         )}
 
-        <p style={{ margin: 0, fontSize: "0.88rem", fontWeight: 800, color: c.texto, lineHeight: 1.4 }}>
+        {/* Título completo abaixo do player, quebrando em várias linhas:
+            o título dentro do overlay é do YouTube e trunca sozinho */}
+        <p style={{ margin: 0, fontSize: "0.88rem", fontWeight: 800, color: c.texto, lineHeight: 1.4, overflowWrap: "anywhere" }}>
           {(tocando || principal).titulo}
-          <span style={{ display: "block", fontSize: "0.72rem", fontWeight: 600, color: c.textoSub }}>
+          <span style={{ display: "block", fontSize: "0.72rem", fontWeight: 600, color: c.textoSub, overflowWrap: "anywhere" }}>
             {(tocando || principal).canal}
           </span>
         </p>

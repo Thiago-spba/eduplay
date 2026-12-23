@@ -83,6 +83,7 @@ export default function HomePage({ playerName }) {
   const [perfilCrianca, setPerfilCrianca] = useState(null);
   // Frase educativa desta abertura (muda a cada abertura, sem repetir a anterior)
   const [frase] = useState(() => fraseDaAbertura());
+  const [confirmarTroca, setConfirmarTroca] = useState(false);
   const [mostrarFesta, setMostrarFesta] = useState(false);
   const [periodoFesta, setPeriodoFesta] = useState(null);
 
@@ -258,12 +259,11 @@ export default function HomePage({ playerName }) {
     setPeriodoFesta(null);
   };
 
-  // ── Trocar usuário (Correção de Importação) ──
+  // ── Trocar usuário ──
+  // Confirmação dentro da própria tela: window.confirm é suprimido
+  // silenciosamente em alguns navegadores embutidos (retorna false sem
+  // mostrar nada) e o botão parecia morto, sem responder ao clique.
   const trocarUsuario = () => {
-    const confirmou = window.confirm(
-      "Trocar de usuario? O progresso fica salvo pelo codigo de acesso -- quando quiser voltar, e so entrar de novo com o mesmo codigo."
-    );
-    if (!confirmou) return;
     localStorage.removeItem("eduplay_player_name");
     localStorage.removeItem("eduplay_codigo_acesso");
     window.location.replace("/");
@@ -357,7 +357,8 @@ export default function HomePage({ playerName }) {
           </div>
           <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
             <button
-              onClick={trocarUsuario}
+              type="button"
+              onClick={() => setConfirmarTroca(true)}
               style={{
                 background: "rgba(255,255,255,0.12)",
                 border: "none",
@@ -846,6 +847,61 @@ export default function HomePage({ playerName }) {
       </main>
 
       <BottomNav />
+
+      {confirmarTroca && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Trocar de usuário"
+          style={{
+            position: "fixed", inset: 0, zIndex: 1000, background: "rgba(0,0,0,0.55)",
+            display: "flex", alignItems: "center", justifyContent: "center", padding: 20,
+          }}
+          onClick={() => setConfirmarTroca(false)}
+        >
+          <div
+            style={{
+              background: c.card, color: c.texto, borderRadius: 20, padding: "24px 20px",
+              width: "100%", maxWidth: 360, boxSizing: "border-box", textAlign: "center",
+              border: `2px solid ${c.borda}`,
+            }}
+            onClick={(ev) => ev.stopPropagation()}
+          >
+            <p style={{ fontFamily: "'Fredoka', sans-serif", fontSize: "1.2rem", margin: "0 0 8px" }}>
+              Trocar de usuário?
+            </p>
+            <p style={{ fontSize: "0.9rem", color: c.textoSub, lineHeight: 1.55, margin: "0 0 20px" }}>
+              O progresso fica salvo pelo código de acesso — quando quiser voltar,
+              é só entrar de novo com o mesmo código.
+            </p>
+            <div style={{ display: "flex", gap: 10 }}>
+              <button
+                type="button"
+                onClick={() => setConfirmarTroca(false)}
+                style={{
+                  flex: 1, minHeight: 48, borderRadius: 14, cursor: "pointer",
+                  border: `2px solid ${c.borda}`, background: "transparent", color: c.texto,
+                  fontWeight: 800, fontFamily: "'Nunito', sans-serif",
+                }}
+              >
+                Ficar aqui
+              </button>
+              <button
+                type="button"
+                onClick={trocarUsuario}
+                style={{
+                  flex: 1, minHeight: 48, borderRadius: 14, cursor: "pointer", border: "none",
+                  background: "linear-gradient(135deg,#0F6E56,#13A07C)", color: "#fff",
+                  fontWeight: 900, fontFamily: "'Nunito', sans-serif",
+                }}
+              >
+                Trocar usuário
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <style>{`
         @import url('https://fonts.googleapis.com/css2?family=Fredoka:wght@400;600;700&family=Nunito:wght@400;600;700;800;900&display=swap');
         @keyframes pulsar { 0%,100%{transform:scale(1)} 50%{transform:scale(1.1)} }
