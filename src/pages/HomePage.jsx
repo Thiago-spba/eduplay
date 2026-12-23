@@ -18,6 +18,7 @@ import FimDeSemana from '../components/FimDeSemana';
 import DesafioRelampago, { escolherDesafio } from '../components/DesafioRelampago';
 import AvatarCrianca from "../components/AvatarCrianca";
 import { fraseDaAbertura } from "../utils/frases";
+import { mensagemProximaMissao, mensagemSemMissao } from "../utils/modoMissoes";
 
 // ── Utilitários ──
 function obterSaudacao() {
@@ -27,26 +28,6 @@ function obterSaudacao() {
   return "Boa noite,";
 }
 
-// Missões concluídas: diz QUANDO vem a próxima. Na sexta (ou antes de feriado) não promete
-// "amanhã", e convida a aproveitar o descanso com a família.
-const NOMES_DIA = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
-function mensagemProximaMissao(hoje = new Date()) {
-  const dia = new Date(hoje.getTime());
-  let temFeriado = false;
-  let pausa = 0; // dias sem missão antes da próxima
-  for (;;) {
-    dia.setDate(dia.getDate() + 1);
-    if (ehFimDeSemanaSP(dia)) { pausa++; continue; }
-    if (ehFeriadoNacionalSP(dia)) { pausa++; temFeriado = true; continue; }
-    break;
-  }
-  if (pausa === 0) return "Mandou bem! Amanhã tem missão nova esperando por você.";
-  const proxima = NOMES_DIA[new Date(fmtDataSPLocal(dia) + "T12:00:00").getDay()];
-  const descanso = temFeriado
-    ? pausa === 1 ? "Amanhã é feriado" : "Vem aí um feriadão"
-    : "Agora é fim de semana";
-  return `Mandou bem! ${descanso}: aproveite para brincar, descansar e curtir a família. Na ${proxima} tem missão nova esperando por você.`;
-}
 const fmtDataSPLocal = (d) => d.toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
 
 function obterDiasSemana(diasAtivos = []) {
@@ -151,7 +132,7 @@ export default function HomePage({ playerName }) {
         try {
           // Premio agora e lido direto do doc da crianca (espelhado pelo painel do pai)
           const criancaFB = await getCrianca(codigoAcesso);
-          if (criancaFB) setPerfilCrianca({ fotoUrl: criancaFB.fotoUrl, avatar: criancaFB.avatar });
+          if (criancaFB) setPerfilCrianca({ fotoUrl: criancaFB.fotoUrl, avatar: criancaFB.avatar, autoMissoes: criancaFB.autoMissoes, autoPausadaPorInatividade: criancaFB.autoPausadaPorInatividade, missoesPausadas: criancaFB.missoesPausadas });
           if (criancaFB && typeof criancaFB.premio === "string" && criancaFB.premio.length > 0) {
             const [freqBruta, ...resto] = criancaFB.premio.split("|");
             setPremioConfig({
@@ -585,7 +566,7 @@ export default function HomePage({ playerName }) {
         </p>
 
         {fimDeSemana ? (
-          <FimDeSemana c={c} />
+          <FimDeSemana c={c} crianca={perfilCrianca} />
         ) : missaoPrincipal ? (
           <>
           {missoesPendentesResto.length > 0 && (
@@ -658,8 +639,8 @@ export default function HomePage({ playerName }) {
               }}
             >
               {feitasHoje > 0
-                ? mensagemProximaMissao()
-                : "Peça para o responsável gerar missões no Painel."}
+                ? mensagemProximaMissao(perfilCrianca, new Date(), ehFeriadoNacionalSP)
+                : mensagemSemMissao(perfilCrianca)}
             </p>
           </div>
         )}

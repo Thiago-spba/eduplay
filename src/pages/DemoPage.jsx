@@ -8,24 +8,6 @@ import { auth } from "../services/auth";
 import { db } from "../services/firebaseDb";
 import EsperaMissao from "../components/EsperaMissao";
 
-// ── Fingerprint de device ──
-async function gerarFingerprint() {
-  const nav = window.navigator;
-  const screen = window.screen;
-  const dados = [
-    nav.userAgent,
-    nav.language,
-    nav.hardwareConcurrency,
-    screen.width + 'x' + screen.height,
-    screen.colorDepth,
-    Intl.DateTimeFormat().resolvedOptions().timeZone,
-    nav.platform || '',
-  ].join('|');
-  const encoder = new TextEncoder();
-  const buffer = await crypto.subtle.digest('SHA-256', encoder.encode(dados));
-  return Array.from(new Uint8Array(buffer)).map(b => b.toString(16).padStart(2, '0')).join('');
-}
-
 // ── Constantes ──
 const DISCIPLINAS = [
   { id: "historia", label: "História", icone: "📜", cor: "#C4A882" },
@@ -44,13 +26,29 @@ const SERIES = [
 
 // ── Quiz ──
 function QuizDemo({ perguntas, onConcluir, cor, c }) {
+  // A IA devolve a certa na opção 0: embaralha as alternativas uma vez,
+  // senão a resposta certa é sempre a primeira (como era na demo).
+  const [perguntasEmbaralhadas] = useState(() =>
+    (Array.isArray(perguntas) ? perguntas : []).map((q) => {
+      const indices = q.opcoes.map((_, i) => i);
+      for (let i = indices.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [indices[i], indices[j]] = [indices[j], indices[i]];
+      }
+      return {
+        ...q,
+        opcoes: indices.map((i) => q.opcoes[i]),
+        correta: indices.indexOf(q.correta),
+      };
+    }),
+  );
   const [indice, setIndice] = useState(0);
   const [sel, setSel] = useState(null);
   const [acertos, setAcertos] = useState(0);
   const [resp, setResp] = useState(false);
 
-  if (!perguntas || perguntas.length === 0) return null;
-  const q = perguntas[indice];
+  if (!perguntas || perguntasEmbaralhadas.length === 0) return null;
+  const q = perguntasEmbaralhadas[indice];
 
   const responder = (i) => {
     if (resp) return;
@@ -61,7 +59,7 @@ function QuizDemo({ perguntas, onConcluir, cor, c }) {
 
   const proxima = () => {
     // acertos já foi incrementado no momento da resposta — não somar de novo
-    if (indice + 1 >= perguntas.length) onConcluir(acertos, perguntas.length);
+    if (indice + 1 >= perguntasEmbaralhadas.length) onConcluir(acertos, perguntasEmbaralhadas.length);
     else {
       setIndice((i) => i + 1);
       setSel(null);
@@ -82,10 +80,10 @@ function QuizDemo({ perguntas, onConcluir, cor, c }) {
         <span
           style={{ fontSize: "0.82rem", color: c.textoSub, fontWeight: 600 }}
         >
-          Pergunta {indice + 1} de {perguntas.length}
+          Pergunta {indice + 1} de {perguntasEmbaralhadas.length}
         </span>
         <div style={{ display: "flex", gap: 6 }}>
-          {perguntas.map((_, i) => (
+          {perguntasEmbaralhadas.map((_, i) => (
             <div
               key={i}
               style={{
@@ -203,7 +201,7 @@ function QuizDemo({ perguntas, onConcluir, cor, c }) {
             boxShadow: "0 4px 16px rgba(0,212,170,0.3)",
           }}
         >
-          {indice + 1 >= perguntas.length ? "🏁 Ver Resultado" : "Próxima →"}
+          {indice + 1 >= perguntasEmbaralhadas.length ? "🏁 Ver Resultado" : "Próxima →"}
         </button>
       )}
     </div>
@@ -500,15 +498,24 @@ export default function DemoPage() {
   useEffect(() => {
     const verificar = async () => {
       try {
-        const cred = await signInAnonymously(auth);
-        const uidAnon = cred.user.uid;
+        // Sem cadastro: login anônimo. Se já houver sessão (responsável
+        // logado), reaproveita — signInAnonymously derrubaria essa sessão.
+        const usuario = auth.currentUser || (await signInAnonymously(auth)).user;
+        const uidAnon = usuario.uid;
         setUid(uidAnon);
 
         const ref = doc(db, "demos", uidAnon);
         const snap = await getDoc(ref);
 
-        if (snap.exists() && snap.data().usada === true) {
-          const dados = snap.data();
+        const dadosDemo = snap.exists() ? snap.data() : null;
+        // Reserva abandonada (geração morreu no meio) expira em 10 min:
+        // o servidor deixa retomar, então a tela também deixa.
+        const reservadaEm = dadosDemo?.reservadaEm?.toDate
+          ? dadosDemo.reservadaEm.toDate().getTime() : 0;
+        const reservaAbandonada = dadosDemo?.concluida === false &&
+          reservadaEm > 0 && Date.now() - reservadaEm > 10 * 60 * 1000;
+        if (dadosDemo?.usada === true && !reservaAbandonada) {
+          const dados = dadosDemo;
           setDemoInfo({
             disciplina: dados.disciplina || "",
             assunto: dados.assunto || "",
@@ -532,11 +539,15 @@ export default function DemoPage() {
     try {
       const serie = serieSel;
       const disc = DISCIPLINAS.find((d) => d.id === disciplinaSel);
+      // Bimestre pelo calendário (jan-abr 1º, mai-jul 2º, ago-set 3º,
+      // out-dez 4º): a demo acompanha o conteúdo que a escola está dando.
+      const mes = new Date().getMonth() + 1;
+      const bimestreNum = mes <= 4 ? 1 : mes <= 7 ? 2 : mes <= 9 ? 3 : 4;
       const missaoGerada = await gerarMissaoIA({
         disciplina: disciplinaSel,
         serie,
-        bimestre: "1bimestre",
-        tema: `Conteúdo do ${SERIES.find((s) => s.id === serie)?.label} - 1º Bimestre`,
+        bimestre: `${bimestreNum}bimestre`,
+        tema: `Conteúdo do ${SERIES.find((s) => s.id === serie)?.label} - ${bimestreNum}º Bimestre`,
         isDemo: true, // Cloud Function grava no Firestore e bloqueia reuso
       });
 
@@ -544,23 +555,6 @@ export default function DemoPage() {
         disciplina: disc.label,
         assunto: missaoGerada.titulo || disc.label,
       });
-
-      // Salva fingerprint no Firestore para bloquear reuso
-      try {
-        const fp = sessionStorage.getItem("demo_fp");
-        if (fp) {
-          const { setDoc, doc: fsDoc } = await import("firebase/firestore");
-          const { db: fsDb } = await import("../services/firebaseDb");
-          await setDoc(fsDoc(fsDb, "demos_fp", fp), {
-            usada: true,
-            disciplina: disc.label,
-            assunto: missaoGerada.titulo || disc.label,
-            criadoEm: new Date().toISOString(),
-          });
-        }
-      } catch (fpErr) {
-        console.warn("Fingerprint save error:", fpErr);
-      }
 
       setMissao(missaoGerada);
       setEtapa("missao");
@@ -572,6 +566,8 @@ export default function DemoPage() {
         alert("Muitas demonstrações hoje. Tente novamente amanhã — sua demonstração gratuita continua guardada.");
         setEtapa("escolha");
       } else {
+        // Falha de geração não queima a demo (servidor libera a reserva)
+        alert("Não consegui gerar a demonstração agora. Ela continua guardada — tente novamente em alguns instantes.");
         setEtapa("escolha");
       }
     }

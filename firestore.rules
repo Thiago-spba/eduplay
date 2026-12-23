@@ -201,7 +201,8 @@ service cloud.firestore {
     // os campos de pagamento/trial ficam fora: não mudam pelo cliente (S15).
     function criancaCampoPaiValido(d, campo) {
       return campo in [
-          'avatar', 'fotoUrl', 'premio', 'premioImagemUrl', 'missoesPausadas',
+          'avatar', 'fotoUrl', 'premio', 'premioImagemUrl', 'autoMissoes',
+          'missoesPausadas',
           'pausaMotivo', 'autoPausadaPorInatividade', 'retomadaEm', 'status',
           'acessoLiberado', 'atualizadoEm',
           'bloqueioTempoAtivo', 'tempoEstudoMin', 'pinParentalHash'
@@ -211,6 +212,7 @@ service cloud.firestore {
         (campo != 'premio' || texto(d.premio, 500)) &&
         (campo != 'premioImagemUrl' ||
           d.premioImagemUrl == null || texto(d.premioImagemUrl, 2048)) &&
+        (campo != 'autoMissoes' || d.autoMissoes is bool) &&
         (campo != 'missoesPausadas' || d.missoesPausadas is bool) &&
         (campo != 'pausaMotivo' || d.pausaMotivo in ['descanso', 'ferias']) &&
         (campo != 'autoPausadaPorInatividade' ||
@@ -252,7 +254,8 @@ service cloud.firestore {
         // criado/renovado (validado, teto 180d) ou removido (revogar).
         (resource.data.parentId == request.auth.uid &&
          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-           'avatar', 'fotoUrl', 'premio', 'premioImagemUrl', 'missoesPausadas',
+           'avatar', 'fotoUrl', 'premio', 'premioImagemUrl', 'autoMissoes',
+           'missoesPausadas',
            'pausaMotivo', 'autoPausadaPorInatividade', 'retomadaEm',
            'status', 'acessoLiberado', 'atualizadoEm',
            'bloqueioTempoAtivo', 'tempoEstudoMin', 'pinParentalHash'
@@ -265,6 +268,8 @@ service cloud.firestore {
           criancaCampoPaiValido(request.resource.data, 'premio')) &&
          (!('premioImagemUrl' in request.resource.data.diff(resource.data).affectedKeys()) ||
           criancaCampoPaiValido(request.resource.data, 'premioImagemUrl')) &&
+         (!('autoMissoes' in request.resource.data.diff(resource.data).affectedKeys()) ||
+          criancaCampoPaiValido(request.resource.data, 'autoMissoes')) &&
          (!('missoesPausadas' in request.resource.data.diff(resource.data).affectedKeys()) ||
           criancaCampoPaiValido(request.resource.data, 'missoesPausadas')) &&
          (!('pausaMotivo' in request.resource.data.diff(resource.data).affectedKeys()) ||
@@ -484,9 +489,9 @@ service cloud.firestore {
       allow read: if autenticado() && request.auth.uid == uid;
       allow create, update, delete: if false;
     }
-    // demos_fp: a DemoPage tenta gravar, mas 'demo_fp' nunca é definido no
-    // app (código morto) e a coleção já era negada por não ter regra.
-    // Negação explícita até o fluxo ser refeito no servidor.
+    // demos_fp: coleção morta de um fingerprint que nunca funcionou.
+    // O controle atual é no servidor (uid + teto por IP hasheado + teto
+    // global). Negação explícita para ninguém gravar aqui.
     match /demos_fp/{fp} {
       allow read, write: if false;
     }

@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { estadoBaus, proximoTitulo, tituloDoNivel } from "../utils/trilha";
 import AvatarCrianca from "./AvatarCrianca";
+import VideoAula from "./VideoAula";
+import { buscaVideos, linkBuscaVideos } from "../utils/videos";
 
 // ─────────────────────────────────────────────────────────────
 // TRILHA DO SABER — mundos por matéria com cenários em SVG
@@ -159,12 +161,20 @@ function ConfeteNivel({ nivel, titulo }) {
 
 // Detalhe da estação: abre DENTRO do mundo tocado, logo abaixo das
 // estações — nunca longe do toque, no fim da página.
-function DetalheEstacao({ mundo, est, c, e, onAbrirMateria, onFechar }) {
+function DetalheEstacao({ mundo, est, c, e, serie, onAbrirMateria, onFechar }) {
   const ref = useRef(null);
   useEffect(() => {
     ref.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, [mundo.id, est.id]);
   const corTexto = e ? mundo.cor : mundo.corTexto || mundo.cor;
+  const serieVideos = est.serie || serie || "6ano";
+  const videosTema = buscaVideos({
+    topicos: est.topicos,
+    tema: est.tema,
+    titulo: est.titulo,
+    disciplinaLabel: mundo.label,
+    serie: serieVideos,
+  });
   return (
     <div
       ref={ref}
@@ -217,6 +227,20 @@ function DetalheEstacao({ mundo, est, c, e, onAbrirMateria, onFechar }) {
           {est.tipo === "proxima" ? "Fazer esta missão →" : `Abrir ${mundo.label} para revisar →`}
         </button>
       )}
+      {est.tipo === "feita" && (
+        <div style={{ marginTop: 10 }}>
+          <VideoAula
+            busca={videosTema.busca}
+            serie={serieVideos}
+            tema={videosTema.tema}
+            linkFallback={linkBuscaVideos(videosTema.busca)}
+            c={c}
+            disciplina={mundo.id}
+            missaoId={est.id}
+            textoBotao="🎬 Ver vídeos do tema"
+          />
+        </div>
+      )}
     </div>
   );
 }
@@ -228,6 +252,7 @@ export default function TrilhaDoSaber({
   diasSeguidos = 0,
   crianca,
   nome,
+  serie,
   c,
   e,
   onAbrirMateria,
@@ -518,6 +543,7 @@ export default function TrilhaDoSaber({
                       est={est}
                       c={c}
                       e={e}
+                      serie={serie}
                       onAbrirMateria={onAbrirMateria}
                       onFechar={() => setSelecionada(null)}
                     />

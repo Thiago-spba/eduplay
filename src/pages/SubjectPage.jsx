@@ -17,10 +17,13 @@ import {
   registrarAcessoDiario,
   registrarXpBonus,
   salvarEtapasMissao,
+  getCrianca,
 } from "../services/db";
+import { mensagemTudoEmDia } from "../utils/modoMissoes";
 import { AtividadeExtra, Explique, INFO_ATIVIDADE, ComoFazer } from "../components/AtividadesMissao";
 import { notaFinalMissao, mensagemResultado } from "../utils/notaMissao";
 import VideoAula from "../components/VideoAula";
+import { buscaVideos, linkBuscaVideos } from "../utils/videos";
 import { gerarMissaoIA } from "../services/ia";
 import { signInAnonymously } from "firebase/auth";
 import { auth } from "../services/auth";
@@ -956,6 +959,9 @@ export default function SubjectPage() {
 
   const disciplinaBase = disciplinas[disciplinaId];
   const codigoAcesso = localStorage.getItem("eduplay_codigo_acesso");
+  // Modo de geração espelhado no doc da criança (autoMissoes): decide a
+  // mensagem do "Tudo em dia!". Sem leitura, vale o texto manual.
+  const [criancaModo, setCriancaModo] = useState(null);
 
   // ── Carrega missões ──
   useEffect(() => {
@@ -965,6 +971,8 @@ export default function SubjectPage() {
     const iniciar = async () => {
       try {
         await signInAnonymously(auth).catch(() => {});
+        // 1 documento, em paralelo com as missões (não segura a tela)
+        getCrianca(codigoAcesso).then(setCriancaModo).catch(() => {});
         const { collection, query, where, orderBy, onSnapshot } = await import("firebase/firestore");
         const { db: dbFs } = await import("../services/firebaseDb");
 
@@ -1233,21 +1241,17 @@ export default function SubjectPage() {
     }
   };
 
-  // Link de busca no YouTube sobre o assunto da missão
-  const linkVideosAssunto = () =>
-    `https://www.youtube.com/results?search_query=${encodeURIComponent(buscaVideosAssunto())}&sp=EgIQAQ%3D%3D`;
-  const buscaVideosAssunto = () => {
-    const serieAtual = localStorage.getItem("eduplay_serie") || "6ano";
-    const topico =
-      Array.isArray(moduloSelecionado?.topicos) && moduloSelecionado.topicos.length > 0
-        ? (typeof moduloSelecionado.topicos[0] === "object"
-            ? (moduloSelecionado.topicos[0].nome || moduloSelecionado.topicos[0].descricao || "")
-            : moduloSelecionado.topicos[0])
-        : (moduloSelecionado?.tema || disciplinaBase.label);
-    // Busca curta: só o nome do tópico (antes de ":") — frase longa trazia poucos resultados
-    const nomeTopico = String(topico).split(":")[0].replace(/['"]/g, "").trim();
-    return `${nomeTopico} ${disciplinaBase.label} ${serieAtual.replace("ano", "º ano")} aula`;
-  };
+  // Vídeos do tema: busca curta pelo conceito estudado, com disciplina e
+  // série; o servidor filtra/ordena os resultados pela série da criança.
+  const serieVideos =
+    moduloSelecionado?.serie || criancaModo?.serie || localStorage.getItem("eduplay_serie") || "6ano";
+  const videosAssunto = buscaVideos({
+    topicos: moduloSelecionado?.topicos,
+    tema: moduloSelecionado?.tema,
+    titulo: moduloSelecionado?.titulo,
+    disciplinaLabel: disciplinaBase.label,
+    serie: serieVideos,
+  });
 
   // ── Resultado ──
   if (resultado) {
@@ -1306,20 +1310,24 @@ export default function SubjectPage() {
             )}
           </div>
 
-          {/* Reforço: foi mal na 1ª tentativa (abaixo de 60%) — vídeo para ver o assunto de outro jeito.
-              Usa a 1ª tentativa porque a missão só conclui com 60% ou mais. */}
-          {(notaPrimeiraRef.current ?? pct) < 60 && (
-            <div style={{ background: c.card, borderRadius: 20, padding: "16px 18px", border: "2px solid #FF6B7A66", textAlign: "center" }}>
-              <div style={{ fontSize: "2rem", marginBottom: 6 }}>🎬</div>
-              <p style={{ fontSize: "0.95rem", fontWeight: 800, color: c.texto, margin: "0 0 6px" }}>
-                Esse assunto ficou difícil?
-              </p>
-              <p style={{ fontSize: "0.82rem", color: c.textoSub, lineHeight: 1.5, margin: "0 0 12px" }}>
-                Tudo bem — errar mostra onde focar. Um vídeo pode te ajudar a ver de outro jeito. Chame um adulto para assistir junto!
-              </p>
-              <VideoAula busca={buscaVideosAssunto()} linkFallback={linkVideosAssunto()} c={c} />
-            </div>
-          )}
+          {/* Vídeos em destaque: logo abaixo da nota, sempre visíveis —
+              não escondidos dentro do Arquivo Secreto. Se a 1ª tentativa
+              foi abaixo de 60%, a chamada vira reforço. */}
+          <VideoAula
+            destaque
+            busca={videosAssunto.busca}
+            serie={serieVideos}
+            tema={videosAssunto.tema}
+            linkFallback={linkBuscaVideos(videosAssunto.busca)}
+            c={c}
+            disciplina={disciplinaId}
+            missaoId={moduloSelecionado?.id}
+            mensagem={
+              (notaPrimeiraRef.current ?? pct) < 60
+                ? "Esse assunto ficou difícil? Tudo bem — errar mostra onde focar. Assista ao vídeo para ver de outro jeito e fixar o conteúdo."
+                : undefined
+            }
+          />
 
           {/* Envelope ou Arquivo Aberto */}
           {!arquivoAberto ? (
@@ -1418,19 +1426,6 @@ export default function SubjectPage() {
                     <p style={{ fontSize: "0.82rem", color: c.texto, lineHeight: 1.6, margin: 0 }}>
                       Use o <strong>Assistente de Missão</strong> aqui em cima para entender melhor o que errou ou qualquer parte do assunto!
                     </p>
-                  </div>
-                  <div style={{ background: "linear-gradient(135deg, #1a1a2e, #16213e)", borderRadius: 14, padding: "14px 16px", border: "1.5px solid #FF000044" }}>
-                    <p style={{ fontSize: "0.72rem", color: "#FF4444", fontWeight: 800, textTransform: "uppercase", letterSpacing: 1, margin: "0 0 6px" }}>Vá mais fundo no assunto!</p>
-                    <p style={{ fontSize: "0.78rem", color: "#E8F4F8", lineHeight: 1.5, margin: "0 0 10px" }}>
-                      Quem assiste vídeos aprende muito mais. Peça a um adulto para assistir junto com você!
-                    </p>
-                    {/* Cartão escuro fixo: cores claras para o texto do player */}
-                    <VideoAula
-                      busca={buscaVideosAssunto()}
-                      linkFallback={linkVideosAssunto()}
-                      c={{ ...c, texto: "#E8F4F8", textoSub: "#A0B4C0", card: "#1F2A44", borda: "#33405E" }}
-                      textoBotao="▶ Assistir vídeos sobre esse assunto"
-                    />
                   </div>
                 </div>
               </div>
@@ -2167,7 +2162,7 @@ export default function SubjectPage() {
                 >
                   Você completou todas as missões de {disciplinaBase.label}.
                   <br />
-                  Seu responsável pode gerar novas quando quiser.
+                  {mensagemTudoEmDia(criancaModo)}
                 </p>
                 <button
                   onClick={() => navigate("/")}

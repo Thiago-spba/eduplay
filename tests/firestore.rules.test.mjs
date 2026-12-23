@@ -211,6 +211,10 @@ test("pai edita avatar/prêmio/pausa e renova liberação dentro do teto", async
   await assertFails(updateDoc(ref, { fotoUrl: 123 }));
   await assertSucceeds(updateDoc(ref, { premio: "Semanal|Cinema", premioImagemUrl: null }));
   await assertSucceeds(updateDoc(ref, { missoesPausadas: true, pausaMotivo: "ferias" }));
+  // Espelho do modo de geração para a tela da criança saber a mensagem
+  await assertSucceeds(updateDoc(ref, { autoMissoes: true }));
+  await assertSucceeds(updateDoc(ref, { autoMissoes: false }));
+  await assertFails(updateDoc(ref, { autoMissoes: "sim" }));
   await assertSucceeds(updateDoc(ref, {
     acessoLiberado: { liberadoPor: "pai1", liberadoEm: Timestamp.now(), expiraEm: Timestamp.fromMillis(Date.now() + 180 * 864e5) },
     atualizadoEm: serverTimestamp(),
