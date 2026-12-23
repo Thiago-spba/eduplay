@@ -55,6 +55,30 @@ const PageLoader = (
   </div>
 );
 
+// Tela clara quando o período grátis/assinatura acabou: missão já gerada,
+// mapa e conquistas não abrem mais pela URL direta (antes abriam).
+function PlanoExpirado({ navigate }) {
+  return (
+    <div style={{ minHeight: "100dvh", display: "flex", alignItems: "center", justifyContent: "center", padding: 20, fontFamily: "'Nunito', sans-serif", background: "#0F1923" }}>
+      <div style={{ maxWidth: 420, textAlign: "center", background: "#1A2B3C", borderRadius: 20, padding: "28px 22px", border: "2px solid #1A3347" }}>
+        <div style={{ fontSize: "2.6rem", marginBottom: 10 }}>⏸️</div>
+        <h1 style={{ color: "#E8F4F8", fontSize: "1.25rem", margin: "0 0 10px" }}>As missões estão pausadas</h1>
+        <p style={{ color: "#A8C5C3", lineHeight: 1.55, margin: "0 0 18px", fontSize: "0.95rem" }}>
+          O período gratuito de 5 dias úteis terminou. Para continuar com as
+          missões completas, o responsável pode assinar por R$ 20,00/mês —
+          ou R$ 180,00/ano — no painel dos pais.
+        </p>
+        <button onClick={() => navigate("/login")} style={{ width: "100%", padding: 14, borderRadius: 14, border: "none", background: "linear-gradient(135deg,#00C896,#0099FF)", color: "#fff", fontWeight: 900, fontSize: "1rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", marginBottom: 10 }}>
+          Sou o responsável — assinar →
+        </button>
+        <button onClick={() => navigate("/")} style={{ width: "100%", padding: 12, borderRadius: 14, border: "2px solid #1A3347", background: "transparent", color: "#A8C5C3", fontWeight: 800, cursor: "pointer", fontFamily: "'Nunito', sans-serif" }}>
+          Voltar ao início
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
   const { playerName, saveName, clearName } = usePlayer();
   const timer = useTimer();
@@ -63,6 +87,9 @@ export default function App() {
   const navigate = useNavigate();
 
   const [viaLanding, setViaLanding] = useState(false);
+  // Portão de plano das rotas da criança: null = ainda não sabe (não
+  // bloqueia), true = expirado confirmado (bloqueia missão/mapa/conquistas).
+  const [planoExpirado, setPlanoExpirado] = useState(null);
   const [paisUser, setPaisUser] = useState(null);
   const [authChecked, setAuthChecked] = useState(false);
 
@@ -85,9 +112,13 @@ export default function App() {
           limiteMin: crianca.tempoEstudoMin || 0,
           codigo,
         });
-        lock.configurarPin(crianca.pinParentalHash || "", codigo);
+        lock.configurarPin(crianca.pinParentalHash || "", codigo, crianca.pinDefinido === true);
       })
       .catch(() => {});
+    import("./services/db")
+      .then(({ verificarTrial }) => verificarTrial(codigo))
+      .then((trial) => { if (!cancelado) setPlanoExpirado(trial.ativo !== true); })
+      .catch(() => { /* falha de rede não tranca a criança; o servidor continua barrando a IA */ });
     return () => { cancelado = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playerName, pathname]);
@@ -278,6 +309,10 @@ export default function App() {
     return <LockScreen timer={timer} lock={lock} />;
 
   // ── 9. App da criança ──
+  // Portão de plano: expirado confirmado bloqueia missão/mapa/conquistas
+  // (a Home já mandava para a tela de bloqueio; a URL direta furava).
+  const rotaBloqueada = planoExpirado === true && pathname !== "/";
+  if (rotaBloqueada) return <PlanoExpirado navigate={navigate} />;
   return (
     <Suspense fallback={PageLoader}>
       <Routes>

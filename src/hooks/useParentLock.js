@@ -2,10 +2,11 @@ import { useState, useCallback, useRef } from "react";
 import { verificarPin } from "../utils/pinParental";
 
 // PIN parental sem padrão: o responsável define no painel (exigido para
-// ativar o bloqueio) e só o hash fica guardado, no documento da criança.
-// Aqui, no aparelho da criança, conferimos o PIN digitado contra esse
-// hash, com cooldown após 3 tentativas erradas. Tentativas/cooldown
-// ficam no localStorage (sem o PIN).
+// ativar o bloqueio). O hash mora no servidor (pinCriancas, só via
+// Cloud Function) — não mais no documento da criança, que quem sabe o
+// código consegue ler. Aqui conferimos no servidor, com cooldown após
+// 3 tentativas erradas. PIN antigo ainda não migrado (hash legado no
+// documento) continua conferindo localmente até migrar.
 const KEY = "eduplay_parent_lock_tentativas";
 
 export function useParentLock() {
@@ -16,11 +17,12 @@ export function useParentLock() {
       return { tentativas: 0, bloqueadoAte: null };
     }
   });
-  const pinRef = useRef({ hash: "", codigo: "" });
+  const pinRef = useRef({ hash: "", codigo: "", pinDefinido: false });
 
-  // App chama com o hash vindo do documento da criança
-  const configurarPin = useCallback((hash, codigo) => {
-    pinRef.current = { hash: hash || "", codigo: codigo || "" };
+  // App chama com o que veio do documento da criança: hash legado (se
+  // ainda existir) e pinDefinido (PIN já guardado no servidor).
+  const configurarPin = useCallback((hash, codigo, pinDefinido = false) => {
+    pinRef.current = { hash: hash || "", codigo: codigo || "", pinDefinido: pinDefinido === true };
   }, []);
 
   const salvar = (novo) => {
@@ -35,9 +37,25 @@ export function useParentLock() {
 
   const verificarSenha = useCallback(async (digitada) => {
     if (emCooldown) return { ok: false, motivo: "cooldown" };
-    const { hash, codigo } = pinRef.current;
-    if (!hash) return { ok: false, motivo: "sem_pin" };
-    if (await verificarPin(codigo, digitada, hash)) {
+    const { hash, codigo, pinDefinido } = pinRef.current;
+    if (!hash && !pinDefinido) return { ok: false, motivo: "sem_pin" };
+    let confere = false;
+    if (hash) {
+      confere = await verificarPin(codigo, digitada, hash);
+    } else {
+      try {
+        const [{ getFunctions, httpsCallable }, { app }] = await Promise.all([
+          import("firebase/functions"),
+          import("../services/firebaseApp"),
+        ]);
+        const fn = httpsCallable(getFunctions(app, "us-central1"), "verificarPinParental");
+        const resp = await fn({ codigoAcesso: codigo, pin: digitada });
+        confere = resp.data?.ok === true;
+      } catch {
+        return { ok: false, motivo: "sem_conexao" };
+      }
+    }
+    if (confere) {
       salvar({ tentativas: 0, bloqueadoAte: null });
       return { ok: true };
     }

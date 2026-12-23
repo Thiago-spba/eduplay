@@ -205,7 +205,7 @@ service cloud.firestore {
           'missoesPausadas',
           'pausaMotivo', 'autoPausadaPorInatividade', 'retomadaEm', 'status',
           'acessoLiberado', 'atualizadoEm',
-          'bloqueioTempoAtivo', 'tempoEstudoMin', 'pinParentalHash'
+          'bloqueioTempoAtivo', 'tempoEstudoMin'
         ] &&
         (campo != 'avatar' || textoEntre(d.avatar, 1, 32)) &&
         (campo != 'fotoUrl' || d.fotoUrl == null || texto(d.fotoUrl, 2048)) &&
@@ -224,10 +224,10 @@ service cloud.firestore {
           acessoLiberadoValido(d.acessoLiberado, request.auth.uid)) &&
         (campo != 'atualizadoEm' || d.atualizadoEm == request.time) &&
         (campo != 'bloqueioTempoAtivo' || d.bloqueioTempoAtivo is bool) &&
-        (campo != 'tempoEstudoMin' || inteiroEntre(d.tempoEstudoMin, 30, 120)) &&
-        (campo != 'pinParentalHash' ||
-          d.pinParentalHash.matches('^pbkdf2\\$[0-9]{5,7}\\$[0-9a-f]{32}\\$[0-9a-f]{64}$') ||
-          d.pinParentalHash.matches('^[0-9a-f]{64}$'));
+        (campo != 'tempoEstudoMin' || inteiroEntre(d.tempoEstudoMin, 30, 120));
+        // pinParentalHash saiu daqui: o hash mora em pinCriancas (servidor),
+        // via definirPinParental. No documento da criança só pinDefinido,
+        // gravado pelo servidor.
     }
     match /criancas/{codigoAcesso} {
       allow create: if naoAnonimo() &&
@@ -258,7 +258,7 @@ service cloud.firestore {
            'missoesPausadas',
            'pausaMotivo', 'autoPausadaPorInatividade', 'retomadaEm',
            'status', 'acessoLiberado', 'atualizadoEm',
-           'bloqueioTempoAtivo', 'tempoEstudoMin', 'pinParentalHash'
+           'bloqueioTempoAtivo', 'tempoEstudoMin'
          ]) &&
          (!('avatar' in request.resource.data.diff(resource.data).affectedKeys()) ||
           criancaCampoPaiValido(request.resource.data, 'avatar')) &&
@@ -288,9 +288,7 @@ service cloud.firestore {
          (!('bloqueioTempoAtivo' in request.resource.data.diff(resource.data).affectedKeys()) ||
           criancaCampoPaiValido(request.resource.data, 'bloqueioTempoAtivo')) &&
          (!('tempoEstudoMin' in request.resource.data.diff(resource.data).affectedKeys()) ||
-          criancaCampoPaiValido(request.resource.data, 'tempoEstudoMin')) &&
-         (!('pinParentalHash' in request.resource.data.diff(resource.data).affectedKeys()) ||
-          criancaCampoPaiValido(request.resource.data, 'pinParentalHash'))) ||
+          criancaCampoPaiValido(request.resource.data, 'tempoEstudoMin'))) ||
         // Primeiro acesso da crianca: carimba trialInicio uma unica vez, com
         // hora do servidor, e só com liberação vigente (quem só adivinhou o
         // código não dispara o relógio do trial de outra família).
@@ -502,6 +500,10 @@ service cloud.firestore {
     match /pagamentosProcessados/{id} { allow read, write: if false; }
     match /limitesGlobais/{id} { allow read, write: if false; }
     match /rateLimits/{id} { allow read, write: if false; }
+    // Fila de revisão pedagógica (admin) e hashes de PIN: só servidor.
+    // O cliente nunca lê a fila (tem dados de outras famílias) nem o PIN.
+    match /revisaoFila/{id} { allow read, write: if false; }
+    match /pinCriancas/{id} { allow read, write: if false; }
 
     // -- Podcasts -- leitura publica autenticada, escrita so admin --
     match /podcasts/{podcastId} {

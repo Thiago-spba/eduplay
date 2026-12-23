@@ -61,3 +61,13 @@ test('pix anual vale 365 dias', () => {
   assert.equal(planoValido(dados, dias(SEG, 364)), true)
   assert.equal(planoValido(dados, dias(SEG, 366)), false)
 })
+
+test('trial é do responsável: criança nova não renova os 5 dias', () => {
+  // Responsável começou há 30 dias; criança criada hoje não ganha trial novo.
+  const criancaNova = { criadoEm: ts(SEG), trialInicio: ts(SEG) }
+  assert.equal(planoValido(criancaNova, SEG, { trialInicioResponsavel: ts(dias(SEG, -30)) }), false)
+  // Espelho no documento da criança vale igual.
+  assert.equal(planoValido({ ...criancaNova, trialInicioResponsavel: ts(dias(SEG, -30)) }, SEG), false)
+  // Responsável dentro dos 5 dias: criança nova entra no mesmo trial.
+  assert.equal(planoValido(criancaNova, SEG, { trialInicioResponsavel: ts(dias(SEG, -2)) }), true)
+})

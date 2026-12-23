@@ -1,6 +1,6 @@
 const { onCall, HttpsError } = require('firebase-functions/v2/https')
 const { onSchedule } = require('firebase-functions/v2/scheduler')
-const { defineSecret } = require('firebase-functions/params')
+const { defineSecret, defineBoolean } = require('firebase-functions/params')
 const Anthropic = require('@anthropic-ai/sdk')
 const admin = require('firebase-admin')
 const crypto = require('crypto')
@@ -12,9 +12,11 @@ const {
 const { normQuiz, validarQuiz, problemaDoExtra, revisarMissaoIA } = require('./validador')
 const { ordenarVideosPorSerie } = require('./videos')
 const { MAX_TOKENS_DEMO, montarPromptDemo, problemaDaMissaoDemo } = require('./demo')
+const { ehAdminToken, montarItemFila, itemParaTela } = require('./revisao')
 
 const ANTHROPIC_KEY = defineSecret('ANTHROPIC_API_KEY')
 const GOOGLE_TTS_KEY = defineSecret('GOOGLE_TTS_KEY')
+const EXIGIR_APP_CHECK = defineBoolean('EXIGIR_APP_CHECK', { default: false })
 
 admin.initializeApp()
 const db = admin.firestore()
@@ -340,7 +342,8 @@ async function exigirAcessoValido(uid, codigoAcesso) {
   if (dados.parentId !== uid) {
     throw new HttpsError('permission-denied', 'Este perfil não pertence a esta conta.')
   }
-  if (!planoValido(dados)) {
+  const trialResp = await trialInicioDoResponsavel(uid)
+  if (!planoValido(dados, new Date(), { trialInicioResponsavel: trialResp })) {
     throw new HttpsError('permission-denied', 'ASSINATURA_EXPIRADA')
   }
   return dados
@@ -370,10 +373,58 @@ async function exigirVagaDeMissao(uid, codigoAcesso) {
  * trial/assinatura válidos.
  */
 async function exigirResponsavelComAcessoValido(uid) {
-  const snap = await db.collection('criancas').where('parentId', '==', uid).get()
-  const algumValido = snap.docs.some(doc => planoValido(doc.data()))
+  const [snap, trialResp] = await Promise.all([
+    db.collection('criancas').where('parentId', '==', uid).get(),
+    trialInicioDoResponsavel(uid),
+  ])
+  const algumValido = snap.docs.some(doc => planoValido(doc.data(), new Date(), { trialInicioResponsavel: trialResp }))
   if (!algumValido) {
     throw new HttpsError('permission-denied', 'ASSINATURA_EXPIRADA')
+  }
+}
+
+// Trial é do RESPONSÁVEL: o início fica em responsaveis/{uid}.trialInicio
+// (só o servidor grava; as rules não deixam o cliente escrever) e é
+// espelhado em cada criança como trialInicioResponsavel, para a tela da
+// criança aplicar o mesmo portão. Famílias antigas: vale o início mais
+// antigo entre os filhos (trialInicio ou criação) — ninguém ganha dias
+// novos nem perde dias já usados. Criança criada depois entra no trial
+// que já está correndo (ou já acabou).
+const paraDataServidor = (v) => {
+  if (!v) return null
+  const d = v.toDate ? v.toDate() : new Date(v)
+  return Number.isNaN(d.getTime()) ? null : d
+}
+async function trialInicioDoResponsavel(uid) {
+  if (!uid) return null
+  const respRef = db.collection('responsaveis').doc(uid)
+  const respSnap = await respRef.get()
+  const gravado = respSnap.exists ? paraDataServidor(respSnap.data().trialInicio) : null
+  if (gravado) return gravado
+  const criancas = await db.collection('criancas').where('parentId', '==', uid).get()
+  const inicios = criancas.docs
+    .map(d => paraDataServidor(d.data().trialInicio) || paraDataServidor(d.data().criadoEm))
+    .filter(Boolean)
+  if (!inicios.length) return null
+  const inicio = new Date(Math.min(...inicios.map(d => d.getTime())))
+  const ts = admin.firestore.Timestamp.fromDate(inicio)
+  const batch = db.batch()
+  batch.set(respRef, { trialInicio: ts }, { merge: true })
+  criancas.docs.forEach(d => batch.set(d.ref, { trialInicioResponsavel: ts }, { merge: true }))
+  await batch.commit()
+  return inicio
+}
+
+// Fila de revisão pedagógica: missão marcada pelo validador vira item
+// para Thiago/Lu no painel admin (coleção só do servidor).
+async function registrarNaFilaRevisao(item) {
+  try {
+    await db.collection('revisaoFila').add({
+      ...item,
+      criadoEm: admin.firestore.FieldValue.serverTimestamp(),
+    })
+  } catch (err) {
+    console.error('[revisao] falha ao registrar na fila:', err.message)
   }
 }
 
@@ -603,7 +654,8 @@ async function exigirCriancaComPlano(request, codigoAcesso) {
   if (!ehDono && !liberacaoVigente) {
     throw new HttpsError('permission-denied', 'Acesso não liberado pelo responsável.')
   }
-  if (!planoValido(dados)) {
+  const trialResp = await trialInicioDoResponsavel(dados.parentId)
+  if (!planoValido(dados, new Date(), { trialInicioResponsavel: trialResp })) {
     throw new HttpsError('permission-denied', 'ASSINATURA_EXPIRADA')
   }
   return dados
@@ -617,8 +669,7 @@ async function exigirCriancaComPlano(request, codigoAcesso) {
 // cadastro antigo. Copia o responsável para o uid novo, reaponta as
 // crianças e marca o documento antigo como migrado (não apaga nada).
 // ═══════════════════════════════════════════════════════════════════════
-exports.migrarResponsavel = onCall(
-  { region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
+exports.migrarResponsavel = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
     if (ehAnonimo(request)) throw new HttpsError('permission-denied', 'Acesso restrito ao responsável.')
@@ -666,7 +717,7 @@ exports.migrarResponsavel = onCall(
 // ═══════════════════════════════════════════════════════════════════════
 exports.gerarMissao = onCall(
   // 150s: a missão agora inclui quiz reserva, atividade variada e "explique" (resposta maior da IA)
-  { secrets: [ANTHROPIC_KEY], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 150, maxInstances: 10 },
+  { enforceAppCheck: EXIGIR_APP_CHECK, secrets: [ANTHROPIC_KEY], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 150, maxInstances: 10 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso Negado: Agente não identificado.')
 
@@ -887,6 +938,16 @@ REGRAS INVIOLÁVEIS:
     if (!missao) {
       throw new HttpsError('internal', 'A missão gerada não passou no controle de qualidade. Tente novamente.')
     }
+    if (missao.revisaoPendente && codigoAcesso) {
+      const criancaSnap = await db.collection('criancas').doc(codigoAcesso.trim()).get().catch(() => null)
+      await registrarNaFilaRevisao(montarItemFila({
+        codigoAcesso: codigoAcesso.trim(),
+        criancaNome: criancaSnap?.exists ? criancaSnap.data().nome : '',
+        serie, disciplina, bimestre, origem: 'manual',
+        missao: { ...missao, tema: temaSanitizado },
+      }))
+      delete missao.revisaoPendente
+    }
     return {
       ok: true,
       missao: { ...missao, id: `${disciplina}_${serie}_${bimestre}_${Date.now()}`, disciplina, serie, bimestre, tema: temaSanitizado, geradaPorIA: true, desbloqueada: true, criadaEm: new Date().toISOString() }
@@ -897,8 +958,7 @@ REGRAS INVIOLÁVEIS:
 // ═══════════════════════════════════════════════════════════════════════
 // gerarAudio — TTS feminina (leitura)
 // ═══════════════════════════════════════════════════════════════════════
-exports.gerarAudio = onCall(
-  { secrets: [GOOGLE_TTS_KEY], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
+exports.gerarAudio = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [GOOGLE_TTS_KEY], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
     const { texto, codigoAcesso } = request.data || {}
@@ -954,8 +1014,7 @@ exports.gerarAudio = onCall(
 // ═══════════════════════════════════════════════════════════════════════
 // gerarAudioAssistente — TTS masculina (assistente)
 // ═══════════════════════════════════════════════════════════════════════
-exports.gerarAudioAssistente = onCall(
-  { secrets: [GOOGLE_TTS_KEY], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
+exports.gerarAudioAssistente = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [GOOGLE_TTS_KEY], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
     const { texto, codigoAcesso } = request.data || {}
@@ -1007,8 +1066,7 @@ exports.gerarAudioAssistente = onCall(
 // ═══════════════════════════════════════════════════════════════════════
 // gerarMetadadosPodcast
 // ═══════════════════════════════════════════════════════════════════════
-exports.gerarMetadadosPodcast = onCall(
-  { secrets: [ANTHROPIC_KEY], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
+exports.gerarMetadadosPodcast = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [ANTHROPIC_KEY], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
 
@@ -1044,8 +1102,7 @@ exports.gerarMetadadosPodcast = onCall(
 // ═══════════════════════════════════════════════════════════════════════
 // perguntarAssistente — Assistente de dúvidas pedagógico
 // ═══════════════════════════════════════════════════════════════════════
-exports.perguntarAssistente = onCall(
-  { secrets: [ANTHROPIC_KEY], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
+exports.perguntarAssistente = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [ANTHROPIC_KEY], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
 
@@ -1115,8 +1172,7 @@ Responda APENAS JSON puro: {"nota": número inteiro, "comentario": "1 ou 2 frase
   return { ok: nota !== null, nota, comentario, versaoMelhorada }
 }
 
-exports.avaliarExplicacao = onCall(
-  { secrets: [ANTHROPIC_KEY], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
+exports.avaliarExplicacao = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [ANTHROPIC_KEY], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
     const { pergunta, pontosChave, resumo, resposta, serie, codigoAcesso } = request.data || {}
@@ -1130,8 +1186,7 @@ exports.avaliarExplicacao = onCall(
 // Mesma avaliação na amostra grátis: só quem consumiu a demonstração
 // neste login, no máximo 4 avaliações/dia por login (a mini-missão usa
 // 1, ou 2 com a reescrita ajudada). A série é a guardada na reserva.
-exports.avaliarExplicacaoDemo = onCall(
-  { secrets: [ANTHROPIC_KEY], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
+exports.avaliarExplicacaoDemo = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [ANTHROPIC_KEY], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
     const { pergunta, pontosChave, resumo, resposta } = request.data || {}
@@ -1212,7 +1267,7 @@ async function buscarVideosTema({ busca, serieEfetiva, consumirLimite }) {
 
 exports.buscarVideoAula = onCall(
   // Reaproveita a chave do Google já existente (a mesma da voz), com a YouTube Data API v3 ativada no projeto
-  { secrets: [GOOGLE_TTS_KEY], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 20 },
+  { enforceAppCheck: EXIGIR_APP_CHECK, secrets: [GOOGLE_TTS_KEY], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 20 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
     const { busca, serie, codigoAcesso } = request.data || {}
@@ -1238,8 +1293,7 @@ exports.buscarVideoAula = onCall(
 // Mesmos vídeos na amostra grátis, ao final da mini-missão: só quem
 // consumiu a demonstração neste login, no máximo 5 buscas novas/dia por
 // login (cache não conta). A série é a guardada na reserva da demo.
-exports.buscarVideoAulaDemo = onCall(
-  { secrets: [GOOGLE_TTS_KEY], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 20 },
+exports.buscarVideoAulaDemo = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [GOOGLE_TTS_KEY], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 20 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
     const { busca } = request.data || {}
@@ -1262,8 +1316,7 @@ exports.buscarVideoAulaDemo = onCall(
 // não deixam o cliente gravá-lo).
 // ═══════════════════════════════════════════════════════════════════════
 const XP_VIDEO = 3
-exports.registrarXpVideo = onCall(
-  { region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 20 },
+exports.registrarXpVideo = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 20 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
     const { disciplina, missaoId, codigoAcesso } = request.data || {}
@@ -1465,8 +1518,7 @@ exports.enviarResumos = onSchedule(
 // ═══════════════════════════════════════════════════════════════════════
 // gerarMensagemMotivacional — Mensagem + perguntas pedagógicas para o pai
 // ═══════════════════════════════════════════════════════════════════════
-exports.gerarMensagemMotivacional = onCall(
-  { secrets: [ANTHROPIC_KEY], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
+exports.gerarMensagemMotivacional = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [ANTHROPIC_KEY], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
 
@@ -1593,8 +1645,7 @@ async function registrarCheckoutPendente({ tipo, id, codigoAcesso, parentId, val
 }
 
 /** Cria link de checkout de assinatura no Mercado Pago */
-exports.criarAssinatura = onCall(
-  { secrets: [MP_ACCESS_TOKEN], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
+exports.criarAssinatura = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [MP_ACCESS_TOKEN], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
     const { codigoAcesso, emailResponsavel, nomeResponsavel, periodo } = request.data || {}
@@ -1656,8 +1707,7 @@ exports.criarAssinatura = onCall(
 // ═══════════════════════════════════════════════════════════════════════
 // criarPagamentoPix — Gera QR Code PIX para pagamento mensal
 // ═══════════════════════════════════════════════════════════════════════
-exports.criarPagamentoPix = onCall(
-  { secrets: [MP_ACCESS_TOKEN], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
+exports.criarPagamentoPix = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [MP_ACCESS_TOKEN], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
     const { codigoAcesso, emailResponsavel, nomeResponsavel, periodo } = request.data || {}
@@ -1911,8 +1961,7 @@ exports.webhookMP = onRequest(
 // ═══════════════════════════════════════════════════════════════════════
 // orientacaoFamiliar — Assistente pedagógico para responsáveis
 // ═══════════════════════════════════════════════════════════════════════
-exports.orientacaoFamiliar = onCall(
-  { secrets: [ANTHROPIC_KEY], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
+exports.orientacaoFamiliar = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [ANTHROPIC_KEY], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
 
@@ -2036,7 +2085,7 @@ async function processarLoteAutoMissoes() {
         // Pix reembolsado/expirado, cartão cancelado e trial vencido
         // NÃO geram missão paga (antes o job tinha regra própria e
         // gerava para Pix expirado com assinaturaAtiva residual).
-        if (!planoValido(criancaData)) {
+        if (!planoValido(criancaData, new Date(), { trialInicioResponsavel: await trialInicioDoResponsavel(paiId) })) {
           console.log(`[auto] pulando ${refMascarada(criancaId)} — plano invalido/expirado`)
           continue
         }
@@ -2268,7 +2317,7 @@ REGRAS: quiz com 4 opcoes. Escreva a explicacao ANTES (resolvendo passo a passo)
             limparExtras(missao, 'auto')
             await revisarMissaoIA(anthropic, missao, 'auto')
 
-            await db.collection('missoes').doc(criancaId).collection('geradas').add({
+            const missaoRef = await db.collection('missoes').doc(criancaId).collection('geradas').add({
               disciplina,
               serie,
               bimestre,
@@ -2285,6 +2334,13 @@ REGRAS: quiz com 4 opcoes. Escreva a explicacao ANTES (resolvendo passo a passo)
               data: hoje,
               criadoEm: admin.firestore.FieldValue.serverTimestamp()
             })
+            if (missao.revisaoPendente) {
+              await registrarNaFilaRevisao(montarItemFila({
+                codigoAcesso: criancaId, missaoId: missaoRef.id,
+                criancaNome: criancaData.nome || '', serie, disciplina, bimestre,
+                origem: 'automatica', missao,
+              }))
+            }
             historicoTitulos.unshift({ titulo: missao.titulo, disciplina })
             stats[disciplina] = { ...(stats[disciplina] || { feitas: 0 }), ultimaEm: Date.now(), noBimestre: (stats[disciplina]?.noBimestre || 0) + 1 }
             ultimaDisciplina = disciplina
@@ -2344,6 +2400,23 @@ exports.verificarTrialExpirado = onSchedule(
       try {
         const dados = doc.data()
         const ref = refMascarada(doc.id)
+        // PIN antigo: hash sai do documento da criança para a coleção
+        // só do servidor (pinCriancas), sem quebrar quem já tem PIN.
+        if (dados.pinParentalHash) {
+          const existente = await pinRef(doc.id).get()
+          if (!existente.exists) {
+            await pinRef(doc.id).set({
+              parentId: dados.parentId || null,
+              hash: dados.pinParentalHash,
+              migradoEm: admin.firestore.FieldValue.serverTimestamp(),
+            })
+          }
+          await doc.ref.set({
+            pinDefinido: true,
+            pinParentalHash: admin.firestore.FieldValue.delete(),
+          }, { merge: true })
+          console.log(`[pin] hash migrado para colecao do servidor: ${ref}`)
+        }
         const gravar = (campos) => doc.ref.set({
           ...campos,
           atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
@@ -2402,9 +2475,13 @@ exports.verificarTrialExpirado = onSchedule(
         // Trial conta de trialInicio ou, sem ele, da criação do perfil
         // (mesma régua de planoValido). Nunca "iniciar retroativamente"
         // com a data de hoje: isso daria 5 dias novos a perfil antigo.
-        let trialInicio = dados.trialInicio?.toDate
-          ? dados.trialInicio.toDate()
-          : dados.trialInicio ? new Date(dados.trialInicio) : null
+        // Trial do responsável manda (criança nova não renova).
+        let trialInicio = await trialInicioDoResponsavel(dados.parentId)
+        if (!trialInicio) {
+          trialInicio = dados.trialInicio?.toDate
+            ? dados.trialInicio.toDate()
+            : dados.trialInicio ? new Date(dados.trialInicio) : null
+        }
         if (!trialInicio || Number.isNaN(trialInicio.getTime())) {
           trialInicio = dados.criadoEm?.toDate ? dados.criadoEm.toDate() : agora
           await gravar({ trialInicio: admin.firestore.Timestamp.fromDate(trialInicio) })
@@ -2432,8 +2509,7 @@ exports.verificarTrialExpirado = onSchedule(
 // ═══════════════════════════════════════════════════════════════════════
 // gerarArquivoSecreto — gera titulo, mensagem e curiosidade apos missao
 // ═══════════════════════════════════════════════════════════════════════
-exports.gerarArquivoSecreto = onCall(
-  { secrets: [ANTHROPIC_KEY], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
+exports.gerarArquivoSecreto = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [ANTHROPIC_KEY], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
 
@@ -2510,5 +2586,234 @@ Responda APENAS com este JSON sem markdown:
     }
 
     return { ok: true, ...resultado }
+  }
+)
+// ═══════════════════════════════════════════════════════════════════════
+// Fila de revisão pedagógica — só o admin (Thiago, e-mail verificado).
+// Thiago (professor) e Lu (pedagoga) revisam os itens que o validador
+// sinalizou. A conta do Onze é a criança de teste do admin; a fila mostra
+// itens de todas as famílias, sem expor código de acesso na tela.
+// ═══════════════════════════════════════════════════════════════════════
+function exigirAdmin(request) {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
+  if (!ehAdminToken(request.auth.token)) {
+    throw new HttpsError('permission-denied', 'Acesso restrito ao administrador.')
+  }
+}
+
+exports.listarFilaRevisao = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 60 },
+  async (request) => {
+    exigirAdmin(request)
+    // Backfill limitado: missões automáticas antigas com revisaoPendente
+    // que ainda não estão na fila entram agora (id determinístico, sem
+    // duplicar). Teto de leitura para não varrer a base inteira.
+    try {
+      const criancas = await db.collection('criancas').limit(200).get()
+      for (const crianca of criancas.docs) {
+        const marcadas = await db.collection('missoes').doc(crianca.id).collection('geradas')
+          .where('revisaoPendente', '!=', null).limit(20).get()
+        for (const m of marcadas.docs) {
+          const filaId = crypto.createHash('sha256').update(`${crianca.id}:${m.id}`).digest('hex').slice(0, 40)
+          const filaRef = db.collection('revisaoFila').doc(filaId)
+          if (!(await filaRef.get()).exists) {
+            await filaRef.set({
+              ...montarItemFila({
+                codigoAcesso: crianca.id, missaoId: m.id,
+                criancaNome: crianca.data().nome || '',
+                serie: m.data().serie, disciplina: m.data().disciplina,
+                bimestre: m.data().bimestre, origem: 'existente', missao: m.data(),
+              }),
+              criadoEm: admin.firestore.FieldValue.serverTimestamp(),
+            })
+          }
+        }
+      }
+    } catch (err) {
+      console.error('[revisao] backfill falhou:', err.message)
+    }
+    const snap = await db.collection('revisaoFila').where('status', '==', 'pendente').limit(200).get()
+    const itens = snap.docs.map(d => itemParaTela(d.id, d.data()))
+    itens.sort((a, b) => String(b.criadoEm || '').localeCompare(String(a.criadoEm || '')))
+    return { ok: true, itens }
+  }
+)
+
+exports.marcarRevisaoConcluida = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
+  async (request) => {
+    exigirAdmin(request)
+    const { id, decisao } = request.data || {}
+    if (!id || typeof id !== 'string' || id.includes('/')) {
+      throw new HttpsError('invalid-argument', 'Item inválido.')
+    }
+    if (!['revisado', 'corrigido'].includes(decisao)) {
+      throw new HttpsError('invalid-argument', 'Decisão inválida.')
+    }
+    const ref = db.collection('revisaoFila').doc(id)
+    const snap = await ref.get()
+    if (!snap.exists) throw new HttpsError('not-found', 'Item não encontrado.')
+    const item = snap.data()
+    await ref.set({
+      status: decisao,
+      concluidoEm: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true })
+    // Limpa a marcação na missão (quando ela foi salva), guardando o registro.
+    if (item.codigoAcesso && item.missaoId) {
+      await db.collection('missoes').doc(item.codigoAcesso)
+        .collection('geradas').doc(item.missaoId)
+        .set({
+          revisaoPendente: admin.firestore.FieldValue.delete(),
+          revisaoConcluida: { decisao, em: new Date().toISOString() },
+        }, { merge: true }).catch(() => {})
+    }
+    return { ok: true }
+  }
+)
+
+// Painel do responsável chama ao abrir e ao cadastrar criança: garante o
+// trial do responsável gravado e espelhado em todos os filhos.
+exports.sincronizarTrialResponsavel = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
+    if (ehAnonimo(request)) throw new HttpsError('permission-denied', 'Acesso restrito ao responsável.')
+    const inicio = await trialInicioDoResponsavel(request.auth.uid)
+    // Espelha também em criança criada depois do primeiro carimbo.
+    if (inicio) {
+      const ts = admin.firestore.Timestamp.fromDate(inicio)
+      const criancas = await db.collection('criancas').where('parentId', '==', request.auth.uid).get()
+      const batch = db.batch()
+      criancas.docs.forEach(d => {
+        if (!d.data().trialInicioResponsavel) batch.set(d.ref, { trialInicioResponsavel: ts }, { merge: true })
+      })
+      await batch.commit()
+    }
+    return { ok: true, trialInicio: inicio ? inicio.toISOString() : null }
+  }
+)
+
+// ═══════════════════════════════════════════════════════════════════════
+// PIN parental fora do documento da criança. Antes o hash ficava em
+// criancas/{codigo}.pinParentalHash — quem soubesse o código (com a
+// liberação vigente) lia o hash e podia quebrar o PIN de 4 dígitos
+// offline. Agora o hash fica em pinCriancas/{hash do código}, coleção
+// só do servidor; o documento da criança guarda só pinDefinido (sim/não).
+// Quem já tem PIN no formato antigo continua destravando pelo aparelho
+// até o painel do responsável abrir e migrar (ou o job da meia-noite).
+// ═══════════════════════════════════════════════════════════════════════
+const pinRef = (codigoAcesso) =>
+  db.collection('pinCriancas').doc(hashCodigo(codigoAcesso.trim()))
+
+function hashPinServidor(pin) {
+  const sal = crypto.randomBytes(16)
+  const hash = crypto.pbkdf2Sync(`eduplay-pin:${pin}`, sal, 210000, 32, 'sha256')
+  return `pbkdf2$210000$${sal.toString('hex')}$${hash.toString('hex')}`
+}
+function conferirPinServidor(pin, guardado, codigoAcesso = '') {
+  if (!guardado || typeof guardado !== 'string') return false
+  if (guardado.startsWith('pbkdf2$')) {
+    const [, iter, salHex, esperado] = guardado.split('$')
+    const iteracoes = parseInt(iter, 10)
+    if (!iteracoes || iteracoes < 50000 || iteracoes > 2000000) return false
+    const calculado = crypto.pbkdf2Sync(`eduplay-pin:${pin}`, Buffer.from(salHex, 'hex'), iteracoes, 32, 'sha256')
+    const esperadoBuf = Buffer.from(esperado, 'hex')
+    return calculado.length === esperadoBuf.length && crypto.timingSafeEqual(calculado, esperadoBuf)
+  }
+  // Legado v1 (SHA-256 rápido com o código como sal), migrado do
+  // documento da criança: continua valendo até o responsável trocar.
+  if (/^[0-9a-f]{64}$/.test(guardado)) {
+    const calculado = crypto.createHash('sha256')
+      .update(`eduplay-pin:${codigoAcesso.trim()}:${pin}`).digest('hex')
+    return crypto.timingSafeEqual(Buffer.from(calculado), Buffer.from(guardado))
+  }
+  return false
+}
+
+exports.definirPinParental = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
+    if (ehAnonimo(request)) throw new HttpsError('permission-denied', 'Acesso restrito ao responsável.')
+    const { codigoAcesso, pin } = request.data || {}
+    if (!codigoAcesso || typeof codigoAcesso !== 'string' || codigoAcesso.includes('/')) {
+      throw new HttpsError('invalid-argument', 'Código inválido.')
+    }
+    const criancaRef = db.collection('criancas').doc(codigoAcesso.trim())
+    const snap = await criancaRef.get()
+    if (!snap.exists || snap.data().parentId !== request.auth.uid) {
+      throw new HttpsError('permission-denied', 'Este perfil não pertence a esta conta.')
+    }
+    if (pin === null) {
+      // Remover o PIN
+      await pinRef(codigoAcesso).delete().catch(() => {})
+      await criancaRef.set({
+        pinDefinido: false,
+        pinParentalHash: admin.firestore.FieldValue.delete(),
+      }, { merge: true })
+      return { ok: true, pinDefinido: false }
+    }
+    if (!/^\d{4}$/.test(pin || '') || /^(\d)\1{3}$/.test(pin)) {
+      throw new HttpsError('invalid-argument', 'PIN inválido.')
+    }
+    await pinRef(codigoAcesso).set({
+      parentId: request.auth.uid,
+      hash: hashPinServidor(pin),
+      atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+    })
+    await criancaRef.set({
+      pinDefinido: true,
+      pinParentalHash: admin.firestore.FieldValue.delete(),
+    }, { merge: true })
+    return { ok: true, pinDefinido: true }
+  }
+)
+
+// Migra PIN antigo (hash no documento da criança) para a coleção do
+// servidor, sem o responsável precisar redigitar o PIN.
+exports.migrarPinParental = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
+    if (ehAnonimo(request)) throw new HttpsError('permission-denied', 'Acesso restrito ao responsável.')
+    const criancas = await db.collection('criancas').where('parentId', '==', request.auth.uid).get()
+    let migrados = 0
+    for (const doc of criancas.docs) {
+      const hashAntigo = doc.data().pinParentalHash
+      if (!hashAntigo) continue
+      const existente = await pinRef(doc.id).get()
+      if (!existente.exists) {
+        await pinRef(doc.id).set({
+          parentId: request.auth.uid,
+          hash: hashAntigo,
+          migradoEm: admin.firestore.FieldValue.serverTimestamp(),
+        })
+      }
+      await doc.ref.set({
+        pinDefinido: true,
+        pinParentalHash: admin.firestore.FieldValue.delete(),
+      }, { merge: true })
+      migrados++
+    }
+    return { ok: true, migrados }
+  }
+)
+
+exports.verificarPinParental = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
+    const { codigoAcesso, pin } = request.data || {}
+    if (!codigoAcesso || typeof codigoAcesso !== 'string' || codigoAcesso.includes('/') || !/^\d{4}$/.test(pin || '')) {
+      throw new HttpsError('invalid-argument', 'Dados inválidos.')
+    }
+    // Teto diário por criança: força bruta pelo servidor não compensa.
+    await consumirRateLimitCrianca('verificarPin', codigoAcesso, 30)
+    const criancaSnap = await db.collection('criancas').doc(codigoAcesso.trim()).get()
+    if (!criancaSnap.exists) return { ok: false }
+    const dados = criancaSnap.data()
+    const ehDono = dados.parentId === request.auth.uid
+    const expira = dados.acessoLiberado?.expiraEm
+    const liberacaoVigente = expira && (expira.toDate ? expira.toDate() : new Date(expira)) > new Date()
+    if (!ehDono && !liberacaoVigente) return { ok: false }
+    const pinSnap = await pinRef(codigoAcesso).get()
+    if (pinSnap.exists) return { ok: conferirPinServidor(pin, pinSnap.data().hash, codigoAcesso) }
+    // Legado ainda não migrado: o aparelho confere localmente; aqui não
+    // confirmamos nada para não virar oráculo do hash antigo.
+    return { ok: false, legado: !!dados.pinParentalHash }
   }
 )
