@@ -375,9 +375,16 @@ test("missão criada pelo cliente: formato real passa, falsa é negada", async (
   await assertFails(addDoc(collection(crianca(), "missoes/ONZE/geradas"), { titulo: "falsa" }));
   await assertFails(addDoc(collection(crianca(), "missoes/ONZE/geradas"), { ...missaoOk, disciplina: "ingles" }));
 });
-test("PIN formato PBKDF2 é aceito; formato fraco é negado", async () => {
+test("hash do PIN não entra mais no documento da criança (mora no servidor)", async () => {
   const ref = doc(paiEmail(), "criancas/abc123");
   const forte = `pbkdf2$210000$${"a".repeat(32)}$${"b".repeat(64)}`;
-  await assertSucceeds(updateDoc(ref, { pinParentalHash: forte, atualizadoEm: serverTimestamp() }));
-  await assertFails(updateDoc(ref, { pinParentalHash: "pbkdf2$10$aa$bb" }));
+  await assertFails(updateDoc(ref, { pinParentalHash: forte, atualizadoEm: serverTimestamp() }));
+});
+test("fila de revisão e PIN são só do servidor: nem admin lê pelo cliente", async () => {
+  const adminReal = env.authenticatedContext("adm3", { email: "thiago.rpba@gmail.com", email_verified: true }).firestore();
+  await assertFails(getDoc(doc(adminReal, "revisaoFila/item1")));
+  await assertFails(setDoc(doc(adminReal, "revisaoFila/item1"), { status: "pendente" }));
+  await assertFails(getDoc(doc(paiEmail(), "pinCriancas/abc")));
+  await assertFails(setDoc(doc(paiEmail(), "pinCriancas/abc"), { hash: "x" }));
+  await assertFails(getDoc(doc(crianca(), "revisaoFila/item1")));
 });

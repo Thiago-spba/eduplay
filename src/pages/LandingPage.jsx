@@ -620,6 +620,31 @@ export default function LandingPage({ onComecar, onResponsavel }) {
             )}
           </button>
 
+          {/* Amostra grátis visível para qualquer visitante (antes só
+              aparecia dentro das seções de venda do responsável, abaixo
+              da rolagem — quem chegava não encontrava). */}
+          <button
+            onClick={() => navigate("/demo")}
+            style={{
+              width: "100%",
+              padding: "14px 16px",
+              borderRadius: 50,
+              border: "2.5px solid #F59E0B",
+              background: tema === "escuro" ? "#F59E0B22" : "#FFF7E6",
+              color: tema === "escuro" ? "#FBBF24" : "#92400E",
+              fontWeight: 900,
+              fontSize: "clamp(0.95rem, 2vw, 1.05rem)",
+              cursor: "pointer",
+              fontFamily: "'Nunito', sans-serif",
+              lineHeight: 1.35,
+            }}
+          >
+            🎁 Testar uma mini-missão grátis — sem cadastro
+            <span style={{ display: "block", fontSize: "0.78rem", fontWeight: 700, marginTop: 2 }}>
+              Escolha série, bimestre e disciplina · depois, 5 dias úteis grátis · R$ 20,00/mês
+            </span>
+          </button>
+
           <p
             style={{
               fontSize: "clamp(0.7rem, 1.5vw, 0.78rem)",

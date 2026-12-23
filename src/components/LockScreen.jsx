@@ -61,6 +61,8 @@ export default function LockScreen({ timer, lock }) {
         setCooldown(60);
       } else if (resultado.motivo === "sem_pin") {
         setMensagem("O responsável precisa definir o PIN no painel dos pais.");
+      } else if (resultado.motivo === "sem_conexao") {
+        setMensagem("Sem conexão para conferir o PIN. Verifique a internet e tente de novo.");
       } else if (resultado.motivo === "cooldown") {
         setMensagem(`Aguarde ${cooldown} segundos para tentar novamente.`);
       } else {

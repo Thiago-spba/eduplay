@@ -712,12 +712,16 @@ export async function verificarTrial(codigoAcesso) {
     return { ativo: false, diasRestantes: 0, expirado: true };
   }
 
-  if (!dados.trialInicio) {
+  // Trial é do responsável: criança nova não renova os 5 dias. O servidor
+  // espelha trialInicioResponsavel em cada filho; sem espelho (família
+  // antiga), vale o trialInicio/criação desta criança.
+  const inicioResp = paraDataCliente(dados.trialInicioResponsavel);
+  if (!inicioResp && !dados.trialInicio) {
     await updateDoc(ref, { trialInicio: serverTimestamp() });
     return { ativo: true, diasRestantes: 5, trial: true };
   }
 
-  const inicio = paraDataCliente(dados.trialInicio);
+  const inicio = inicioResp || paraDataCliente(dados.trialInicio) || paraDataCliente(dados.criadoEm);
   if (!inicio) return { ativo: false, diasRestantes: 0, expirado: true };
   const agora = new Date();
 

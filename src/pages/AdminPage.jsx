@@ -47,6 +47,139 @@ const SERIES = [
   { id: "9ano", label: "9º ano" },
 ];
 
+
+// ── Fila de revisão pedagógica ──
+// Itens que o validador sinalizou, para Thiago (professor) e Lu (pedagoga)
+// revisarem. A revisão humana é focada nestes itens sinalizados — não é
+// revisão de todo o conteúdo gerado. Só o admin vê (função no servidor
+// confere e-mail verificado; a coleção é negada ao cliente nas rules).
+const NOMES_DISC = { historia: "História", geografia: "Geografia", matematica: "Matemática", ciencias: "Ciências", portugues: "Português" };
+const NOMES_SERIE = { "6ano": "6º ano", "7ano": "7º ano", "8ano": "8º ano", "9ano": "9º ano" };
+const NOMES_BIM = { "1bimestre": "1º bimestre", "2bimestre": "2º bimestre", "3bimestre": "3º bimestre", "4bimestre": "4º bimestre" };
+
+function PerguntasRevisao({ titulo, perguntas, c }) {
+  if (!perguntas?.length) return null;
+  return (
+    <div style={{ marginTop: 10 }}>
+      <p style={{ fontSize: "0.78rem", fontWeight: 800, color: c.texto, margin: "0 0 6px" }}>{titulo}</p>
+      {perguntas.map((q, i) => (
+        <div key={i} style={{ background: c.card2, border: `1.5px solid ${c.borda}`, borderRadius: 12, padding: "10px 12px", marginBottom: 8 }}>
+          <p style={{ fontSize: "0.85rem", fontWeight: 700, color: c.texto, margin: "0 0 6px", lineHeight: 1.45 }}>{i + 1}. {q.pergunta}</p>
+          {(q.opcoes || []).map((op, j) => (
+            <p key={j} style={{ fontSize: "0.82rem", color: j === q.correta ? c.accent : c.textoSub, fontWeight: j === q.correta ? 800 : 600, margin: "0 0 3px", lineHeight: 1.4 }}>
+              {j === q.correta ? "✅ " : "• "}{op}
+            </p>
+          ))}
+          {q.explicacao && (
+            <p style={{ fontSize: "0.78rem", color: c.textoSub, margin: "6px 0 0", lineHeight: 1.45 }}>Explicação: {q.explicacao}</p>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function FilaRevisao({ c }) {
+  const [itens, setItens] = useState(null);
+  const [erro, setErro] = useState("");
+  const [concluindo, setConcluindo] = useState("");
+
+  const carregar = async () => {
+    setErro("");
+    try {
+      const fn = httpsCallable(getFunctions(undefined, "us-central1"), "listarFilaRevisao");
+      const resp = await fn({});
+      setItens(resp.data?.itens || []);
+    } catch {
+      setErro("Não foi possível carregar a fila. Verifique a conexão e toque em atualizar.");
+      setItens([]);
+    }
+  };
+  useEffect(() => { carregar(); }, []);
+
+  const concluir = async (id, decisao) => {
+    setConcluindo(id + decisao);
+    try {
+      const fn = httpsCallable(getFunctions(undefined, "us-central1"), "marcarRevisaoConcluida");
+      await fn({ id, decisao });
+      setItens((prev) => (prev || []).filter((i) => i.id !== id));
+    } catch {
+      setErro("Não foi possível concluir este item. Tente de novo.");
+    } finally {
+      setConcluindo("");
+    }
+  };
+
+  return (
+    <div style={{ background: c.card, borderRadius: 20, padding: 20, border: `2px solid ${c.borda}` }}>
+      <p style={{ fontSize: "0.8rem", fontWeight: 800, color: c.textoSub, textTransform: "uppercase", letterSpacing: 1, margin: "0 0 8px" }}>
+        🧑‍🏫 Fila de revisão pedagógica {itens ? `(${itens.length})` : ""}
+      </p>
+      <p style={{ fontSize: "0.82rem", color: c.textoSub, lineHeight: 1.5, margin: "0 0 12px" }}>
+        Aqui aparecem só os itens que o validador automático sinalizou para
+        revisão humana — você e a Lu conferem estes. O restante das missões
+        passa pela revisão automática de coerência.
+      </p>
+      <button onClick={carregar} style={{ padding: "8px 16px", borderRadius: 10, border: `2px solid ${c.accent}`, background: "transparent", color: c.accent, fontWeight: 800, fontSize: "0.82rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", marginBottom: 12 }}>
+        Atualizar fila
+      </button>
+      {erro && <p style={{ fontSize: "0.82rem", color: "#EF4444", fontWeight: 700, margin: "0 0 12px", lineHeight: 1.45 }}>{erro}</p>}
+      {itens === null ? (
+        <p style={{ color: c.textoSub, fontSize: "0.85rem" }}>Carregando a fila...</p>
+      ) : itens.length === 0 ? (
+        <p style={{ color: c.textoSub, fontSize: "0.88rem", lineHeight: 1.5, margin: 0 }}>
+          ✅ Nenhum item aguardando revisão. Quando o validador sinalizar
+          alguma questão, ela aparece aqui.
+        </p>
+      ) : (
+        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          {itens.map((item) => (
+            <div key={item.id} style={{ background: c.card2, border: `1.5px solid ${c.borda}`, borderRadius: 16, padding: "14px 16px" }}>
+              <p style={{ fontSize: "0.75rem", fontWeight: 800, color: c.accent, textTransform: "uppercase", margin: "0 0 4px", lineHeight: 1.4 }}>
+                {NOMES_DISC[item.disciplina] || item.disciplina} · {NOMES_SERIE[item.serie] || item.serie} · {NOMES_BIM[item.bimestre] || item.bimestre}
+                {item.criancaNome ? ` · ${item.criancaNome}` : ""}
+                {item.origem ? ` · ${item.origem}` : ""}
+              </p>
+              <p style={{ fontSize: "0.95rem", fontWeight: 800, color: c.texto, margin: "0 0 6px", lineHeight: 1.4 }}>{item.titulo || item.tema || "Missão sem título"}</p>
+              {(item.motivos || []).map((m, i) => (
+                <p key={i} style={{ fontSize: "0.82rem", color: "#B45309", background: "#F59E0B18", border: "1.5px solid #F59E0B44", borderRadius: 10, padding: "8px 10px", margin: "0 0 6px", lineHeight: 1.45 }}>
+                  ⚠️ {m}
+                </p>
+              ))}
+              {item.resumo && (
+                <p style={{ fontSize: "0.82rem", color: c.textoSub, lineHeight: 1.55, margin: "8px 0 0", whiteSpace: "pre-wrap" }}>{item.resumo}</p>
+              )}
+              <PerguntasRevisao titulo="Quiz" perguntas={item.quiz} c={c} />
+              <PerguntasRevisao titulo="Quiz reserva" perguntas={item.quizReserva} c={c} />
+              {item.extra && (
+                <div style={{ marginTop: 10 }}>
+                  <p style={{ fontSize: "0.78rem", fontWeight: 800, color: c.texto, margin: "0 0 6px" }}>Atividade extra ({item.extra.tipo || "variada"})</p>
+                  <pre style={{ fontSize: "0.75rem", color: c.textoSub, whiteSpace: "pre-wrap", wordBreak: "break-word", lineHeight: 1.5, margin: 0, fontFamily: "'Nunito', sans-serif" }}>
+                    {JSON.stringify(item.extra, null, 2)}
+                  </pre>
+                </div>
+              )}
+              {item.explique?.pergunta && (
+                <p style={{ fontSize: "0.82rem", color: c.textoSub, lineHeight: 1.5, margin: "10px 0 0" }}>
+                  <strong style={{ color: c.texto }}>Explique com suas palavras:</strong> {item.explique.pergunta}
+                </p>
+              )}
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 14 }}>
+                <button disabled={!!concluindo} onClick={() => concluir(item.id, "revisado")} style={{ flex: "1 1 150px", padding: 12, borderRadius: 12, border: "none", background: c.accent, color: "#fff", fontWeight: 900, fontSize: "0.88rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif" }}>
+                  {concluindo === item.id + "revisado" ? "Salvando..." : "✅ Revisado — está certo"}
+                </button>
+                <button disabled={!!concluindo} onClick={() => concluir(item.id, "corrigido")} style={{ flex: "1 1 150px", padding: 12, borderRadius: 12, border: `2px solid ${c.azul}`, background: "transparent", color: c.azul, fontWeight: 900, fontSize: "0.88rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif" }}>
+                  {concluindo === item.id + "corrigido" ? "Salvando..." : "🛠️ Corrigido"}
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function AdminPage({ userPai }) {
   const navigate = useNavigate();
   const { tema, alternarTema } = useTema();
@@ -307,7 +440,7 @@ export default function AdminPage({ userPai }) {
               color: c.accent,
             }}
           >
-            🎙️ Painel Admin — Podcasts
+            🧑‍🏫 Painel Admin — Revisão e Podcasts
           </span>
         </div>
         <button
@@ -339,6 +472,8 @@ export default function AdminPage({ userPai }) {
           gap: 16,
         }}
       >
+        <FilaRevisao c={c} />
+
         {/* Upload */}
         <div
           style={{

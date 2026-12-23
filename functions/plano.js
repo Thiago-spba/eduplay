@@ -64,7 +64,11 @@ function pixValido(dados, agora = new Date()) {
   return diffMs >= 0 && diffMs < dias * 24 * 60 * 60 * 1000
 }
 
-function planoValido(dados, agora = new Date()) {
+// Trial é do RESPONSÁVEL, não da criança: criar uma criança nova não
+// renova os 5 dias. Quem chama passa o início gravado no documento do
+// responsável (trialInicioResponsavel); sem ele, vale o da criança
+// (famílias antigas, antes da sincronização).
+function planoValido(dados, agora = new Date(), opcoes = {}) {
   if (!dados || typeof dados !== 'object') return false
 
   // 1. Cartão: assinatura recorrente autorizada no Mercado Pago.
@@ -85,7 +89,9 @@ function planoValido(dados, agora = new Date()) {
   // acesso da criança). Sem trialInicio, vale a data de criação do perfil
   // — o responsável pode gerar as primeiras missões antes de a criança
   // entrar, mas o relógio do trial já está correndo desde o cadastro.
-  const trialInicio = paraData(dados.trialInicio) || paraData(dados.criadoEm)
+  const trialInicio = paraData(opcoes.trialInicioResponsavel) ||
+    paraData(dados.trialInicioResponsavel) ||
+    paraData(dados.trialInicio) || paraData(dados.criadoEm)
   if (!trialInicio) return false
   if (trialInicio.getTime() > agora.getTime()) return false
   return diasUteisTrial(trialInicio, agora) < 5

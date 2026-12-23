@@ -9,7 +9,7 @@ import NovidadesPainel from "../components/NovidadesPainel";
 import AvatarCrianca, { AVATARES_SVG } from "../components/AvatarCrianca";
 import { ConfigResumo, CaixaResumos } from "../components/ResumoPais";
 import { functions } from "../services/firebaseFunctions";
-import { hashPin, pinValido } from "../utils/pinParental";
+import { pinValido } from "../utils/pinParental";
 import { auth } from "../services/auth";
 import {
   getResponsavel,
@@ -3593,6 +3593,12 @@ function DepoimentoCard({ d, i, c, e }) {
 
 export default function PaisPage({ userPai, timer }) {
   const navigate = useNavigate();
+  // Ao abrir o painel: trial do responsável sincronizado/espelhado e PIN
+  // antigo migrado para fora do documento da criança (silencioso).
+  useEffect(() => {
+    httpsCallable(functions, "sincronizarTrialResponsavel")({}).catch(() => {});
+    httpsCallable(functions, "migrarPinParental")({}).catch(() => {});
+  }, []);
   const { tema, alternarTema } = useTema();
   const e = tema === "escuro";
 
@@ -3960,7 +3966,7 @@ export default function PaisPage({ userPai, timer }) {
     if (!filho?.id) return;
     setMsgBloqueio("");
     const querTrocarPin = pinNovo !== "" || pinConfirmar !== "";
-    if (ativar && !filho.pinParentalHash && !querTrocarPin) {
+    if (ativar && !filho.pinParentalHash && !filho.pinDefinido && !querTrocarPin) {
       setMsgBloqueio("Defina um PIN de 4 números para ativar o bloqueio.");
       return;
     }
@@ -3980,8 +3986,14 @@ export default function PaisPage({ userPai, timer }) {
         bloqueioTempoAtivo: ativar,
         tempoEstudoMin: config.tempoEstudo,
       };
-      if (querTrocarPin) dados.pinParentalHash = await hashPin(filho.id, pinNovo);
       await atualizarCrianca(filho.id, dados);
+      // PIN vai para o servidor (hash fora do documento da criança).
+      if (querTrocarPin) {
+        const definirPin = httpsCallable(functions, "definirPinParental");
+        await definirPin({ codigoAcesso: filho.id, pin: pinNovo });
+        dados.pinDefinido = true;
+        delete dados.pinParentalHash;
+      }
       await salvarResponsavel(userPai.uid, { tempoEstudo: config.tempoEstudo });
       setFilho((f) => ({ ...f, ...dados }));
       setBloqueioAtivo(ativar);
@@ -4051,6 +4063,9 @@ export default function PaisPage({ userPai, timer }) {
         status: "ativo",
       };
       await criarCrianca(codigo, dados);
+      // Trial é do responsável: espelha o início já existente na criança
+      // nova, para ela não ganhar 5 dias novos.
+      httpsCallable(functions, "sincronizarTrialResponsavel")({}).catch(() => {});
       setFilho({ id: codigo, ...dados });
       setConfig((prev) => ({ ...prev, serie: serieFilho }));
       setEtapa("codigo");
@@ -8470,7 +8485,7 @@ export default function PaisPage({ userPai, timer }) {
                 {bloqueioAtivo
                   ? `Ativado: a criança usa até ${config.tempoEstudo} min por dia e depois a tela bloqueia pedindo o PIN.`
                   : "Desativado. Ao ativar, a criança usa até o tempo/dia escolhido acima e depois a tela bloqueia pedindo o PIN."}
-                {filho?.pinParentalHash ? " PIN já definido — preencha abaixo só para trocar." : " Para ativar, defina um PIN de 4 números."}
+                {(filho?.pinParentalHash || filho?.pinDefinido) ? " PIN já definido — preencha abaixo só para trocar." : " Para ativar, defina um PIN de 4 números."}
               </p>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
                 <input type="password" inputMode="numeric" maxLength={4} placeholder="Novo PIN" aria-label="Novo PIN de 4 números"
@@ -9494,6 +9509,27 @@ export default function PaisPage({ userPai, timer }) {
                   </p>
                 </div>
               </div>
+              {userPai?.email === "thiago.rpba@gmail.com" && (
+                <button
+                  onClick={() => navigate("/admin")}
+                  style={{
+                    width: "100%",
+                    padding: "12px",
+                    borderRadius: 12,
+                    border: "2px solid #00D4AA",
+                    background: "#00D4AA18",
+                    color: c.texto,
+                    fontWeight: 900,
+                    fontSize: "0.88rem",
+                    cursor: "pointer",
+                    fontFamily: "'Nunito', sans-serif",
+                    marginBottom: 10,
+                    lineHeight: 1.4,
+                  }}
+                >
+                  🧑‍🏫 Painel admin — fila de revisão pedagógica
+                </button>
+              )}
               <button
                 onClick={handleLogout}
                 style={{
