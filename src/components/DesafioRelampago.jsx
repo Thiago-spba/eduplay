@@ -25,7 +25,8 @@ function indiceCerto(q) {
 
 export function escolherDesafio(missoesTodas, hojeSP) {
   // Missão mais recente concluída ANTES de hoje
-  const anteriores = missoesTodas
+  const anteriores = (Array.isArray(missoesTodas) ? missoesTodas : [])
+    .filter((m) => m && typeof m === "object")
     .map((m) => ({ m, dia: dataConclusaoSP(m) }))
     .filter((x) => x.dia && x.dia < hojeSP && Array.isArray(x.m.atividades?.quiz) && x.m.atividades.quiz.length)
     .sort((a, b) => (a.dia < b.dia ? 1 : -1));

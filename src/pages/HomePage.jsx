@@ -146,10 +146,11 @@ export default function HomePage({ playerName }) {
           // Premio agora e lido direto do doc da crianca (espelhado pelo painel do pai)
           const criancaFB = await getCrianca(codigoAcesso);
           if (criancaFB && typeof criancaFB.premio === "string" && criancaFB.premio.length > 0) {
+            const [freqBruta, ...resto] = criancaFB.premio.split("|");
             setPremioConfig({
-              texto: criancaFB.premio.includes("|") ? criancaFB.premio.split("|")[1] : criancaFB.premio,
-              imagemUrl: criancaFB.premioImagemUrl || null,
-              freq: criancaFB.premio.includes("|") ? criancaFB.premio.split("|")[0] : "Semanal"
+              texto: (resto.length ? resto.join("|") : freqBruta).trim() || "Prêmio surpresa",
+              imagemUrl: typeof criancaFB.premioImagemUrl === "string" ? criancaFB.premioImagemUrl : null,
+              freq: resto.length ? freqBruta.trim() || "Semanal" : "Semanal"
             });
           }
         } catch (errSeguranca) {
@@ -176,8 +177,8 @@ export default function HomePage({ playerName }) {
   // ── Missão principal ──
   const missaoPrincipal = (() => {
     for (const id of ORDEM_DISCIPLINAS) {
-      const lista = missoes[id] || [];
-      const pendentes = lista.filter((m) => !m.feita);
+      const lista = Array.isArray(missoes[id]) ? missoes[id] : [];
+      const pendentes = lista.filter((m) => m && !m.feita);
       if (pendentes.length > 0)
         return { id, missao: pendentes[0], ...DISCIPLINAS_META[id] };
     }
@@ -187,9 +188,9 @@ export default function HomePage({ playerName }) {
   // ── Outras disciplinas com missões pendentes ──
   // ── Demais missoes pendentes (todas, de todas as disciplinas) ──
   const missoesPendentesResto = ORDEM_DISCIPLINAS.flatMap((id) => {
-    const lista = missoes[id] || [];
+    const lista = Array.isArray(missoes[id]) ? missoes[id] : [];
     return lista
-      .filter((m) => !m.feita)
+      .filter((m) => m && !m.feita)
       .map((m) => ({ id, missao: m, ...DISCIPLINAS_META[id] }));
   });
 

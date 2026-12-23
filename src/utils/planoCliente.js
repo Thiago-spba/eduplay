@@ -10,8 +10,12 @@
 export function paraDataCliente(valor) {
   if (!valor) return null;
   if (typeof valor.toDate === "function") {
-    const d = valor.toDate();
-    return d instanceof Date && !isNaN(d) ? d : null;
+    try {
+      const d = valor.toDate();
+      return d instanceof Date && !isNaN(d) ? d : null;
+    } catch {
+      return null;
+    }
   }
   const d = new Date(valor);
   return isNaN(d) ? null : d;

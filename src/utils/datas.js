@@ -2,8 +2,17 @@
 // Ficam fora de services/db.js para o App poder usá-las no boot (landing)
 // sem baixar os chunks do Firestore só para saber se é fim de semana.
 
-export const fmtDataSP = (d) =>
-  d.toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+/**
+ * Data no formato AAAA-MM-DD (fuso SP). Sem argumento = hoje.
+ * (O useTimer chama fmtDataSP() para "hoje"; sem o padrão, a chamada
+ * lançava TypeError e a criança caía no ErrorBoundary ao entrar.)
+ * Data inválida também cai para hoje em vez de derrubar a tela.
+ */
+export const fmtDataSP = (d = new Date()) => {
+  const data = d == null ? new Date() : d instanceof Date ? d : new Date(d);
+  const valida = !isNaN(data) ? data : new Date();
+  return valida.toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+};
 
 /** Sábado ou domingo no fuso de SP — dia sem missões */
 export function ehFimDeSemanaSP(data = new Date()) {
