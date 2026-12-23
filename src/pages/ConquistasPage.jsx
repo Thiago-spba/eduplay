@@ -1,6 +1,10 @@
 import { useState, useEffect } from "react";
+import { useNavigate } from "react-router-dom";
 import { useTema } from "../context/ThemeContext";
 import BottomNav from "../components/BottomNav";
+import TrilhaDoSaber from "../components/TrilhaDoSaber";
+import AvatarCrianca from "../components/AvatarCrianca";
+import { calcularNivel, tituloDoNivel, montarMundos } from "../utils/trilha";
 import { getProgresso, getTodasMissoes, getCrianca, sequenciaAtual, diasDesdeUltimoEstudo, statusDiaSP } from "../services/db";
 
 const DISC = {
@@ -10,41 +14,6 @@ const DISC = {
   ciencias: { label: "Ciências", icone: "🔬", cor: "#3DDC84" },
   portugues: { label: "Português", icone: "✍️", cor: "#FF6B7A" },
 };
-
-// ─────────────────────────────────────────────────────────────
-// NÍVEL INFINITO — os 20 marcos originais permanecem intactos;
-// depois deles a progressão continua para sempre.
-// ─────────────────────────────────────────────────────────────
-const MARCOS = [
-  0, 5, 10, 20, 35, 55, 80, 110, 145, 185, 230, 280, 340, 410, 490, 580, 680,
-  790, 910, 1000,
-];
-
-function marcoDoNivel(idx) {
-  if (idx < MARCOS.length) return MARCOS[idx];
-  // Após o nível 20: cada nível exige +120 missões (jornada sem fim)
-  return MARCOS[MARCOS.length - 1] + (idx - (MARCOS.length - 1)) * 120;
-}
-
-function calcularNivel(total) {
-  let nivel = 1;
-  while (total >= marcoDoNivel(nivel)) nivel++;
-  const atual = marcoDoNivel(nivel - 1);
-  const prox = marcoDoNivel(nivel);
-  const pct =
-    prox > atual ? Math.round(((total - atual) / (prox - atual)) * 100) : 100;
-  return { nivel, pct: Math.min(pct, 100), atual, prox };
-}
-
-// Identidade que cresce com a criança
-function tituloDoNivel(nivel) {
-  if (nivel < 5) return { titulo: "Explorador", emoji: "🧭" };
-  if (nivel < 10) return { titulo: "Investigador", emoji: "🔍" };
-  if (nivel < 15) return { titulo: "Pesquisador", emoji: "📖" };
-  if (nivel < 20) return { titulo: "Cientista", emoji: "🔬" };
-  if (nivel < 30) return { titulo: "Mestre do Saber", emoji: "🎓" };
-  return { titulo: "Lenda do Saber", emoji: "🏛️" };
-}
 
 // ─────────────────────────────────────────────────────────────
 // DATAS NO FUSO DE SÃO PAULO (corrige o calendário deslocado)
@@ -271,231 +240,6 @@ function gerarMensagens(progresso, missoesPorDisc, nome) {
 }
 
 // ─────────────────────────────────────────────────────────────
-// TRILHA DO SABER — mapa interativo da jornada
-// ─────────────────────────────────────────────────────────────
-function TrilhaDoSaber({ nivelInfo, totalFeitas, c, e }) {
-  const [selecionado, setSelecionado] = useState(nivelInfo.nivel);
-
-  // Mostra do nível 1 (ou atual-2) até atual+3 — a estrada continua...
-  const inicio = Math.max(1, nivelInfo.nivel - 2);
-  const fim = nivelInfo.nivel + 3;
-  const niveis = [];
-  for (let n = inicio; n <= fim; n++) niveis.push(n);
-
-  const altura = niveis.length * 86 + 40;
-  const xEsq = 80,
-    xDir = 220,
-    cxMeio = 150;
-
-  const pos = niveis.map((n, i) => ({
-    nivel: n,
-    x: i % 2 === 0 ? xEsq : xDir,
-    y: 40 + i * 86,
-  }));
-
-  // Caminho sinuoso ligando os nós
-  let path = `M ${pos[0].x} ${pos[0].y}`;
-  for (let i = 1; i < pos.length; i++) {
-    const a = pos[i - 1],
-      b = pos[i];
-    path += ` C ${a.x} ${a.y + 43}, ${b.x} ${b.y - 43}, ${b.x} ${b.y}`;
-  }
-
-  const infoSel = (() => {
-    const m = marcoDoNivel(selecionado - 1);
-    const mProx = marcoDoNivel(selecionado);
-    const tit = tituloDoNivel(selecionado);
-    if (selecionado < nivelInfo.nivel)
-      return {
-        emoji: "✅",
-        titulo: `Nível ${selecionado} · ${tit.titulo}`,
-        texto: `Conquistado! Você passou por aqui com ${m}+ missões. Esse caminho já é seu.`,
-      };
-    if (selecionado === nivelInfo.nivel)
-      return {
-        emoji: "📍",
-        titulo: `Você está aqui! Nível ${selecionado} · ${tit.titulo}`,
-        texto: `Faltam ${Math.max(0, mProx - totalFeitas)} ${mProx - totalFeitas === 1 ? "missão" : "missões"} para o nível ${selecionado + 1}. Um passo de cada vez!`,
-      };
-    return {
-      emoji: "🔒",
-      titulo: `Nível ${selecionado} · ${tit.titulo}`,
-      texto: `Para chegar aqui: ${m} missões no total. Faltam ${Math.max(0, m - totalFeitas)}. A trilha está esperando você.`,
-    };
-  })();
-
-  return (
-    <div
-      style={{
-        background: c.card,
-        border: `1.5px solid ${c.borda}`,
-        borderRadius: 16,
-        padding: 16,
-        overflow: "hidden",
-      }}
-    >
-      <p
-        style={{
-          fontSize: "0.88rem",
-          fontWeight: 700,
-          color: c.texto,
-          margin: "0 0 4px",
-          fontFamily: "'Fredoka', sans-serif",
-        }}
-      >
-        🗺️ Trilha do Saber
-      </p>
-      <p style={{ fontSize: "0.72rem", color: c.textoSub, margin: "0 0 8px" }}>
-        Toque nas estações da sua jornada — ela não tem fim!
-      </p>
-
-      <svg
-        viewBox={`0 0 300 ${altura}`}
-        width="100%"
-        style={{ maxWidth: 320, margin: "0 auto", display: "block" }}
-      >
-        {/* Estrada */}
-        <path
-          d={path}
-          fill="none"
-          stroke={e ? "#2D3D50" : "#E2E8F0"}
-          strokeWidth="10"
-          strokeLinecap="round"
-        />
-        <path
-          d={path}
-          fill="none"
-          stroke="#0F6E56"
-          strokeWidth="10"
-          strokeLinecap="round"
-          strokeDasharray="2000"
-          strokeDashoffset="2000"
-          style={{ animation: "edu-trilha 2.5s ease forwards" }}
-          pathLength="2000"
-        />
-        {/* Continuação da estrada (a jornada não acaba) */}
-        <text
-          x={pos[pos.length - 1].x}
-          y={altura - 4}
-          textAnchor="middle"
-          fontSize="14"
-          fill={c.textoSub}
-        >
-          ⋯
-        </text>
-
-        {pos.map((p) => {
-          const feito = p.nivel < nivelInfo.nivel;
-          const atual = p.nivel === nivelInfo.nivel;
-          const sel = p.nivel === selecionado;
-          return (
-            <g
-              key={p.nivel}
-              onClick={() => setSelecionado(p.nivel)}
-              style={{ cursor: "pointer" }}
-            >
-              {atual && (
-                <circle
-                  cx={p.x}
-                  cy={p.y}
-                  r="26"
-                  fill="none"
-                  stroke="#FFD700"
-                  strokeWidth="2"
-                  opacity="0.6"
-                  style={{ animation: "edu-pulso 1.8s ease-in-out infinite" }}
-                />
-              )}
-              <circle
-                cx={p.x}
-                cy={p.y}
-                r="20"
-                fill={
-                  atual
-                    ? "#FFD700"
-                    : feito
-                      ? "#0F6E56"
-                      : e
-                        ? "#1A2633"
-                        : "#F0F4F8"
-                }
-                stroke={sel ? "#FFD700" : feito || atual ? "#0F6E56" : c.borda}
-                strokeWidth={sel ? 3 : 2}
-              />
-              <text
-                x={p.x}
-                y={p.y + 1}
-                textAnchor="middle"
-                dominantBaseline="middle"
-                fontSize="13"
-                fontWeight="800"
-                fill={atual ? "#633806" : feito ? "#E1F5EE" : c.textoSub}
-                fontFamily="Nunito, sans-serif"
-              >
-                {feito ? "✓" : atual ? "★" : p.nivel}
-              </text>
-              <text
-                x={p.x}
-                y={p.y + 34}
-                textAnchor="middle"
-                fontSize="9"
-                fontWeight="700"
-                fill={atual ? "#FFD700" : c.textoSub}
-                fontFamily="Nunito, sans-serif"
-              >
-                Nv {p.nivel}
-              </text>
-            </g>
-          );
-        })}
-      </svg>
-
-      {/* Card de detalhe da estação selecionada */}
-      <div
-        key={selecionado}
-        style={{
-          marginTop: 10,
-          background: e ? "#0F6E5622" : "#E1F5EE",
-          border: "1.5px solid #5DCAA5",
-          borderRadius: 12,
-          padding: "10px 14px",
-          display: "flex",
-          gap: 10,
-          alignItems: "flex-start",
-          animation: "edu-surgir 0.35s ease",
-        }}
-      >
-        <span style={{ fontSize: "1.4rem", flexShrink: 0 }}>
-          {infoSel.emoji}
-        </span>
-        <div>
-          <p
-            style={{
-              fontSize: "0.8rem",
-              fontWeight: 800,
-              color: c.texto,
-              margin: "0 0 2px",
-            }}
-          >
-            {infoSel.titulo}
-          </p>
-          <p
-            style={{
-              fontSize: "0.75rem",
-              color: c.textoSub,
-              margin: 0,
-              lineHeight: 1.5,
-            }}
-          >
-            {infoSel.texto}
-          </p>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// ─────────────────────────────────────────────────────────────
 // RADAR (mantido do original)
 // ─────────────────────────────────────────────────────────────
 function RadarHabilidades({ missoesPorDisc, c, e }) {
@@ -631,6 +375,7 @@ function RadarHabilidades({ missoesPorDisc, c, e }) {
 // PÁGINA
 // ─────────────────────────────────────────────────────────────
 export default function ConquistasPage() {
+  const navigate = useNavigate();
   const { tema, alternarTema } = useTema();
   const e = tema === "escuro";
 
@@ -870,17 +615,20 @@ export default function ConquistasPage() {
           >
             {tit.emoji}
           </span>
-          <p
-            style={{
-              fontSize: "0.65rem",
-              letterSpacing: 2,
-              color: "#9FE1CB",
-              margin: "0 0 8px",
-              textTransform: "uppercase",
-            }}
-          >
-            Agente {tit.titulo}
-          </p>
+          <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 8 }}>
+            <AvatarCrianca fotoUrl={crianca?.fotoUrl} avatar={crianca?.avatar} nome={nome} tamanho={54} />
+            <p
+              style={{
+                fontSize: "0.65rem",
+                letterSpacing: 2,
+                color: "#9FE1CB",
+                margin: 0,
+                textTransform: "uppercase",
+              }}
+            >
+              Agente {tit.titulo}
+            </p>
+          </div>
           <p
             style={{
               fontSize: "1.3rem",
@@ -1001,10 +749,15 @@ export default function ConquistasPage() {
 
         {/* TRILHA DO SABER */}
         <TrilhaDoSaber
+          mundos={montarMundos(missoesPorDisc)}
           nivelInfo={nivelInfo}
           totalFeitas={totalFeitas}
+          diasSeguidos={dias}
+          crianca={crianca}
+          nome={nome}
           c={c}
           e={e}
+          onAbrirMateria={(id) => navigate(`/${id}`)}
         />
 
         {/* RADAR */}

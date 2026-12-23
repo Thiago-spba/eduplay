@@ -6,6 +6,7 @@ import { logout } from "../services/auth";
 import { gerarMissaoIA } from "../services/ia";
 import { httpsCallable } from "firebase/functions";
 import NovidadesPainel from "../components/NovidadesPainel";
+import AvatarCrianca, { AVATARES_SVG } from "../components/AvatarCrianca";
 import { ConfigResumo, CaixaResumos } from "../components/ResumoPais";
 import { functions } from "../services/firebaseFunctions";
 import { hashPin, pinValido } from "../utils/pinParental";
@@ -34,6 +35,22 @@ import {
   dataConclusaoSP,
   inicioSemanaSP,
 } from "../services/db";
+
+// Foto da criança: recorta quadrada e comprime no navegador (256x256,
+// JPEG) antes de subir — arquivo final de poucos KB, leve para abrir.
+async function comprimirFotoCrianca(file) {
+  const bitmap = await createImageBitmap(file);
+  const lado = Math.min(bitmap.width, bitmap.height);
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(bitmap, (bitmap.width - lado) / 2, (bitmap.height - lado) / 2, lado, lado, 0, 0, 256, 256);
+  bitmap.close?.();
+  return new Promise((resolve, reject) =>
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("compressao"))), "image/jpeg", 0.82),
+  );
+}
 
 const MAX_MISSOES_DIA_DEFAULT = 3;
 const VERSAO_TERMOS = "1.0";
@@ -3646,6 +3663,9 @@ export default function PaisPage({ userPai, timer }) {
   const [acessoRenovado, setAcessoRenovado] = useState(false);
   const [avatarFilho, setAvatarFilho] = useState("🧑‍🚀");
   const [mostrarAvatares, setMostrarAvatares] = useState(false);
+  const [fotoFilhoUrl, setFotoFilhoUrl] = useState(null);
+  const [enviandoFotoFilho, setEnviandoFotoFilho] = useState(false);
+  const [msgFotoFilho, setMsgFotoFilho] = useState("");
   const [bloqueioAtivo, setBloqueioAtivo] = useState(false);
   const [pinNovo, setPinNovo] = useState("");
   const [pinConfirmar, setPinConfirmar] = useState("");
@@ -3777,8 +3797,7 @@ export default function PaisPage({ userPai, timer }) {
           setPixDiasRestantes(crianca.pixDiasRestantes);
         if (crianca.plano === "pix_expirado") setPixExpirado(true);
         if (crianca.avatar) setAvatarFilho(crianca.avatar);
-        if (crianca.avatar) setAvatarFilho(crianca.avatar);
-        if (crianca.avatar) setAvatarFilho(crianca.avatar);
+        setFotoFilhoUrl(typeof crianca.fotoUrl === "string" ? crianca.fotoUrl : null);
         if (resp.premio) setPremio(resp.premio);
         if (resp.premioImagemUrl) setPremioImagemUrl(resp.premioImagemUrl);
         if (resp.limiteMissoes) setLimiteMissoes(resp.limiteMissoes);
@@ -5620,7 +5639,7 @@ export default function PaisPage({ userPai, timer }) {
                       position: "relative",
                     }}
                   >
-                    {avatarFilho}
+                    <AvatarCrianca fotoUrl={fotoFilhoUrl} avatar={avatarFilho} nome={filho?.nome} tamanho={52} borda="transparent" />
                     <div
                       style={{
                         position: "absolute",
@@ -5654,9 +5673,116 @@ export default function PaisPage({ userPai, timer }) {
                         gridTemplateColumns: "repeat(4,1fr)",
                         gap: 8,
                         boxShadow: "0 8px 24px rgba(0,0,0,0.2)",
-                        width: 200,
+                        width: 248,
+                        maxWidth: "calc(100vw - 48px)",
+                        boxSizing: "border-box",
                       }}
                     >
+                      <div style={{ gridColumn: "1 / -1" }}>
+                        <p style={{ margin: "0 0 6px", fontSize: "0.72rem", fontWeight: 900, color: c.texto }}>
+                          Foto da criança
+                        </p>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          id="fotoFilhoInput"
+                          style={{ display: "none" }}
+                          onChange={async (ev) => {
+                            const file = ev.target.files?.[0];
+                            ev.target.value = "";
+                            if (!file || !filho?.id) return;
+                            if (!file.type.startsWith("image/") || file.size > 10 * 1024 * 1024) {
+                              setMsgFotoFilho("Escolha uma imagem de até 10 MB.");
+                              return;
+                            }
+                            setEnviandoFotoFilho(true);
+                            setMsgFotoFilho("");
+                            try {
+                              const blob = await comprimirFotoCrianca(file);
+                              const { storage, db } = await import("../services/firebaseDb");
+                              const { ref, uploadBytes, getDownloadURL } = await import("firebase/storage");
+                              const { doc, setDoc } = await import("firebase/firestore");
+                              const storageRef = ref(storage, `avatares/${userPai.uid}_${Date.now()}`);
+                              await uploadBytes(storageRef, blob, { contentType: "image/jpeg" });
+                              const url = await getDownloadURL(storageRef);
+                              await setDoc(doc(db, "criancas", filho.id), { fotoUrl: url }, { merge: true });
+                              setFotoFilhoUrl(url);
+                              setMsgFotoFilho("Foto salva! Ela aparece na tela da criança.");
+                            } catch (_) {
+                              setMsgFotoFilho("Não consegui enviar a foto. Tente outra imagem.");
+                            }
+                            setEnviandoFotoFilho(false);
+                          }}
+                        />
+                        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                          <button
+                            type="button"
+                            disabled={enviandoFotoFilho}
+                            onClick={() => document.getElementById("fotoFilhoInput")?.click()}
+                            style={{ flex: "1 1 120px", minWidth: 0, boxSizing: "border-box", padding: "9px 10px", borderRadius: 10, border: `1.5px solid ${c.accent}`, background: `${c.accent}18`, color: c.texto, fontWeight: 900, fontSize: "0.78rem", cursor: "pointer" }}
+                          >
+                            {enviandoFotoFilho ? "Enviando..." : fotoFilhoUrl ? "Trocar foto" : "Enviar foto"}
+                          </button>
+                          {fotoFilhoUrl && (
+                            <button
+                              type="button"
+                              disabled={enviandoFotoFilho}
+                              onClick={async () => {
+                                setEnviandoFotoFilho(true);
+                                try {
+                                  const { storage, db } = await import("../services/firebaseDb");
+                                  const { ref, deleteObject } = await import("firebase/storage");
+                                  const { doc, setDoc } = await import("firebase/firestore");
+                                  await setDoc(doc(db, "criancas", filho.id), { fotoUrl: null }, { merge: true });
+                                  await deleteObject(ref(storage, fotoFilhoUrl)).catch(() => {});
+                                  setFotoFilhoUrl(null);
+                                  setMsgFotoFilho("Foto removida.");
+                                } catch (_) {
+                                  setMsgFotoFilho("Não consegui remover a foto.");
+                                }
+                                setEnviandoFotoFilho(false);
+                              }}
+                              style={{ flex: "1 1 90px", minWidth: 0, boxSizing: "border-box", padding: "9px 10px", borderRadius: 10, border: `1.5px solid ${c.borda}`, background: "transparent", color: c.texto, fontWeight: 800, fontSize: "0.78rem", cursor: "pointer" }}
+                            >
+                              Remover
+                            </button>
+                          )}
+                        </div>
+                        {msgFotoFilho && (
+                          <p style={{ margin: "6px 0 0", fontSize: "0.72rem", color: c.textoSub, lineHeight: 1.45 }}>{msgFotoFilho}</p>
+                        )}
+                        <p style={{ margin: "10px 0 2px", fontSize: "0.72rem", fontWeight: 900, color: c.texto }}>
+                          Ou escolha um avatar ilustrado
+                        </p>
+                      </div>
+                      {AVATARES_SVG.map((av) => (
+                        <div
+                          key={av.id}
+                          title={av.nome}
+                          aria-label={`Avatar ${av.nome}`}
+                          onClick={async () => {
+                            setAvatarFilho(av.id);
+                            setMostrarAvatares(false);
+                            try {
+                              const { db } = await import("../services/firebaseDb");
+                              const { doc, setDoc } = await import("firebase/firestore");
+                              await setDoc(doc(db, "criancas", filho.id), { avatar: av.id, fotoUrl: null }, { merge: true });
+                              setFotoFilhoUrl(null);
+                            } catch (_) {}
+                          }}
+                          style={{
+                            cursor: "pointer",
+                            padding: 3,
+                            borderRadius: 10,
+                            background: avatarFilho === av.id && !fotoFilhoUrl ? `${c.accent}22` : "transparent",
+                            border: avatarFilho === av.id && !fotoFilhoUrl ? `1.5px solid ${c.accent}` : "1.5px solid transparent",
+                            display: "flex",
+                            justifyContent: "center",
+                          }}
+                        >
+                          <AvatarCrianca avatar={av.id} tamanho={42} borda="transparent" />
+                        </div>
+                      ))}
                       {[
                         "🧑‍🚀",
                         "🦸",
@@ -5679,6 +5805,7 @@ export default function PaisPage({ userPai, timer }) {
                           key={em}
                           onClick={async () => {
                             setAvatarFilho(em);
+                            setFotoFilhoUrl(null);
                             setMostrarAvatares(false);
                             try {
                               const { db } =
@@ -5687,7 +5814,7 @@ export default function PaisPage({ userPai, timer }) {
                                 await import("firebase/firestore");
                               await setDoc(
                                 doc(db, "criancas", filho.id),
-                                { avatar: em },
+                                { avatar: em, fotoUrl: null },
                                 { merge: true },
                               );
                             } catch (_) {}
@@ -8318,10 +8445,10 @@ export default function PaisPage({ userPai, timer }) {
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
                 <input type="password" inputMode="numeric" maxLength={4} placeholder="Novo PIN" aria-label="Novo PIN de 4 números"
                   value={pinNovo} onChange={(ev) => setPinNovo(ev.target.value.replace(/\D/g, ""))}
-                  style={{ flex: "1 1 150px", minWidth: 0, width: "100%", boxSizing: "border-box", padding: "12px 10px", borderRadius: 12, border: `1.5px solid ${c.borda}`, background: c.card2, color: c.texto, fontSize: "1rem", lineHeight: 1.2, textAlign: "center", letterSpacing: 3, textIndent: 3 }} />
+                  style={{ flex: "1 1 170px", minWidth: 0, width: "100%", boxSizing: "border-box", padding: "12px 6px", borderRadius: 12, border: `1.5px solid ${c.borda}`, background: c.card2, color: c.texto, fontSize: "0.95rem", lineHeight: 1.2, textAlign: "center", letterSpacing: 2, textIndent: 2 }} />
                 <input type="password" inputMode="numeric" maxLength={4} placeholder="Confirmar PIN" aria-label="Confirmar PIN de 4 números"
                   value={pinConfirmar} onChange={(ev) => setPinConfirmar(ev.target.value.replace(/\D/g, ""))}
-                  style={{ flex: "1 1 150px", minWidth: 0, width: "100%", boxSizing: "border-box", padding: "12px 10px", borderRadius: 12, border: `1.5px solid ${c.borda}`, background: c.card2, color: c.texto, fontSize: "1rem", lineHeight: 1.2, textAlign: "center", letterSpacing: 3, textIndent: 3 }} />
+                  style={{ flex: "1 1 170px", minWidth: 0, width: "100%", boxSizing: "border-box", padding: "12px 6px", borderRadius: 12, border: `1.5px solid ${c.borda}`, background: c.card2, color: c.texto, fontSize: "0.95rem", lineHeight: 1.2, textAlign: "center", letterSpacing: 2, textIndent: 2 }} />
               </div>
               {msgBloqueio && (
                 <p style={{ fontSize: "0.8rem", color: c.texto, margin: "0 0 10px" }}>{msgBloqueio}</p>

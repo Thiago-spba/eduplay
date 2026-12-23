@@ -201,12 +201,13 @@ service cloud.firestore {
     // os campos de pagamento/trial ficam fora: não mudam pelo cliente (S15).
     function criancaCampoPaiValido(d, campo) {
       return campo in [
-          'avatar', 'premio', 'premioImagemUrl', 'missoesPausadas',
+          'avatar', 'fotoUrl', 'premio', 'premioImagemUrl', 'missoesPausadas',
           'pausaMotivo', 'autoPausadaPorInatividade', 'retomadaEm', 'status',
           'acessoLiberado', 'atualizadoEm',
           'bloqueioTempoAtivo', 'tempoEstudoMin', 'pinParentalHash'
         ] &&
         (campo != 'avatar' || textoEntre(d.avatar, 1, 32)) &&
+        (campo != 'fotoUrl' || d.fotoUrl == null || texto(d.fotoUrl, 2048)) &&
         (campo != 'premio' || texto(d.premio, 500)) &&
         (campo != 'premioImagemUrl' ||
           d.premioImagemUrl == null || texto(d.premioImagemUrl, 2048)) &&
@@ -251,13 +252,15 @@ service cloud.firestore {
         // criado/renovado (validado, teto 180d) ou removido (revogar).
         (resource.data.parentId == request.auth.uid &&
          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-           'avatar', 'premio', 'premioImagemUrl', 'missoesPausadas',
+           'avatar', 'fotoUrl', 'premio', 'premioImagemUrl', 'missoesPausadas',
            'pausaMotivo', 'autoPausadaPorInatividade', 'retomadaEm',
            'status', 'acessoLiberado', 'atualizadoEm',
            'bloqueioTempoAtivo', 'tempoEstudoMin', 'pinParentalHash'
          ]) &&
          (!('avatar' in request.resource.data.diff(resource.data).affectedKeys()) ||
           criancaCampoPaiValido(request.resource.data, 'avatar')) &&
+         (!('fotoUrl' in request.resource.data.diff(resource.data).affectedKeys()) ||
+          criancaCampoPaiValido(request.resource.data, 'fotoUrl')) &&
          (!('premio' in request.resource.data.diff(resource.data).affectedKeys()) ||
           criancaCampoPaiValido(request.resource.data, 'premio')) &&
          (!('premioImagemUrl' in request.resource.data.diff(resource.data).affectedKeys()) ||
