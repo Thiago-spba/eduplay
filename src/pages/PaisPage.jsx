@@ -3804,6 +3804,19 @@ export default function PaisPage({ userPai, timer }) {
         if (resp.tempoEstudo)
           setConfig((prev) => ({ ...prev, tempoEstudo: resp.tempoEstudo }));
         if (resp.autoMissoes !== undefined) setAutoMissoes(resp.autoMissoes);
+        // Espelha o modo no doc da criança (a tela dela não lê o doc do
+        // responsável) — só grava quando está diferente do que já tem lá.
+        if (crianca.id && crianca.autoMissoes !== (resp.autoMissoes === true)) {
+          try {
+            const { db } = await import("../services/firebaseDb");
+            const { doc, setDoc } = await import("firebase/firestore");
+            await setDoc(
+              doc(db, "criancas", crianca.id),
+              { autoMissoes: resp.autoMissoes === true },
+              { merge: true },
+            );
+          } catch (_) {}
+        }
         if (resp.serie) {
           setConfig((prev) => ({ ...prev, serie: resp.serie }));
           localStorage.setItem("eduplay_config_serie", resp.serie);
@@ -8551,6 +8564,14 @@ export default function PaisPage({ userPai, timer }) {
                         { autoMissoes: novo },
                         { merge: true },
                       );
+                      // Espelho para a tela da criança saber o modo
+                      if (filho?.id) {
+                        await setDoc(
+                          doc(db, "criancas", filho.id),
+                          { autoMissoes: novo },
+                          { merge: true },
+                        ).catch(() => {});
+                      }
                     } catch (_) {}
                   }}
                   style={{

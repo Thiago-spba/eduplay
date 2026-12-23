@@ -10,6 +10,7 @@ const {
   refMascarada, hashCodigo,
 } = require('./pagamentos')
 const { normQuiz, validarQuiz, problemaDoExtra, revisarMissaoIA } = require('./validador')
+const { ordenarVideosPorSerie } = require('./videos')
 
 const ANTHROPIC_KEY = defineSecret('ANTHROPIC_API_KEY')
 const GOOGLE_TTS_KEY = defineSecret('GOOGLE_TTS_KEY')
@@ -395,6 +396,7 @@ const consumirRateLimitCrianca = (nome, codigoAcesso, limite) =>
 // para o piloto fechado (dezenas de famílias) com folga — revisar ao
 // abrir venda: missão é a chamada de IA mais cara (resposta longa).
 const TETO_DEMO_DIA = 100        // demos gratuitas/dia no site inteiro
+const TETO_DEMO_IP_DIA = 5       // demos/dia por IP (hash; rede escolar compartilha IP)
 const TETO_IA_MISSOES_DIA = 600  // gerarMissao + autoGerarMissoes/dia
 const TETO_IA_GERAL_DIA = 2000   // assistente, avaliação, orientação etc./dia
 const TETO_TTS_DIA = 1000        // áudios novos (fora de cache)/dia
@@ -409,21 +411,141 @@ async function consumirTetoGlobal(nome, limite) {
   }
 }
 
-// Demo: reivindica a demo única do uid E uma vaga do teto global na
-// MESMA transação — teto cheio não queima a demo de quem chegou, e
-// demo já usada não consome vaga do teto (anti-DoS do contador).
-async function reivindicarDemo(uid) {
+// IP da chamada, só como hash: limitar demo por rede sem guardar o IP.
+// Login anônimo é descartável (limpar o navegador gera outro uid), então
+// uid sozinho não segura abuso; o teto por IP + teto global limitam o custo.
+function hashIpDemo(request) {
+  const bruto = request.rawRequest?.ip ||
+    String(request.rawRequest?.headers?.['x-forwarded-for'] || '').split(',')[0].trim()
+  if (!bruto) return null
+  return crypto.createHash('sha256').update(String(bruto)).digest('hex').slice(0, 32)
+}
+
+// Demo: reserva a demo única do uid, uma vaga do teto global e uma do
+// teto por IP na MESMA transação — teto cheio não queima a demo de quem
+// chegou, e demo já usada não consome vaga (anti-DoS do contador).
+// É reserva, não consumo definitivo: se a IA falhar, liberarReservaDemo
+// devolve tudo e a pessoa não perde a demonstração sem receber missão.
+async function reivindicarDemo(uid, ipHash) {
   const demoRef = db.collection('demos').doc(uid)
   const tetoRef = db.collection('limitesGlobais').doc(`demo_${hojeSP()}`)
+  const ipRef = ipHash ? db.collection('rateLimits').doc(`demoIp_${ipHash}_${hojeSP()}`) : null
+  const reservaId = crypto.randomUUID()
   return db.runTransaction(async (tx) => {
-    const [demoSnap, tetoSnap] = await Promise.all([tx.get(demoRef), tx.get(tetoRef)])
-    if (demoSnap.exists && demoSnap.data().usada === true) return 'ja_usada'
+    const refs = ipRef ? [demoRef, tetoRef, ipRef] : [demoRef, tetoRef]
+    const [demoSnap, tetoSnap, ipSnap] = await Promise.all(refs.map((ref) => tx.get(ref)))
+    const demoAtual = demoSnap.exists ? demoSnap.data() : null
+    // Reserva abandonada (função morreu no meio) expira em 10 min e pode
+    // ser retomada; demo concluída ou legada continua bloqueando.
+    const reservadaEm = demoAtual?.reservadaEm?.toDate
+      ? demoAtual.reservadaEm.toDate().getTime() : 0
+    const reservaAbandonada = demoAtual?.usada === true &&
+      demoAtual.concluida === false && demoAtual.reservaId &&
+      reservadaEm > 0 && Date.now() - reservadaEm > 10 * 60 * 1000
+    if (demoAtual?.usada === true && !reservaAbandonada) return { status: 'ja_usada' }
+    // Retomada no mesmo dia já consumiu as vagas dos tetos: não conta de novo.
+    const jaContouHoje = reservaAbandonada && demoAtual.reservaDia === hojeSP()
     const total = tetoSnap.exists ? (Number(tetoSnap.data().total) || 0) : 0
-    if (total >= TETO_DEMO_DIA) return 'teto_global'
-    tx.set(tetoRef, { total: total + 1, atualizadoEm: admin.firestore.FieldValue.serverTimestamp() }, { merge: true })
-    tx.set(demoRef, { usada: true, usadaEm: admin.firestore.FieldValue.serverTimestamp() }, { merge: true })
-    return 'ok'
+    if (!jaContouHoje && total >= TETO_DEMO_DIA) return { status: 'teto_global' }
+    const totalIp = ipSnap?.exists ? (Number(ipSnap.data().total) || 0) : 0
+    if (!jaContouHoje && ipRef && totalIp >= TETO_DEMO_IP_DIA) return { status: 'teto_ip' }
+    const agora = admin.firestore.FieldValue.serverTimestamp()
+    if (!jaContouHoje) {
+      tx.set(tetoRef, { total: total + 1, atualizadoEm: agora }, { merge: true })
+      if (ipRef) tx.set(ipRef, { total: totalIp + 1, atualizadoEm: agora }, { merge: true })
+    }
+    tx.set(demoRef, {
+      usada: true, concluida: false, reservaId, reservaDia: hojeSP(),
+      reservadaEm: agora, usadaEm: agora,
+    }, { merge: true })
+    return { status: 'ok', reservaId }
   })
+}
+
+async function liberarReservaDemo(uid, reservaId, ipHash) {
+  if (!reservaId) return
+  const demoRef = db.collection('demos').doc(uid)
+  const tetoRef = db.collection('limitesGlobais').doc(`demo_${hojeSP()}`)
+  const ipRef = ipHash ? db.collection('rateLimits').doc(`demoIp_${ipHash}_${hojeSP()}`) : null
+  try {
+    await db.runTransaction(async (tx) => {
+      const refs = ipRef ? [demoRef, tetoRef, ipRef] : [demoRef, tetoRef]
+      const [demoSnap, tetoSnap, ipSnap] = await Promise.all(refs.map((ref) => tx.get(ref)))
+      const demo = demoSnap.exists ? demoSnap.data() : null
+      if (!demo || demo.reservaId !== reservaId || demo.concluida === true) return
+      const agora = admin.firestore.FieldValue.serverTimestamp()
+      const total = tetoSnap.exists ? (Number(tetoSnap.data().total) || 0) : 0
+      tx.set(tetoRef, { total: Math.max(0, total - 1), atualizadoEm: agora }, { merge: true })
+      if (ipRef) {
+        const totalIp = ipSnap?.exists ? (Number(ipSnap.data().total) || 0) : 0
+        tx.set(ipRef, { total: Math.max(0, totalIp - 1), atualizadoEm: agora }, { merge: true })
+      }
+      tx.set(demoRef, {
+        usada: false, concluida: false,
+        reservaId: admin.firestore.FieldValue.delete(),
+        liberadaEm: agora,
+      }, { merge: true })
+    })
+  } catch (err) {
+    console.warn('[demo] nao conseguiu liberar reserva apos falha:', err.message)
+  }
+}
+
+// Missão demonstração enxuta: a tela da demo só mostra título, pergunta
+// central e quiz. Gerar a missão completa (resumo, podcast, atividade
+// variada, explique) custava a chamada mais cara do produto por visitante
+// sem cadastro, para jogar fora quase tudo. Aqui é o mesmo modelo, com
+// saída pequena, validação estrutural e a mesma revisão de coerência.
+async function gerarMissaoDemo({ disciplina, serie, bimestre, temaSanitizado }) {
+  const curriculoEspecifico = CURRICULO[disciplina]?.[serie]?.[bimestre] || ''
+  const prompt = `Crie uma missão demonstração curta do EduPlay para um aluno do ${NOMES.serie[serie]} (11-14 anos), disciplina ${NOMES.disciplina[disciplina]}.
+Tema: ${temaSanitizado}
+Currículo do bimestre: ${curriculoEspecifico}
+
+Responda APENAS JSON puro, sem markdown:
+{
+  "titulo": "título investigativo curto, com o tema evidente (max 50 chars)",
+  "perguntaCentral": "pergunta intrigante que o quiz ajuda a responder (max 100 chars)",
+  "atividades": {
+    "quiz": [
+      {"pergunta": "...", "explicacao": "resolva e explique a resposta certa em 1 ou 2 frases", "respostaCorreta": "texto EXATO da certa", "opcoes": ["repita respostaCorreta", "erro plausível", "erro plausível", "erro plausível"], "correta": 0},
+      {"pergunta": "...", "explicacao": "...", "respostaCorreta": "...", "opcoes": ["repita respostaCorreta", "...", "...", "..."], "correta": 0},
+      {"pergunta": "...", "explicacao": "...", "respostaCorreta": "...", "opcoes": ["repita respostaCorreta", "...", "...", "..."], "correta": 0}
+    ]
+  }
+}
+
+REGRAS: exatamente 3 perguntas de habilidades diferentes, factualmente corretas e adequadas à série; enunciado completo, sem ambiguidade (escreva a condição que decide, ex.: eixo vertical, base do cálculo); 4 opções distintas, de tamanho parecido, sem equivalentes; explicação coerente com o gabarito; linguagem simples, sem infantilizar.`
+  const client = new Anthropic({ apiKey: ANTHROPIC_KEY.value() })
+  for (let tentativa = 1; tentativa <= 2; tentativa++) {
+    let candidata
+    try {
+      const msg = await client.messages.create({
+        model: 'claude-haiku-4-5-20251001', max_tokens: 2200, temperature: 0.5,
+        messages: [{ role: 'user', content: prompt }],
+      })
+      const texto = msg.content?.[0]?.text || ''
+      candidata = JSON.parse(texto.substring(texto.indexOf('{'), texto.lastIndexOf('}') + 1))
+    } catch (err) {
+      console.error(`[demo] geracao falhou (tentativa ${tentativa}):`, err.message)
+      continue
+    }
+    const quiz = candidata?.atividades?.quiz
+    if (!candidata.titulo || !candidata.perguntaCentral ||
+        !Array.isArray(quiz) || quiz.length !== 3 || !validarQuiz(quiz)) {
+      console.warn(`[demo] missao descartada (tentativa ${tentativa}): formato invalido`)
+      continue
+    }
+    const revisao = await revisarMissaoIA(client, candidata, 'demo')
+    // Na vitrine do produto, pergunta reprovada sem correção não entra:
+    // tenta outra; se persistir, falha e a reserva da demo é liberada.
+    if (revisao.pendentes?.length) {
+      console.warn(`[demo] revisao com pendencia (tentativa ${tentativa}): ${revisao.pendentes.join('; ')}`)
+      continue
+    }
+    return candidata
+  }
+  throw new HttpsError('internal', 'A demonstração não passou no controle de qualidade. Tente novamente.')
 }
 
 // Criança com plano válido, chamada pela criança (login anônimo + código)
@@ -516,13 +638,42 @@ exports.gerarMissao = onCall(
     if (!SERIES_PERMITIDAS.includes(serie))           throw new HttpsError('invalid-argument', 'Série inválida.')
     if (!BIMESTRES_PERMITIDOS.includes(bimestre))     throw new HttpsError('invalid-argument', 'Bimestre inválido.')
     if (!tema || typeof tema !== 'string' || tema.length > TEMA_MAX_CHARS) throw new HttpsError('invalid-argument', 'Tema inválido.')
+    // Sanitização ANTES de reservar demo/rate limit: tema inválido não
+    // pode queimar a demonstração única de quem chegou.
+    const temaSanitizado = tema.replace(/[<>{}[\]\\/]/g, '').trim()
+    if (temaSanitizado.length < 3) throw new HttpsError('invalid-argument', 'Tema muito curto.')
 
     const uidMissao = request.auth.uid
     if (isDemo === true) {
-      // Demo única + teto global diário, atômicos (ver reivindicarDemo).
-      const resultadoDemo = await reivindicarDemo(uidMissao)
-      if (resultadoDemo === 'ja_usada') throw new HttpsError('already-exists', 'Demo já utilizada.')
-      if (resultadoDemo === 'teto_global') throw new HttpsError('resource-exhausted', 'DEMO_LIMITE_DIARIO')
+      // Demo única + tetos global e por IP, atômicos (ver reivindicarDemo).
+      const ipHash = hashIpDemo(request)
+      const resultadoDemo = await reivindicarDemo(uidMissao, ipHash)
+      if (resultadoDemo.status === 'ja_usada') throw new HttpsError('already-exists', 'Demo já utilizada.')
+      if (resultadoDemo.status === 'teto_global') throw new HttpsError('resource-exhausted', 'DEMO_LIMITE_DIARIO')
+      if (resultadoDemo.status === 'teto_ip') throw new HttpsError('resource-exhausted', 'DEMO_LIMITE_IP')
+      try {
+        const missaoDemo = await gerarMissaoDemo({ disciplina, serie, bimestre, temaSanitizado })
+        await db.collection('demos').doc(uidMissao).set({
+          usada: true, concluida: true,
+          reservaId: admin.firestore.FieldValue.delete(),
+          disciplina: NOMES.disciplina[disciplina] || disciplina,
+          assunto: missaoDemo.titulo || NOMES.disciplina[disciplina],
+          timestamp: new Date().toISOString(),
+        }, { merge: true })
+        return {
+          ok: true,
+          missao: {
+            ...missaoDemo,
+            id: `demo_${disciplina}_${serie}_${Date.now()}`,
+            disciplina, serie, bimestre, tema: temaSanitizado,
+            geradaPorIA: true, desbloqueada: true, criadaEm: new Date().toISOString(),
+          },
+        }
+      } catch (err) {
+        // Sem missão entregue, sem demo queimada.
+        await liberarReservaDemo(uidMissao, resultadoDemo.reservaId, ipHash)
+        throw err
+      }
     } else {
       // Rate limit de seguranca — teto generoso, acima do maximo que a
       // configuracao do responsavel permite (7/dia), so pra barrar abuso.
@@ -537,9 +688,6 @@ exports.gerarMissao = onCall(
       await consumirTetoGlobal('iaMissoes', TETO_IA_MISSOES_DIA)
     }
 
-    // Sanitização contra caracteres de injeção direta de scripts
-    const temaSanitizado = tema.replace(/[<>{}[\]\\\/]/g, '').trim()
-    if (temaSanitizado.length < 3) throw new HttpsError('invalid-argument', 'Tema muito curto.')
 const curriculoEspecifico = CURRICULO[disciplina]?.[serie]?.[bimestre] || ''
 const antiRepeticao = titulosJaGerados && titulosJaGerados.length > 0
   ? `\n\nTÍTULOS JÁ GERADOS ANTERIORMENTE — NÃO REPITA ESTES ASSUNTOS:\n${titulosJaGerados.filter(t => typeof t === 'string').slice(0, 10).map(t => `- ${t.slice(0, 120)}`).join('\n')}\nCrie um ângulo completamente diferente dentro do mesmo currículo.`
@@ -696,10 +844,6 @@ REGRAS INVIOLÁVEIS:
     }
     if (!missao) {
       throw new HttpsError('internal', 'A missão gerada não passou no controle de qualidade. Tente novamente.')
-    }
-    if (isDemo === true) {
-      const uid = request.auth.uid
-      await db.collection('demos').doc(uid).set({ usada: true, disciplina: NOMES.disciplina[disciplina] || disciplina, assunto: missao.titulo || NOMES.disciplina[disciplina], timestamp: new Date().toISOString() })
     }
     return {
       ok: true,
@@ -941,35 +1085,49 @@ RESPOSTA DO ALUNO: """${resposta.trim().slice(0, 600)}"""`,
 
 // ═══════════════════════════════════════════════════════════════════════
 // buscarVideoAula — até 3 vídeos-aula do YouTube para tocar DENTRO do app
-// Busca com safeSearch rigoroso, só vídeos incorporáveis, em português.
-// Cache de 30 dias por assunto: a cota grátis (100 buscas/dia) sobra.
+// Busca com safeSearch rigoroso, só vídeos incorporáveis, em português,
+// filtrados/ordenados pela série da criança (functions/videos.js).
+// Cache de 30 dias por assunto+série: a cota grátis (100 buscas/dia) sobra.
 // ═══════════════════════════════════════════════════════════════════════
 exports.buscarVideoAula = onCall(
   // Reaproveita a chave do Google já existente (a mesma da voz), com a YouTube Data API v3 ativada no projeto
   { secrets: [GOOGLE_TTS_KEY], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 20 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
-    const { busca, codigoAcesso } = request.data || {}
+    const { busca, serie, codigoAcesso } = request.data || {}
     if (typeof busca !== 'string' || busca.trim().length < 3) throw new HttpsError('invalid-argument', 'Busca vazia.')
-    await exigirCriancaComPlano(request, codigoAcesso)
+    if (serie !== undefined && serie !== null && !SERIES_PERMITIDAS.includes(serie)) {
+      throw new HttpsError('invalid-argument', 'Série inválida.')
+    }
+    const crianca = await exigirCriancaComPlano(request, codigoAcesso)
+    // A série do cadastro manda; a enviada pelo app é só reserva para
+    // cadastro antigo sem série. Assim ninguém pede vídeo de outra faixa.
+    const serieEfetiva = SERIES_PERMITIDAS.includes(crianca.serie) ? crianca.serie : serie
     const termo = busca.trim().slice(0, 120)
-    // "v2": cache novo, já com o filtro de vídeos de ENEM/vestibular (o antigo podia ter esses vídeos)
-    const chave = crypto.createHash('sha256').update('v2|' + normQuiz(termo)).digest('hex').slice(0, 32)
+    // "v3": cache por assunto+série, já com filtro de ENEM/vestibular e de série
+    const chave = crypto.createHash('sha256')
+      .update(`v3|${serieEfetiva || 'sem-serie'}|` + normQuiz(termo)).digest('hex').slice(0, 32)
     const cacheRef = db.collection('videosCache').doc(chave)
 
     const cache = await cacheRef.get()
     const TRINTA_DIAS = 30 * 24 * 60 * 60 * 1000
-    if (cache.exists && Date.now() - (cache.data().em || 0) < TRINTA_DIAS) {
-      return { ok: true, videos: cache.data().videos || [], cache: true }
+    if (cache.exists && Date.now() - (cache.data().em || 0) < TRINTA_DIAS &&
+        Array.isArray(cache.data().videos) && cache.data().videos.length > 0) {
+      return { ok: true, videos: cache.data().videos, cache: true }
     }
 
     // Rate limit só para buscas novas (o cache é de graça)
     await consumirRateLimit('buscarVideoAula', request.auth.uid, 15)
     await consumirRateLimitCrianca('buscarVideoAulaCrianca', codigoAcesso, 15)
 
+    const serieTexto = serieEfetiva ? NOMES.serie[serieEfetiva] : ''
+    const termoComSerie = serieTexto && !normQuiz(termo).includes(normQuiz(serieTexto))
+      ? `${termo} "${serieTexto}"`
+      : termo
     const params = new URLSearchParams({
-      // Os "-" pedem ao YouTube para evitar vídeos de ENEM/vestibular (são para alunos mais velhos)
-      part: 'snippet', type: 'video', maxResults: '15', q: `${termo} -enem -vestibular -concurso`,
+      // Os "-" pedem ao YouTube para evitar vídeos de ENEM/vestibular (são para alunos mais velhos).
+      // 25 candidatos: sobra material depois do filtro por série.
+      part: 'snippet', type: 'video', maxResults: '25', q: `${termoComSerie} -enem -vestibular -concurso`,
       safeSearch: 'strict', videoEmbeddable: 'true', videoSyndicated: 'true',
       relevanceLanguage: 'pt', regionCode: 'BR', videoDuration: 'medium',
       key: GOOGLE_TTS_KEY.value(),
@@ -983,18 +1141,83 @@ exports.buscarVideoAula = onCall(
     const decod = (s) => String(s || '').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&')
     // Segunda barreira: descarta pelo título/descrição o que for de ENEM, vestibular, concurso ou ensino médio
     const MAIS_VELHOS = /\b(enem|vestibular(es)?|concursos?|fuvest|unicamp|unesp|ensino m[eé]dio|pr[eé]-?vestibular|faculdade|universit[aá]rio|[123]\s*[ºª°]?\s*(ano|s[eé]rie)\s+do\s+(em|ensino m[eé]dio))\b/i
-    const videos = (data.items || [])
+    const candidatos = (data.items || [])
       .filter(it => it.id?.videoId)
       .filter(it => !MAIS_VELHOS.test(`${decod(it.snippet?.title)} ${decod(it.snippet?.description)}`))
-      .slice(0, 3)
       .map(it => ({
         videoId: it.id.videoId,
         titulo: decod(it.snippet?.title).slice(0, 120),
+        descricao: decod(it.snippet?.description).slice(0, 300),
         canal: decod(it.snippet?.channelTitle).slice(0, 60),
         thumb: it.snippet?.thumbnails?.medium?.url || it.snippet?.thumbnails?.default?.url || '',
       }))
-    await cacheRef.set({ busca: termo, videos, em: Date.now() })
+    // Série exata primeiro; vídeo de série distante não é indicado.
+    const videos = ordenarVideosPorSerie(candidatos, serieEfetiva, 3)
+      .map(({ descricao, ...video }) => video)
+    // Resultado vazio não entra no cache: amanhã pode aparecer vídeo bom.
+    if (videos.length > 0) {
+      await cacheRef.set({ busca: termo, serie: serieEfetiva || null, videos, em: Date.now() })
+    }
     return { ok: true, videos }
+  }
+)
+
+// ═══════════════════════════════════════════════════════════════════════
+// registrarXpVideo — +3 XP ao abrir o vídeo principal do tema, 1x/missão
+// Quem credita é o servidor, em transação: confere plano/liberação,
+// exige a missão concluída daquela disciplina e grava um marcador por
+// missão no progresso. Tocar de novo, abrir pela trilha ou trocar de
+// aparelho não duplica. O marcador é campo só do servidor (as rules
+// não deixam o cliente gravá-lo).
+// ═══════════════════════════════════════════════════════════════════════
+const XP_VIDEO = 3
+exports.registrarXpVideo = onCall(
+  { region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 20 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
+    const { disciplina, missaoId, codigoAcesso } = request.data || {}
+    if (!DISCIPLINAS_PERMITIDAS.includes(disciplina)) {
+      throw new HttpsError('invalid-argument', 'Disciplina inválida.')
+    }
+    if (typeof missaoId !== 'string' || !missaoId.trim() ||
+        missaoId.includes('/') || missaoId.length > 200) {
+      throw new HttpsError('invalid-argument', 'Missão inválida.')
+    }
+    await exigirCriancaComPlano(request, codigoAcesso)
+    await consumirRateLimit('registrarXpVideo', request.auth.uid, 60)
+    await consumirRateLimitCrianca('registrarXpVideoCrianca', codigoAcesso, 60)
+
+    const codigo = codigoAcesso.trim()
+    const chave = `${disciplina}_${missaoId.trim()}`
+    const missaoRef = db.collection('missoes').doc(codigo)
+      .collection('geradas').doc(missaoId.trim())
+    const progressoRef = db.collection('progresso').doc(codigo)
+
+    return db.runTransaction(async (tx) => {
+      const [missaoSnap, progressoSnap] = await Promise.all([
+        tx.get(missaoRef), tx.get(progressoRef),
+      ])
+      const missao = missaoSnap.exists ? missaoSnap.data() : null
+      if (!missao || missao.disciplina !== disciplina || missao.feita !== true) {
+        return { ok: true, concedido: false, xp: 0, motivo: 'missao_nao_concluida' }
+      }
+      const progresso = progressoSnap.exists ? progressoSnap.data() : {}
+      const marcadores = Array.isArray(progresso.videosXpMissoes)
+        ? progresso.videosXpMissoes.filter((m) => typeof m === 'string')
+        : []
+      if (marcadores.includes(chave)) {
+        return { ok: true, concedido: false, xp: 0, motivo: 'ja_creditado' }
+      }
+      const log = (Array.isArray(progresso.xpBonusLog) ? progresso.xpBonusLog : [])
+        .filter((b) => b && typeof b === 'object')
+      tx.set(progressoRef, {
+        xpBonusTotal: (Number(progresso.xpBonusTotal) || 0) + XP_VIDEO,
+        xpBonusLog: [...log, { data: hojeSP(), xp: XP_VIDEO, motivo: `video_${chave}` }].slice(-150),
+        videosXpMissoes: [...marcadores, chave].slice(-5000),
+        atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true })
+      return { ok: true, concedido: true, xp: XP_VIDEO }
+    })
   }
 )
 

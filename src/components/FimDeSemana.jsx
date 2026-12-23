@@ -1,7 +1,8 @@
 import { mensagemFimDeSemana } from "../utils/content";
+import { mensagemFimDeSemanaRodape } from "../utils/modoMissoes";
 
 // Cartão mostrado no sábado e domingo, no lugar das missões
-export default function FimDeSemana({ c }) {
+export default function FimDeSemana({ c, crianca }) {
   const m = mensagemFimDeSemana();
   return (
     <div
@@ -40,7 +41,7 @@ export default function FimDeSemana({ c }) {
         {m.texto}
       </p>
       <p style={{ fontSize: "0.78rem", color: c.textoSub, fontWeight: 700, margin: 0 }}>
-        Suas missões te esperam na segunda-feira. Bom descanso! 💚
+        {mensagemFimDeSemanaRodape(crianca)}
       </p>
     </div>
   );

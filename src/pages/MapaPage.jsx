@@ -2,7 +2,8 @@ import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTema } from "../context/ThemeContext";
 import BottomNav from "../components/BottomNav";
-import { getTodasMissoes, dataConclusaoSP, inicioSemanaSP, ehFimDeSemanaSP } from "../services/db";
+import { getTodasMissoes, getCrianca, dataConclusaoSP, inicioSemanaSP, ehFimDeSemanaSP } from "../services/db";
+import { mensagemSemMissao } from "../utils/modoMissoes";
 import FimDeSemana from "../components/FimDeSemana";
 
 const DISCIPLINAS = [
@@ -20,6 +21,7 @@ export default function MapaPage() {
 
   const [missoes, setMissoes] = useState({});
   const [carregando, setCarregando] = useState(true);
+  const [criancaModo, setCriancaModo] = useState(null);
 
   const codigoAcesso = localStorage.getItem("eduplay_codigo_acesso");
 
@@ -37,6 +39,8 @@ export default function MapaPage() {
       setCarregando(false);
       return;
     }
+    // Modo de geração (1 doc) junto das missões, sem leitura pesada
+    getCrianca(codigoAcesso).then(setCriancaModo).catch(() => {});
     getTodasMissoes(codigoAcesso)
       .then((m) => setMissoes(m))
       .catch((err) => console.error("Erro ao carregar missões:", err))
@@ -143,7 +147,7 @@ export default function MapaPage() {
           </div>
         ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-            {fimDeSemana && <FimDeSemana c={c} />}
+            {fimDeSemana && <FimDeSemana c={c} crianca={criancaModo} />}
             {!fimDeSemana && totalMissoes === 0 && (
               <div
                 style={{
@@ -160,7 +164,7 @@ export default function MapaPage() {
                   Suas missões estão a caminho!
                 </p>
                 <p style={{ color: c.textoSub, fontSize: "0.82rem", margin: 0, lineHeight: 1.5 }}>
-                  Peça para o responsável gerar missões no Painel e volte aqui para jogar.
+                  {mensagemSemMissao(criancaModo)}
                 </p>
               </div>
             )}

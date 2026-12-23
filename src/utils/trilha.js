@@ -117,6 +117,10 @@ export function montarMundos(missoesPorDisc) {
       titulo: typeof m.titulo === "string" && m.titulo ? m.titulo : "Missão concluída",
       nota: notaDaMissao(m),
       disciplina: mundo.id,
+      // Para o botão "Ver vídeos do tema" da estação concluída
+      topicos: Array.isArray(m.topicos) ? m.topicos : [],
+      tema: typeof m.tema === "string" ? m.tema : "",
+      serie: typeof m.serie === "string" ? m.serie : "",
     }));
     if (pendentes.length > 0) {
       const prox = pendentes[pendentes.length - 1];

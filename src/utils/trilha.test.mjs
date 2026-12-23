@@ -56,7 +56,7 @@ test("montarMundos: estações feitas com nota + próxima pendente", () => {
   const mundos = montarMundos({
     matematica: [
       { id: "m3", titulo: "Nova", feita: false },
-      { id: "m2", titulo: "Simetria", feita: true, notasEtapas: { quiz: { a: 3, t: 3 } } },
+      { id: "m2", titulo: "Simetria", feita: true, serie: "6ano", topicos: ["Simetria de reflexão: eixo vertical"], notasEtapas: { quiz: { a: 3, t: 3 } } },
       { id: "m1", titulo: "Frações", feita: true, notasEtapas: { quiz: { a: 1, t: 2 } } },
     ],
   });
@@ -70,6 +70,10 @@ test("montarMundos: estações feitas com nota + próxima pendente", () => {
       ["proxima", "Nova", null],
     ],
   );
+  // Estação concluída carrega tema/série para "Ver vídeos do tema"
+  const simetria = mat.estacoes.find((e) => e.id === "m2");
+  assert.equal(simetria.serie, "6ano");
+  assert.deepEqual(simetria.topicos, ["Simetria de reflexão: eixo vertical"]);
   // Matéria sem missões: só estação bloqueada, sem quebrar
   const geo = mundos.find((m) => m.id === "geografia");
   assert.equal(geo.estacoes.length, 1);

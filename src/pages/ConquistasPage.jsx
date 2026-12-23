@@ -772,6 +772,7 @@ export default function ConquistasPage() {
           diasSeguidos={dias}
           crianca={crianca}
           nome={nome}
+          serie={serie}
           c={c}
           e={e}
           onAbrirMateria={(id) => navigate(`/${id}`)}
