@@ -1,8 +1,10 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useTema } from "../context/ThemeContext";
 
 export default function LockScreen({ timer, lock }) {
-  const [senha, setSenha] = useState("");
+  const [digitos, setDigitos] = useState(["", "", "", ""]);
+  const senha = digitos.join("");
+  const inputsRef = useRef([]);
   const [mensagem, setMensagem] = useState("");
   const [cooldown, setCooldown] = useState(0);
   const [shake, setShake] = useState(false);
@@ -46,10 +48,11 @@ export default function LockScreen({ timer, lock }) {
     const resultado = await lock.verificarSenha(senha);
     if (resultado.ok) {
       timer.desbloquear();
-      setSenha("");
+      setDigitos(["", "", "", ""]);
       setMensagem("");
     } else {
-      setSenha("");
+      setDigitos(["", "", "", ""]);
+      inputsRef.current[0]?.focus();
       setShake(true);
       setTimeout(() => setShake(false), 500);
       if (resultado.motivo === "bloqueado") {
@@ -67,6 +70,51 @@ export default function LockScreen({ timer, lock }) {
     }
   };
 
+  const focarCaixa = (indice) => {
+    const alvo = inputsRef.current[Math.max(0, Math.min(3, indice))];
+    alvo?.focus();
+    alvo?.select();
+  };
+
+  const preencherAPartirDe = (indice, texto) => {
+    const numeros = texto.replace(/\D/g, "").slice(0, 4 - indice);
+    if (!numeros) return;
+    setDigitos((prev) => {
+      const proximos = [...prev];
+      numeros.split("").forEach((numero, posicao) => {
+        proximos[indice + posicao] = numero;
+      });
+      return proximos;
+    });
+    setMensagem("");
+    focarCaixa(Math.min(3, indice + numeros.length));
+  };
+
+  const handleDigito = (indice, valor) => {
+    if (!valor) {
+      setDigitos((prev) => prev.map((d, i) => (i === indice ? "" : d)));
+      setMensagem("");
+      return;
+    }
+    preencherAPartirDe(indice, valor);
+  };
+
+  const handleTecla = (indice, evento) => {
+    if (evento.key === "Enter") {
+      handleDesbloquear();
+    } else if (evento.key === "Backspace" && !digitos[indice] && indice > 0) {
+      evento.preventDefault();
+      setDigitos((prev) => prev.map((d, i) => (i === indice - 1 ? "" : d)));
+      focarCaixa(indice - 1);
+    } else if (evento.key === "ArrowLeft" && indice > 0) {
+      evento.preventDefault();
+      focarCaixa(indice - 1);
+    } else if (evento.key === "ArrowRight" && indice < 3) {
+      evento.preventDefault();
+      focarCaixa(indice + 1);
+    }
+  };
+
   return (
     <div
       style={{
@@ -77,7 +125,9 @@ export default function LockScreen({ timer, lock }) {
         flexDirection: "column",
         alignItems: "center",
         justifyContent: "center",
-        padding: "24px",
+        padding: "20px 16px",
+        overflowY: "auto",
+        boxSizing: "border-box",
         fontFamily: "'Nunito', sans-serif",
         zIndex: 9999,
       }}
@@ -107,8 +157,9 @@ export default function LockScreen({ timer, lock }) {
       {/* Ícone */}
       <div
         style={{
-          fontSize: "5rem",
-          marginBottom: "16px",
+          fontSize: "clamp(3.25rem, 14vw, 5rem)",
+          lineHeight: 1,
+          marginBottom: "12px",
           animation: "pulsar 2s ease-in-out infinite",
         }}
       >
@@ -118,7 +169,7 @@ export default function LockScreen({ timer, lock }) {
       <h2
         style={{
           fontFamily: "'Fredoka', sans-serif",
-          fontSize: "1.8rem",
+          fontSize: "clamp(1.55rem, 7vw, 1.8rem)",
           color: c.titulo,
           marginBottom: "8px",
           textAlign: "center",
@@ -130,7 +181,7 @@ export default function LockScreen({ timer, lock }) {
       <p
         style={{
           color: c.subtitulo,
-          marginBottom: "32px",
+          marginBottom: "24px",
           textAlign: "center",
           fontSize: "1rem",
           maxWidth: "280px",
@@ -145,9 +196,10 @@ export default function LockScreen({ timer, lock }) {
         style={{
           background: c.card,
           borderRadius: "24px",
-          padding: "28px 24px",
+          padding: "24px clamp(16px, 6vw, 24px)",
           width: "100%",
-          maxWidth: "320px",
+          maxWidth: "340px",
+          boxSizing: "border-box",
           boxShadow: "0 8px 32px rgba(0,0,0,0.3)",
           border: `2px solid ${c.cardBorda}`,
           animation: shake ? "shake 0.5s ease" : "none",
@@ -164,33 +216,69 @@ export default function LockScreen({ timer, lock }) {
           🔒 Senha dos responsáveis
         </p>
 
-        <input
-          type="password"
-          value={senha}
-          onChange={(e) => {
-            setSenha(e.target.value);
-            setMensagem("");
-          }}
-          onKeyDown={(e) => e.key === "Enter" && handleDesbloquear()}
-          placeholder="••••"
-          maxLength={4}
-          disabled={lock.emCooldown}
+        <div
+          role="group"
+          aria-label="Senha dos responsáveis, 4 números"
           style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
+            gap: "clamp(8px, 3vw, 12px)",
             width: "100%",
-            padding: "16px",
-            border: `3px solid ${mensagem.includes("incorreta") ? c.erro : c.inputBorda}`,
-            borderRadius: "16px",
-            fontSize: "2rem",
-            textAlign: "center",
-            letterSpacing: "12px",
-            fontFamily: "'Fredoka', sans-serif",
-            background: lock.emCooldown ? c.btnInativo : c.input,
-            color: c.titulo,
-            outline: "none",
-            marginBottom: "12px",
+            maxWidth: "280px",
+            margin: "0 auto 12px",
             boxSizing: "border-box",
           }}
-        />
+        >
+          {digitos.map((digito, indice) => (
+            <input
+              key={indice}
+              ref={(elemento) => {
+                inputsRef.current[indice] = elemento;
+              }}
+              className="pin-caixa"
+              type="password"
+              inputMode="numeric"
+              autoComplete="off"
+              aria-label={`Número ${indice + 1} da senha`}
+              value={digito}
+              onChange={(e) => handleDigito(indice, e.target.value)}
+              onKeyDown={(e) => handleTecla(indice, e)}
+              onPaste={(e) => {
+                e.preventDefault();
+                preencherAPartirDe(indice, e.clipboardData.getData("text"));
+              }}
+              onFocus={(e) => e.target.select()}
+              placeholder="•"
+              maxLength={1}
+              disabled={lock.emCooldown}
+              style={{
+                width: "100%",
+                minWidth: 0,
+                height: "clamp(56px, 15vw, 64px)",
+                padding: 0,
+                border: `3px solid ${
+                  mensagem.includes("incorreta")
+                    ? c.erro
+                    : digito
+                      ? c.contador
+                      : c.inputBorda
+                }`,
+                borderRadius: "16px",
+                fontSize: "clamp(1.5rem, 7vw, 1.9rem)",
+                lineHeight: 1,
+                textAlign: "center",
+                letterSpacing: 0,
+                fontFamily: "'Fredoka', sans-serif",
+                background: lock.emCooldown ? c.btnInativo : c.input,
+                color: c.titulo,
+                caretColor: c.contador,
+                boxSizing: "border-box",
+                appearance: "none",
+                WebkitAppearance: "none",
+              }}
+            />
+          ))}
+        </div>
 
         {mensagem && (
           <p
@@ -198,6 +286,8 @@ export default function LockScreen({ timer, lock }) {
               textAlign: "center",
               color: c.erro,
               fontSize: "0.85rem",
+              lineHeight: 1.4,
+              overflowWrap: "anywhere",
               marginBottom: "12px",
             }}
           >
@@ -225,7 +315,11 @@ export default function LockScreen({ timer, lock }) {
           disabled={lock.emCooldown || senha.length < 4}
           style={{
             width: "100%",
-            padding: "16px",
+            minHeight: "52px",
+            padding: "14px 16px",
+            boxSizing: "border-box",
+            lineHeight: 1.2,
+            whiteSpace: "normal",
             background:
               lock.emCooldown || senha.length < 4 ? c.btnInativo : c.btnAtivo,
             color: c.btnTexto,
@@ -246,6 +340,8 @@ export default function LockScreen({ timer, lock }) {
       <style>{`
         @import url('https://fonts.googleapis.com/css2?family=Fredoka:wght@400;600;700&family=Nunito:wght@400;600;700&display=swap');
         @keyframes pulsar { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.08); } }
+        .pin-caixa::placeholder { color: ${c.label}; opacity: 0.45; }
+        .pin-caixa:focus-visible { outline: 3px solid rgba(0, 212, 170, 0.35); outline-offset: 2px; }
         @keyframes shake { 0%, 100% { transform: translateX(0); } 20% { transform: translateX(-10px); } 40% { transform: translateX(10px); } 60% { transform: translateX(-10px); } 80% { transform: translateX(10px); } }
       `}</style>
     </div>
