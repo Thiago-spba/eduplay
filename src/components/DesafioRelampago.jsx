@@ -31,7 +31,9 @@ export function escolherDesafio(missoesTodas, hojeSP) {
     .sort((a, b) => (a.dia < b.dia ? 1 : -1));
   if (!anteriores.length) return null;
   const { m } = anteriores[0];
-  const quiz = m.atividades.quiz.filter((q) => indiceCerto(q) >= 0);
+  const quiz = m.atividades.quiz.filter(
+    (q) => q && typeof q.pergunta === "string" && indiceCerto(q) >= 0,
+  );
   if (!quiz.length) return null;
   // Pergunta do dia (fixa no dia, muda a cada dia)
   const semente = Number(hojeSP.replace(/-/g, "")) % quiz.length;
@@ -46,7 +48,7 @@ export default function DesafioRelampago({ desafio, codigoAcesso, jaFeitoHoje, c
   });
   const [sel, setSel] = useState(null);
   const acertou = sel !== null && opcoes[sel].certa;
-  const titulo = useMemo(() => desafio.missao.titulo || "uma missão anterior", [desafio]);
+  const titulo = useMemo(() => (typeof desafio.missao.titulo === "string" && desafio.missao.titulo) || "uma missão anterior", [desafio]);
 
   if (jaFeitoHoje && sel === null) {
     return (
@@ -107,7 +109,7 @@ export default function DesafioRelampago({ desafio, codigoAcesso, jaFeitoHoje, c
       {sel !== null && (
         <p style={{ margin: "12px 0 0", fontSize: "0.85rem", color: c.texto, lineHeight: 1.55 }}>
           <strong>{acertou ? `Isso! +${XP_DESAFIO} XP 🌟 ` : "Quase! 💡 "}</strong>
-          {desafio.pergunta.explicacao || ""}
+          {typeof desafio.pergunta.explicacao === "string" ? desafio.pergunta.explicacao : ""}
         </p>
       )}
     </div>

@@ -28,6 +28,7 @@ import {
   desativarConta,
   reativarConta,
   verificarTrial,
+  planoAtivoCliente,
   sequenciaAtual,
   bimestreAtualSP,
   dataConclusaoSP,
@@ -3770,7 +3771,9 @@ export default function PaisPage({ userPai, timer }) {
         }
         setFilho(crianca);
         setBloqueioAtivo(crianca.bloqueioTempoAtivo === true);
-        if (crianca.pixDiasRestantes !== undefined)
+        const planoFilho = planoAtivoCliente(crianca);
+        if (planoFilho.tipo === "pix") setPixDiasRestantes(planoFilho.diasRestantes);
+        else if (crianca.pixDiasRestantes !== undefined)
           setPixDiasRestantes(crianca.pixDiasRestantes);
         if (crianca.plano === "pix_expirado") setPixExpirado(true);
         if (crianca.avatar) setAvatarFilho(crianca.avatar);
@@ -3824,8 +3827,9 @@ export default function PaisPage({ userPai, timer }) {
         // Verifica trial
         try {
           const trial = await verificarTrial(crianca.id);
-          if (trial.diasRestantes !== undefined)
-            setDiasTrial(trial.diasRestantes);
+          setDiasTrial(trial.trial ? trial.diasRestantes : null);
+          if (trial.tipoPlano === "pix" && trial.diasPlanoRestantes != null)
+            setPixDiasRestantes(trial.diasPlanoRestantes);
         } catch (_) {}
 
         setEtapa("painel");
@@ -7410,7 +7414,7 @@ export default function PaisPage({ userPai, timer }) {
 
         {/* Já assinante: mostra o status em vez da oferta (evita assinar duas vezes).
             PIX com 5 dias ou menos volta a mostrar a oferta, para renovar. */}
-        {secao === "assinar" && filho?.assinaturaAtiva &&
+        {secao === "assinar" && planoAtivoCliente(filho).ativo &&
         !(pixDiasRestantes !== null && pixDiasRestantes <= 5) ? (
           <div
             style={{
@@ -7428,11 +7432,9 @@ export default function PaisPage({ userPai, timer }) {
             </p>
             <p style={{ fontSize: "0.88rem", color: c.textoSub, margin: "0 0 12px", lineHeight: 1.6 }}>
               {filho?.nome?.split(" ")[0] || "Seu filho"} tem acesso completo ao EduPlay.
-              {pixDiasRestantes !== null
-                ? ` Seu PIX vale por mais ${pixDiasRestantes} ${pixDiasRestantes === 1 ? "dia" : "dias"} — renove antes de acabar.`
-                : filho?.assinaturaStatus === "ativa"
-                  ? " A renovação é automática todo mês no cartão."
-                  : ""}
+              {planoAtivoCliente(filho).tipo === "pix"
+                ? ` Seu PIX vale por mais ${planoAtivoCliente(filho).diasRestantes} ${planoAtivoCliente(filho).diasRestantes === 1 ? "dia" : "dias"} — renove antes de acabar.`
+                : " A renovação é automática no cartão."}
             </p>
             <p style={{ fontSize: "0.78rem", color: c.textoSub, margin: 0 }}>
               Dúvidas ou cancelamento: contato@olloapp.com.br

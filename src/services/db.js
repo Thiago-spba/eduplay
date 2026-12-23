@@ -174,12 +174,42 @@ const PROGRESSO_INICIAL = {
   ultimoAcesso: null,
 };
 
+// Contas antigas podem ter campos em formato inesperado (ex.: lista
+// gravada como objeto/texto em versões anteriores). Normalizar na leitura
+// evita que um dado velho derrube a home da criança (ErrorBoundary).
+const comoLista = (v) => (Array.isArray(v) ? v : []);
+const comoNumero = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+const DATA_ISO_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function normalizarProgresso(bruto) {
+  const dados = bruto && typeof bruto === "object" ? bruto : {};
+  return {
+    ...PROGRESSO_INICIAL,
+    ...dados,
+    diasAtivos: comoLista(dados.diasAtivos).filter(
+      (d) => typeof d === "string" && DATA_ISO_RE.test(d),
+    ),
+    diasSeguidos: comoNumero(dados.diasSeguidos),
+    missoesFeitas: comoNumero(dados.missoesFeitas),
+    missoesCompletas: comoLista(dados.missoesCompletas),
+    badges: comoLista(dados.badges),
+    historicoPercentuais: comoLista(dados.historicoPercentuais).filter((n) =>
+      Number.isFinite(Number(n)),
+    ),
+    xpBonusLog: comoLista(dados.xpBonusLog).filter(
+      (b) => b && typeof b === "object" && typeof b.data === "string",
+    ),
+    desafios:
+      dados.desafios && typeof dados.desafios === "object" && !Array.isArray(dados.desafios)
+        ? dados.desafios
+        : {},
+  };
+}
+
 /** Busca progresso da criança */
 export async function getProgresso(codigoAcesso) {
   const snap = await getDoc(doc(db, "progresso", codigoAcesso));
-  return snap.exists()
-    ? { ...PROGRESSO_INICIAL, ...snap.data() }
-    : { ...PROGRESSO_INICIAL };
+  return normalizarProgresso(snap.exists() ? snap.data() : null);
 }
 
 /**
@@ -230,6 +260,7 @@ export function ehFeriadoNacionalSP(data = new Date()) {
 function diasUteisEntre(isoA, isoB) {
   const fim = new Date(isoB + "T12:00:00");
   const cursor = new Date(isoA + "T12:00:00");
+  if (isNaN(cursor) || isNaN(fim) || cursor > fim) return 999;
   let n = 0;
   while (true) {
     cursor.setDate(cursor.getDate() + 1);
@@ -242,7 +273,10 @@ function diasUteisEntre(isoA, isoB) {
 
 /** Dias úteis desde a última missão concluída (0 = hoje ou só fim de semana no meio). null se nunca estudou */
 export function diasDesdeUltimoEstudo(prog) {
-  const ultimo = [...(prog?.diasAtivos || [])].sort().at(-1);
+  const ultimo = [...comoLista(prog?.diasAtivos)]
+    .filter((d) => typeof d === "string" && DATA_ISO_RE.test(d))
+    .sort()
+    .at(-1);
   if (!ultimo) return null;
   return diasUteisEntre(ultimo, fmtDataSP(new Date()));
 }
@@ -275,8 +309,9 @@ export function inicioSemanaSP() {
  * `missoes` pode ser a lista ou o objeto agrupado por disciplina.
  */
 export function statusDiaSP(missoes, iso, diasAtivos = []) {
-  if (!diasAtivos.includes(iso)) return null;
-  const lista = Array.isArray(missoes) ? missoes : Object.values(missoes || {}).flat();
+  if (!comoLista(diasAtivos).includes(iso)) return null;
+  const lista = (Array.isArray(missoes) ? missoes : Object.values(missoes || {}).flat())
+    .filter((m) => m && typeof m === "object");
   const ehHoje = iso === fmtDataSP(new Date());
   const pendentes = lista.filter((m) => !m.feita && (ehHoje ? !ehFimDeSemanaSP() : m.data === iso));
   return pendentes.length > 0 ? "incompleto" : "completo";
@@ -357,7 +392,9 @@ export async function registrarXpBonus(codigoAcesso, xp, motivo) {
 /** XP bônus ganho desde segunda-feira (fuso SP) */
 export function xpBonusDaSemana(prog) {
   const seg = inicioSemanaSP();
-  return (prog?.xpBonusLog || []).filter((b) => b.data >= seg).reduce((s, b) => s + (b.xp || 0), 0);
+  return comoLista(prog?.xpBonusLog)
+    .filter((b) => b && typeof b.data === "string" && b.data >= seg)
+    .reduce((s, b) => s + (Number(b.xp) || 0), 0);
 }
 
 /** Desafio relâmpago: guarda o resultado do dia (um por dia) */
@@ -435,7 +472,22 @@ export async function getTodasMissoes(codigoAcesso, serie = null, bimestre = nul
   conditions.push(orderBy("criadoEm", "desc"));
   const q = query(ref, ...conditions);
   const snap = await getDocs(q);
-  const missoes = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  // Normaliza o que a tela exibe: missão antiga com titulo/perguntaCentral
+  // em outro formato (objeto/número) derrubava o React ("Objects are not
+  // valid as a React child") e a criança caía no ErrorBoundary.
+  const comoTexto = (v) => (typeof v === "string" ? v : "");
+  const missoes = snap.docs.map((d) => {
+    const m = d.data() || {};
+    return {
+      ...m,
+      id: d.id,
+      disciplina: comoTexto(m.disciplina).toLowerCase() || "outra",
+      titulo: comoTexto(m.titulo),
+      perguntaCentral: comoTexto(m.perguntaCentral),
+      data: typeof m.data === "string" && DATA_ISO_RE.test(m.data) ? m.data : null,
+      feita: m.feita === true,
+    };
+  });
 
   return missoes.reduce((acc, m) => {
     if (!acc[m.disciplina]) acc[m.disciplina] = [];
@@ -602,16 +654,40 @@ export async function registrarConsentimentoECA(uid, dados) {
 // TRIAL
 // ─────────────────────────────────────────────────────────────
 
-/** Verifica e inicia trial da criança */
+export { planoAtivoCliente } from "../utils/planoCliente";
+import { planoAtivoCliente, paraDataCliente } from "../utils/planoCliente";
+
+/** Verifica e inicia trial da criança (plano pago libera antes do trial) */
 export async function verificarTrial(codigoAcesso) {
   const ref = doc(db, "criancas", codigoAcesso);
   const snap = await getDoc(ref);
   if (!snap.exists()) return { ativo: false, diasRestantes: 0 };
 
-  const dados = snap.data();
+  const dados = snap.data() || {};
 
-  if (dados.assinaturaAtiva === true) {
-    return { ativo: true, diasRestantes: 999, assinante: true };
+  const plano = planoAtivoCliente(dados);
+  if (plano.ativo) {
+    return {
+      ativo: true,
+      // 999 = sem contagem regressiva na tela da criança (não é trial);
+      // o restante real do Pix vai em diasPlanoRestantes, para o painel.
+      diasRestantes: 999,
+      diasPlanoRestantes: plano.diasRestantes,
+      assinante: true,
+      tipoPlano: plano.tipo,
+    };
+  }
+
+  // Pix pago vencido / plano expirado / cancelamento não ressuscita
+  // pelo trial (mesma regra do servidor em functions/plano.js).
+  if (
+    (dados.plano === "pix" && dados.pixStatus === "pago") ||
+    dados.plano === "expirado" ||
+    dados.plano === "pix_expirado" ||
+    ["cancelled", "paused"].includes(dados.assinaturaStatus) ||
+    ["refunded", "charged_back"].includes(dados.pixStatus)
+  ) {
+    return { ativo: false, diasRestantes: 0, expirado: true };
   }
 
   if (!dados.trialInicio) {
@@ -619,9 +695,8 @@ export async function verificarTrial(codigoAcesso) {
     return { ativo: true, diasRestantes: 5, trial: true };
   }
 
-  const inicio = dados.trialInicio.toDate
-    ? dados.trialInicio.toDate()
-    : new Date(dados.trialInicio);
+  const inicio = paraDataCliente(dados.trialInicio);
+  if (!inicio) return { ativo: false, diasRestantes: 0, expirado: true };
   const agora = new Date();
 
   // Conta apenas dias uteis (seg-sex), ignora sabado e domingo
