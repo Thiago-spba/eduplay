@@ -11,6 +11,7 @@ import { AtividadeExtra, Explique, INFO_ATIVIDADE } from "../components/Atividad
 import VideoAula from "../components/VideoAula";
 import { notaFinalMissao, mensagemResultado } from "../utils/notaMissao";
 import { buscaVideos, linkBuscaVideos } from "../utils/videos";
+import { mensagemParaResponsavel } from "../utils/compartilharDemo";
 import { httpsCallable } from "firebase/functions";
 import { functions } from "../services/firebaseFunctions";
 
@@ -238,36 +239,110 @@ function QuizDemo({ perguntas, onConcluir, cor, c, textoFinal = "🏁 Ver Result
   );
 }
 
-// ── Tela de Conversão (reutilizada em "limite" e pós-resultado) ──
-function TelaConversao({ c, e, alternarTema, demoInfo, navigate }) {
-  const compartilharWhatsApp = () => {
-    const link = "https://eduplay.olloapp.com.br";
-    const opcoes = [
-      `EduPlay — Instituto do Saber\n\nSeu filho completou uma missão de ${demoInfo.disciplina || "uma disciplina"} sobre ${demoInfo.assunto || "um conteúdo incrível"} hoje.\n\nMissões revisadas por uma pedagoga pós-graduada e um professor, baseadas no currículo escolar. Um momento que faz diferença real.\n\nComece hoje. Sem compromisso.\n${link}`,
-      `Meu filho acabou de completar uma missão de ${demoInfo.disciplina || "uma disciplina"} no EduPlay 🎓\n\nÉ incrível ver ele aprendendo de verdade. Você deveria testar com o seu também!\n\n5 dias úteis grátis. ${link}`,
-      `${demoInfo.disciplina || "Uma disciplina"} nunca foi tão envolvente 🚀\n\nO EduPlay criou uma missão personalizada pro meu filho e ele adorou. Missões baseadas no currículo da escola.\n\nTesta grátis: ${link}`,
-    ];
-    const msg = encodeURIComponent(
-      opcoes[Math.floor(Math.random() * opcoes.length)],
-    );
-    window.open(`https://wa.me/?text=${msg}`, "_blank");
+// ── Enviar para o responsável ──
+// A criança manda o resultado da amostra para quem pode liberar a versão
+// completa: WhatsApp com a mensagem pronta, compartilhar do aparelho ou
+// copiar. Sem alert(): alguns navegadores embutidos suprimem o diálogo.
+function EnviarResponsavel({ c, mensagem }) {
+  const [copiada, setCopiada] = useState(false);
+  const podeCompartilhar = typeof navigator !== "undefined" && typeof navigator.share === "function";
+
+  const enviarWhatsApp = () => {
+    window.open(`https://wa.me/?text=${encodeURIComponent(mensagem)}`, "_blank");
+  };
+  const compartilhar = async () => {
+    try {
+      await navigator.share({ title: "EduPlay", text: mensagem });
+    } catch { /* criança cancelou o compartilhamento */ }
+  };
+  const copiarMensagem = async () => {
+    try {
+      if (navigator.clipboard) {
+        await navigator.clipboard.writeText(mensagem);
+      } else {
+        const el = document.createElement("textarea");
+        el.value = mensagem;
+        document.body.appendChild(el);
+        el.select();
+        document.execCommand("copy");
+        document.body.removeChild(el);
+      }
+      setCopiada(true);
+      setTimeout(() => setCopiada(false), 3000);
+    } catch { /* sem permissão de cópia: WhatsApp/compartilhar continuam */ }
   };
 
-  const copiarMensagem = () => {
-    const link = "https://eduplay.olloapp.com.br";
-    const texto = `EduPlay — Instituto do Saber\n\nSeu filho completou uma missão de ${demoInfo.disciplina || "uma disciplina"} sobre ${demoInfo.assunto || "um conteúdo incrível"} hoje.\n\nMissões revisadas por uma pedagoga pós-graduada e um professor, baseadas no currículo escolar. Um momento que faz diferença real.\n\nComece hoje. Sem compromisso.\n${link}`;
-    if (navigator.clipboard) {
-      navigator.clipboard.writeText(texto).catch(() => {});
-    } else {
-      const el = document.createElement("textarea");
-      el.value = texto;
-      document.body.appendChild(el);
-      el.select();
-      document.execCommand("copy");
-      document.body.removeChild(el);
-    }
-    alert("Mensagem copiada! Cole onde quiser.");
-  };
+  return (
+    <div
+      style={{
+        background: c.card,
+        borderRadius: 20,
+        padding: "20px 24px",
+        border: `2px solid ${c.borda}`,
+        textAlign: "center",
+      }}
+    >
+      <p style={{ fontFamily: "'Fredoka', sans-serif", fontSize: "1.1rem", color: c.texto, margin: "0 0 6px" }}>
+        📲 Envie para seu responsável
+      </p>
+      <p style={{ fontSize: "0.85rem", color: c.textoSub, margin: "0 0 14px", lineHeight: 1.55 }}>
+        A mensagem já vai pronta, com seu resultado na amostra, os
+        5 dias úteis grátis e o preço — é só escolher para quem enviar.
+      </p>
+      <button
+        type="button"
+        onClick={enviarWhatsApp}
+        style={{
+          width: "100%", minHeight: 52, padding: "14px", borderRadius: 14, border: "none",
+          background: "#25D366", color: "#fff", fontWeight: 900, fontSize: "1rem",
+          cursor: "pointer", fontFamily: "'Fredoka', sans-serif", marginBottom: 8,
+          display: "flex", alignItems: "center", justifyContent: "center", gap: 8,
+        }}
+      >
+        💬 Enviar para meu responsável
+      </button>
+      <div style={{ display: "flex", gap: 8 }}>
+        {podeCompartilhar && (
+          <button
+            type="button"
+            onClick={compartilhar}
+            style={{
+              flex: 1, minHeight: 48, padding: "11px", borderRadius: 14,
+              border: `2px solid ${c.borda}`, background: "transparent",
+              color: c.texto, fontWeight: 800, fontSize: "0.85rem",
+              cursor: "pointer", fontFamily: "'Nunito', sans-serif",
+            }}
+          >
+            🔗 Compartilhar
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={copiarMensagem}
+          style={{
+            flex: 1, minHeight: 48, padding: "11px", borderRadius: 14,
+            border: `2px solid ${c.borda}`, background: "transparent",
+            color: c.textoSub, fontWeight: 800, fontSize: "0.85rem",
+            cursor: "pointer", fontFamily: "'Nunito', sans-serif",
+          }}
+        >
+          {copiada ? "✅ Mensagem copiada!" : "📋 Copiar mensagem"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ── Tela de Conversão (reutilizada em "limite" e pós-resultado) ──
+function TelaConversao({ c, e, alternarTema, demoInfo, resultadoInfo, navigate }) {
+  const mensagem = mensagemParaResponsavel({
+    disciplina: demoInfo.disciplina,
+    assunto: demoInfo.assunto,
+    serie: resultadoInfo?.serie,
+    bimestre: resultadoInfo?.bimestre,
+    percentual: resultadoInfo?.percentual,
+    detalhe: resultadoInfo?.detalhe,
+  });
 
   return (
     <div
@@ -331,7 +406,7 @@ function TelaConversao({ c, e, alternarTema, demoInfo, navigate }) {
               lineHeight: 1.3,
             }}
           >
-            Seu filho acabou de provar que consegue.
+            Você provou que consegue. 🎓
           </h1>
           <p
             style={{
@@ -342,7 +417,7 @@ function TelaConversao({ c, e, alternarTema, demoInfo, navigate }) {
               fontWeight: 700,
             }}
           >
-            Agora é a sua vez.
+            Envie para seu responsável liberar a versão completa — ou comece agora os dias grátis.
           </p>
 
           <div
@@ -382,7 +457,7 @@ function TelaConversao({ c, e, alternarTema, demoInfo, navigate }) {
                 fontStyle: "italic",
               }}
             >
-              Menos que uma pizza. Mais que qualquer aula particular.
+              5 dias úteis para testar antes de pagar qualquer coisa.
             </p>
           </div>
 
@@ -418,66 +493,9 @@ function TelaConversao({ c, e, alternarTema, demoInfo, navigate }) {
           </button>
         </div>
 
-        {/* Compartilhar com responsável */}
-        <div
-          style={{
-            background: c.card,
-            borderRadius: 20,
-            padding: "20px 24px",
-            border: `2px solid ${c.borda}`,
-            marginBottom: 16,
-          }}
-        >
-          <p
-            style={{
-              fontSize: "0.82rem",
-              color: c.textoSub,
-              margin: "0 0 12px",
-              fontWeight: 700,
-              textAlign: "center",
-            }}
-          >
-            Ou peça para seu responsável liberar 📲
-          </p>
-          <button
-            onClick={compartilharWhatsApp}
-            style={{
-              width: "100%",
-              padding: "13px",
-              borderRadius: 14,
-              border: "none",
-              background: "#25D366",
-              color: "#fff",
-              fontWeight: 900,
-              fontSize: "0.9rem",
-              cursor: "pointer",
-              fontFamily: "'Nunito', sans-serif",
-              marginBottom: 8,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              gap: 8,
-            }}
-          >
-            📲 Mandar pelo WhatsApp
-          </button>
-          <button
-            onClick={copiarMensagem}
-            style={{
-              width: "100%",
-              padding: "11px",
-              borderRadius: 14,
-              border: `2px solid ${c.borda}`,
-              background: "transparent",
-              color: c.textoSub,
-              fontWeight: 700,
-              fontSize: "0.82rem",
-              cursor: "pointer",
-              fontFamily: "'Nunito', sans-serif",
-            }}
-          >
-            📋 Copiar mensagem
-          </button>
+        {/* Enviar para o responsável liberar */}
+        <div style={{ marginBottom: 16 }}>
+          <EnviarResponsavel c={c} mensagem={mensagem} />
         </div>
 
         <button
@@ -528,6 +546,7 @@ export default function DemoPage() {
   const [notasDemo, setNotasDemo] = useState({ quiz: null, atividade: null });
   const [notaExplique, setNotaExplique] = useState(null);
   const [resultado, setResultado] = useState(null);
+  const [avisoDemo, setAvisoDemo] = useState("");
 
   const c = {
     bg: e
@@ -581,6 +600,7 @@ export default function DemoPage() {
   // ── Gerar missão ──
   const handleGerar = async () => {
     if (!disciplinaSel) return;
+    setAvisoDemo("");
     setEtapa("gerando");
     try {
       const serie = serieSel;
@@ -610,11 +630,11 @@ export default function DemoPage() {
       if (err.message === "DEMO_JA_USADA") {
         setEtapa("limite"); // Servidor confirmou: demo já foi usada
       } else if (String(err.message || "").includes("LIMITE")) {
-        alert("Muitas demonstrações hoje. Tente novamente amanhã — sua demonstração gratuita continua guardada.");
+        setAvisoDemo("Muitas demonstrações hoje. Tente novamente amanhã — sua demonstração gratuita continua guardada.");
         setEtapa("escolha");
       } else {
         // Falha de geração não queima a demo (servidor libera a reserva)
-        alert("Não consegui gerar a demonstração agora. Ela continua guardada — tente novamente em alguns instantes.");
+        setAvisoDemo("Não consegui gerar a demonstração agora. Ela continua guardada — tente novamente em alguns instantes.");
         setEtapa("escolha");
       }
     }
@@ -1006,6 +1026,19 @@ export default function DemoPage() {
               ))}
             </div>
 
+            {avisoDemo && (
+              <p
+                role="alert"
+                style={{
+                  background: "#F59E0B14", border: "2px dashed #F59E0B88", borderRadius: 14,
+                  padding: "12px 14px", color: c.texto, fontSize: "0.88rem",
+                  lineHeight: 1.55, margin: "0 0 14px", textAlign: "center",
+                }}
+              >
+                {avisoDemo}
+              </p>
+            )}
+
             <button
               onClick={handleGerar}
               disabled={!disciplinaSel}
@@ -1336,6 +1369,16 @@ export default function DemoPage() {
           ? "Explicação: sem nota (falha na avaliação)"
           : null,
     ].filter(Boolean).join(" · ");
+    const serieLabel = SERIES.find((x) => x.id === (missao?.serie || serieSel))?.label;
+    const bimestreNome = BIMESTRES.find((x) => x.id === (missao?.bimestre || bimestreSel))?.nome;
+    const mensagemResponsavel = mensagemParaResponsavel({
+      disciplina: demoInfo.disciplina,
+      assunto: demoInfo.assunto,
+      serie: serieLabel,
+      bimestre: bimestreNome,
+      percentual: pct,
+      detalhe,
+    });
     const videos = missao
       ? buscaVideos({
           topicos: missao.topicos,
@@ -1407,7 +1450,7 @@ export default function DemoPage() {
               {mensagem.sub}
             </p>
             <p style={{ fontSize: "0.8rem", color: c.textoSub, margin: "8px 0 0", fontWeight: 700 }}>
-              Amostra de {demoInfo.disciplina} · {SERIES.find((x) => x.id === (missao?.serie || serieSel))?.label} · {BIMESTRES.find((x) => x.id === (missao?.bimestre || bimestreSel))?.nome}
+              Amostra de {demoInfo.disciplina} · {serieLabel} · {bimestreNome}
             </p>
           </div>
 
@@ -1515,6 +1558,9 @@ export default function DemoPage() {
             </button>
           </div>
 
+          {/* Enviar o resultado para quem pode liberar a versão completa */}
+          <EnviarResponsavel c={c} mensagem={mensagemResponsavel} />
+
           <button
             onClick={() => {
               window.location.href = "/";
@@ -1546,12 +1592,27 @@ export default function DemoPage() {
 
   // ══ CONVERSÃO (após resultado) ══
   if (etapa === "conversao") {
+    const detalhe = [
+      notasDemo.quiz ? `Quiz: ${notasDemo.quiz.a} de ${notasDemo.quiz.t}` : null,
+      notasDemo.atividade
+        ? `${INFO_ATIVIDADE[missao?.atividades?.extra?.tipo]?.label || "Atividade"}: ${notasDemo.atividade.a} de ${notasDemo.atividade.t}`
+        : null,
+      notaExplique !== null && notaExplique !== undefined
+        ? `Explicação: ${notaExplique} de 10`
+        : null,
+    ].filter(Boolean).join(" · ");
     return (
       <TelaConversao
         c={c}
         e={e}
         alternarTema={alternarTema}
         demoInfo={demoInfo}
+        resultadoInfo={{
+          percentual: resultado?.percentual,
+          detalhe,
+          serie: SERIES.find((x) => x.id === (missao?.serie || serieSel))?.label,
+          bimestre: BIMESTRES.find((x) => x.id === (missao?.bimestre || bimestreSel))?.nome,
+        }}
         navigate={navigate}
       />
     );

@@ -297,8 +297,33 @@ export function ComoFazer({ texto, c }) {
   );
 }
 
+const INSTRUCAO_PADRAO = {
+  pares: "Ligue cada conceito à explicação certa",
+  fakenews: "Verdadeiro ou falso? Investigue cada afirmação",
+  ordem: "Coloque na ordem certa",
+  erro: "Ache o passo errado",
+};
+const normTexto = (t) =>
+  String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+
 /** Escolhe a atividade pelo tipo do "extra" da missão */
-export function AtividadeExtra({ dados, ...resto }) {
+export function AtividadeExtra({ dados: dadosBrutos, ...resto }) {
+  // A IA às vezes cola o parágrafo do "comoFazer" também na "instrucao" e
+  // a introdução aparecia duas vezes ("ANTES DE COMEÇAR" + o mesmo texto
+  // abaixo). Instrução duplicada ou longa demais volta para a frase padrão.
+  const dados = (() => {
+    if (!dadosBrutos) return dadosBrutos;
+    const instrucao = String(dadosBrutos.instrucao || "").trim();
+    const comoFazer = String(dadosBrutos.comoFazer || "").trim();
+    const duplicada = instrucao && comoFazer &&
+      (normTexto(instrucao) === normTexto(comoFazer) ||
+        normTexto(instrucao).includes(normTexto(comoFazer)) ||
+        normTexto(comoFazer).includes(normTexto(instrucao)));
+    if (INSTRUCAO_PADRAO[dadosBrutos.tipo] && (!instrucao || instrucao.length > 80 || duplicada)) {
+      return { ...dadosBrutos, instrucao: INSTRUCAO_PADRAO[dadosBrutos.tipo] };
+    }
+    return dadosBrutos;
+  })();
   const atividade =
     dados?.tipo === "pares" ? <Pares dados={dados} {...resto} />
     : dados?.tipo === "fakenews" ? <FakeNews dados={dados} {...resto} />
@@ -439,7 +464,7 @@ export function Explique({ pergunta, avaliar, onFinal, cor, c }) {
             color: ouvindo ? "#FF6B6B" : c.texto, fontSize: "0.95rem", fontWeight: 800, cursor: "pointer", fontFamily: "'Nunito', sans-serif",
           }}
         >
-          {ouvindo ? "⏹️ Parar de gravar" : "🎤 Falar minha explicação (sem digitar)"}
+          {ouvindo ? "⏹️ Parar de gravar" : "🎤 Fale com suas próprias palavras"}
         </button>
       )}
       {(!avaliacao || podeRefazer) && !ouvindo && (

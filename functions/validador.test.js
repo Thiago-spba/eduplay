@@ -3,6 +3,7 @@ const assert = require('node:assert')
 const {
   validarQuiz, problemaDoExtra, montarPromptRevisao,
   interpretarRevisao, aplicarCorrecoes, revisarMissaoIA,
+  inconsistenciaAritmetica, explicacaoAdmiteSemErro,
 } = require('./validador')
 
 const perguntaBoa = {
@@ -57,6 +58,107 @@ test('estrutural: pergunta ambígua passa no formato (por isso precisa da revis�
 test('estrutural: ordem sem explicação é reprovada', () => {
   assert.equal(problemaDoExtra(ordemContraditoria), null)
   assert.match(problemaDoExtra({ ...ordemContraditoria, explicacao: '' }), /explicacao/)
+})
+
+// Caso real (23/12/2026, demo 9º ano, 4º bimestre, PA/PG): os 4 passos
+// estavam TODOS corretos (soma de PA), o gabarito marcava um
+// passo certo como errado e o feedback admitia que estava tudo certo,
+// zerando a atividade de quem respondeu. Não pode passar de novo.
+const acheErroSemErro = {
+  tipo: 'erro',
+  instrucao: 'Ache o passo errado',
+  enunciado: 'Calcular a soma da PA 3, 6, 9, ..., 27',
+  passos: [
+    'a1 = 3 e a razão é r = 3',
+    'O último termo é an = 27',
+    'O número de termos é n = (27 - 3) / 3 + 1 = 9',
+    'S = 9 * (3 + 27) / 2 = 135',
+  ],
+  passoErrado: 3,
+  passoCorreto: 'S = 9 * (3 + 27) / 2 = 135',
+  explicacao: 'Na verdade todos os passos estão corretos e a soma é 135.',
+}
+// Correção válida do mesmo caso: um erro plantado de verdade (189 no lugar
+// de 135) e o passoCorreto com a conta certa.
+const acheErroCorrigido = {
+  ...acheErroSemErro,
+  passos: [...acheErroSemErro.passos.slice(0, 3), 'S = 9 * (3 + 27) / 2 = 189'],
+  passoCorreto: 'S = 9 * (3 + 27) / 2 = 135',
+  explicacao: 'A conta dá 9 * 30 / 2 = 135, não 189.',
+}
+
+test('ache o erro sem erro plantado (caso real da PA) é barrado', () => {
+  // passoCorreto igual ao passo marcado + explicação admitindo tudo certo
+  assert.match(problemaDoExtra(acheErroSemErro), /passoCorreto igual|tudo certo/)
+  // Mesmo disfarçando a explicação, o passoCorreto igual entrega
+  assert.match(
+    problemaDoExtra({ ...acheErroSemErro, explicacao: 'A soma foi calculada errado.' }),
+    /passoCorreto igual/,
+  )
+  // Mesmo com passoCorreto reescrito, a explicação que admite barra
+  assert.match(
+    problemaDoExtra({ ...acheErroSemErro, passoCorreto: 'A soma S vale 135' }),
+    /tudo certo/,
+  )
+  // Sem passoCorreto, também não entra (geração antiga/incompleta)
+  const semPassoCorreto = { ...acheErroCorrigido }
+  delete semPassoCorreto.passoCorreto
+  assert.match(problemaDoExtra(semPassoCorreto), /passoCorreto/)
+})
+
+test('ache o erro com exatamente um erro plantado passa', () => {
+  assert.equal(problemaDoExtra(acheErroCorrigido), null)
+})
+
+test('ache o erro: conta errada fora do gabarito é mais de um passo errado', () => {
+  const doisErros = {
+    ...acheErroCorrigido,
+    passos: ['a1 = 3 e r = 6 - 3 = 4', ...acheErroCorrigido.passos.slice(1)],
+  }
+  assert.match(problemaDoExtra(doisErros), /fora do gabarito/)
+  // Passo marcado com conta certa chegando ao mesmo resultado do correto
+  const mesmoResultado = {
+    ...acheErroCorrigido,
+    passos: [...acheErroCorrigido.passos.slice(0, 3), 'S = 9 * 30 / 2 = 135'],
+    passoCorreto: 'S = 135',
+    explicacao: 'A soma foi calculada errado.',
+  }
+  assert.match(problemaDoExtra(mesmoResultado), /mesmo resultado/)
+})
+
+test('aritmética dos passos: confere igualdade, ignora passo conceitual', () => {
+  assert.equal(inconsistenciaAritmetica('S = 9 * (3 + 27) / 2 = 135'), false)
+  assert.equal(inconsistenciaAritmetica('S = 9 * (3 + 27) / 2 = 189'), true)
+  assert.equal(inconsistenciaAritmetica('Somar 4 + 6 + 8 = 18'), false)
+  assert.equal(inconsistenciaAritmetica('O último termo é an = 27'), null)
+  assert.equal(inconsistenciaAritmetica('Dividir 18 por 3'), null)
+  assert.equal(explicacaoAdmiteSemErro('Todos os passos estão corretos.'), true)
+  assert.equal(explicacaoAdmiteSemErro('Não há erro na conta.'), true)
+  assert.equal(explicacaoAdmiteSemErro('Os outros passos estão certos; o erro é a soma.'), false)
+})
+
+test('revisora é obrigada a recalcular o ache o erro passo a passo', () => {
+  const prompt = montarPromptRevisao({ atividades: { quiz: [perguntaBoa], extra: acheErroSemErro } })
+  assert.match(prompt, /AUDITORIA OBRIGATORIA PASSO A PASSO/)
+  assert.match(prompt, /EXATAMENTE UM passo estiver errado/)
+  assert.match(prompt, /nenhum passo estiver errado/)
+  assert.match(prompt, /passoCorreto/)
+})
+
+test('aplicarCorrecoes: correção do ache o erro sem erro plantado entra', () => {
+  const m = { atividades: { quiz: [perguntaBoa], extra: { ...acheErroSemErro } } }
+  const { aplicadas, pendentes } = aplicarCorrecoes(m, [
+    { parte: 'extra', motivo: 'nenhum passo errado', correcao: acheErroCorrigido },
+  ])
+  assert.equal(aplicadas, 1)
+  assert.deepEqual(pendentes, [])
+  assert.equal(m.atividades.extra.passos[3], 'S = 9 * (3 + 27) / 2 = 189')
+  // Correção que continua sem erro plantado não entra: extra é removido
+  const m2 = { atividades: { quiz: [perguntaBoa], extra: { ...acheErroSemErro } } }
+  aplicarCorrecoes(m2, [
+    { parte: 'extra', motivo: 'nenhum passo errado', correcao: acheErroSemErro },
+  ])
+  assert.equal(m2.atividades.extra, undefined)
 })
 
 test('prompt de revisão só leva atividades, não resumo/podcast', () => {

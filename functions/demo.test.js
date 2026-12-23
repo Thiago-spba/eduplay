@@ -70,6 +70,7 @@ const missaoBoa = () => ({
       enunciado: 'Calcular a média de 4, 6 e 8',
       passos: ['Somar 4 + 6 + 8 = 18', 'Contar os valores: são 3', 'Dividir 18 por 3', 'A média é 9'],
       passoErrado: 3,
+      passoCorreto: 'A média é 6',
       explicacao: '18 dividido por 3 é 6, não 9.',
     },
     explique: {

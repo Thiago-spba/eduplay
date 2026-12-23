@@ -91,7 +91,7 @@ const MODELOS_EXTRA = {
   pares: `"extra": {"tipo": "pares", "instrucao": "Ligue cada conceito à explicação certa", "comoFazer": ${COMO_FAZER}, "pares": [{"conceito": "termo curto do conteúdo (max 30 chars)", "explicacao": "explicação curta e correta (max 70 chars)"}, ... EXATAMENTE 4 pares com conceitos diferentes]} — o "comoFazer" dos pares ensina a estratégia (ex.: "pense no que cada palavra mede ou descreve") e NUNCA cita nem define nenhum dos 4 conceitos`,
   fakenews: `"extra": {"tipo": "fakenews", "instrucao": "Verdadeiro ou falso? Investigue cada afirmação", "comoFazer": ${COMO_FAZER}, "afirmacoes": [{"texto": "afirmação sobre o conteúdo (max 110 chars)", "verdadeira": true, "explicacao": "por que é verdadeira ou falsa (max 120 chars)"}, ... EXATAMENTE 4 afirmações, com pelo menos 1 verdadeira e pelo menos 1 falsa; as falsas são erros comuns de quem não leu]}`,
   ordem: `"extra": {"tipo": "ordem", "instrucao": "Coloque na ordem certa (ex.: do mais antigo ao mais recente, ou as etapas do processo)", "comoFazer": ${COMO_FAZER}, "itens": ["1º item na ordem CORRETA (max 60 chars)", "2º", "3º", "4º"], "explicacao": "por que essa é a ordem (max 140 chars)"} — EXATAMENTE 4 itens diferentes, já escritos na ordem correta (o app embaralha). ORDEM LÓGICA OBRIGATÓRIA: cada item só pode acontecer depois do anterior (datas em ordem crescente, ou etapas em que um passo depende do outro); preparações e conferências que vêm ANTES (ex.: "conferir se as medidas estão na mesma unidade") ficam ANTES do cálculo, nunca no fim; não use itens que poderiam trocar de lugar sem erro; antes de responder, confira item por item se a ordem está certa. O "comoFazer" da Ordem certa ensina COMO PENSAR para ordenar (o critério, ex.: "pergunte-se o que precisa existir antes do outro"), com um exemplo de OUTRO assunto; ele NUNCA cita os itens desta atividade nem revela qual vem primeiro, depois ou por último`,
-  erro: `"extra": {"tipo": "erro", "instrucao": "Ache o passo errado", "comoFazer": ${COMO_FAZER}, "enunciado": "um problema ou afirmação do conteúdo (max 120 chars)", "passos": ["passo 1 do raciocínio (max 90 chars)", "passo 2", "passo 3", "passo 4"], "passoErrado": 2, "explicacao": "qual é o erro e como seria o certo, SEM citar o número do passo (max 150 chars)"} — EXATAMENTE 4 passos e APENAS UM deles errado; "passoErrado" é o índice (0 a 3) desse passo; os outros passos devem estar todos corretos e na ordem lógica de resolução`,
+  erro: `"extra": {"tipo": "erro", "instrucao": "Ache o passo errado", "comoFazer": ${COMO_FAZER}, "enunciado": "um problema ou afirmação do conteúdo (max 120 chars)", "passos": ["passo 1 do raciocínio (max 90 chars)", "passo 2", "passo 3", "passo 4"], "passoErrado": 2, "passoCorreto": "o passo errado reescrito do jeito certo (max 90 chars)", "explicacao": "qual é o erro e como seria o certo, SEM citar o número do passo (max 150 chars)"} — EXATAMENTE 4 passos e APENAS UM deles errado; "passoErrado" é o índice (0 a 3) desse passo. COMO MONTAR (obrigatório): primeiro resolva o problema inteiro do jeito certo; depois altere EXATAMENTE UM passo (troque um número, um sinal, uma operação ou um fato) para ele ficar inequivocamente errado, e confira que os outros 3 continuam todos corretos e na ordem lógica de resolução. "passoCorreto" é a versão certa do passo alterado e precisa ser DIFERENTE dele. Antes de responder, recalcue cada passo: se nenhum estiver errado, a atividade não serve. A "explicacao" aponta só o erro plantado e NUNCA diz que está tudo certo ou que não há erro. A "instrucao" é só a frase curta acima, nunca um parágrafo`,
 }
 function blocoExtras(tipo) {
   return `
@@ -147,6 +147,27 @@ function limparExtras(m, origem) {
   if (comoFazerEntregaResposta(at.extra)) {
     console.warn(`[${origem}] comoFazer de ${at.extra.tipo} descartado: entregava a resposta`)
     delete at.extra.comoFazer
+  }
+  // Instrução é frase curta. A IA às vezes cola nela o parágrafo do
+  // "comoFazer" e a tela mostra a introdução duas vezes ("ANTES DE
+  // COMEÇAR" + o mesmo parágrafo abaixo) — volta para a frase padrão.
+  if (at.extra) {
+    const padrao = {
+      pares: 'Ligue cada conceito à explicação certa',
+      fakenews: 'Verdadeiro ou falso? Investigue cada afirmação',
+      ordem: 'Coloque na ordem certa',
+      erro: 'Ache o passo errado',
+    }[at.extra.tipo]
+    const instrucao = typeof at.extra.instrucao === 'string' ? at.extra.instrucao.trim() : ''
+    const comoFazer = typeof at.extra.comoFazer === 'string' ? at.extra.comoFazer.trim() : ''
+    const duplicada = instrucao && comoFazer
+      && (normQuiz(instrucao) === normQuiz(comoFazer)
+        || normQuiz(instrucao).includes(normQuiz(comoFazer))
+        || normQuiz(comoFazer).includes(normQuiz(instrucao)))
+    if (padrao && (!instrucao || instrucao.length > 80 || duplicada)) {
+      if (instrucao && instrucao !== padrao) console.warn(`[${origem}] instrucao do extra normalizada (duplicada/longa)`)
+      at.extra.instrucao = padrao
+    }
   }
   const ex = at.explique
   if (ex !== undefined && !(ex && typeof ex.pergunta === 'string' && ex.pergunta.trim().length >= 10 && Array.isArray(ex.pontosChave) && ex.pontosChave.some(p => typeof p === 'string' && p.trim()))) {
