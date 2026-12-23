@@ -246,11 +246,17 @@ export default function TermosPage() {
           <P>
             A assinatura custa{" "}
             <strong style={{ color: cor.titulo }}>R$ 20,00 por m&#234;s</strong>
-            , valor exibido ao respons&#225;vel antes da contrata&#231;&#227;o.
-            A assinatura &#233;{" "}
+            {" "}no plano mensal, ou{" "}
+            <strong style={{ color: cor.titulo }}>R$ 180,00 por ano</strong>
+            {" "}no plano anual (equivalente a R$ 15,00 por m&#234;s), valores
+            exibidos ao respons&#225;vel antes da contrata&#231;&#227;o.
+            No cart&#227;o, a assinatura &#233;{" "}
             <strong style={{ color: cor.titulo }}>
-              mensal e renovada automaticamente
-            </strong>
+              renovada automaticamente
+            </strong>{" "}
+            ao fim de cada per&#237;odo (mensal ou anual); no Pix, cada
+            pagamento libera o per&#237;odo contratado (30 dias no mensal,
+            365 dias no anual), sem renova&#231;&#227;o autom&#225;tica.
             . O cancelamento deve ser realizado pelo respons&#225;vel legal
             antes da data de renova&#231;&#227;o. Pagamentos s&#227;o
             processados pelo{" "}

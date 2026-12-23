@@ -7,7 +7,10 @@ const crypto = require('crypto')
 const { cartaoAtivo, pixValido } = require('./plano')
 
 const VALOR_PLANO = 20
+const VALOR_ANUAL = 180
 const MOEDA_PLANO = 'BRL'
+// Mensal R$ 20 = 30 dias; anual R$ 180 = 365 dias (R$ 15/mês).
+const PLANOS = { 20: { periodo: 'mensal', dias: 30 }, 180: { periodo: 'anual', dias: 365 } }
 
 // Referência irreversível para logs: o código da criança é credencial
 // de acesso e nunca pode aparecer em console.* (só este hash curto).
@@ -55,8 +58,9 @@ function validarAssinaturaWebhookMP({ secret, xSignature, xRequestId, dataId }) 
 const mesmoId = (a, b) =>
   a !== undefined && a !== null && b !== undefined && b !== null && String(a) === String(b)
 
-const valorMoedaOk = (valor, moeda) =>
-  Number(valor) === VALOR_PLANO && moeda === MOEDA_PLANO
+const planoDoValor = (valor, moeda) =>
+  moeda === MOEDA_PLANO ? PLANOS[Number(valor)] || null : null
+const valorMoedaOk = (valor, moeda) => !!planoDoValor(valor, moeda)
 
 // ── Decisão: pagamento avulso (Pix) ───────────────────────────────────
 // Entradas já conferidas na API do MP pelo index.js (nunca confiar no
@@ -84,20 +88,23 @@ function decidirPagamento({ pagamento, dadosCrianca, idAtualPix, vinculado, stat
     // Cobrança recorrente de cartão também gera "payment": não é Pix
     // e não pode virar plano Pix (quem ativa cartão é o preapproval).
     if (!ehPix) return { acao: 'ignorar', motivo: 'nao_e_pix' }
-    if (!valorMoedaOk(pagamento.transaction_amount, pagamento.currency_id)) {
+    const planoPix = planoDoValor(pagamento.transaction_amount, pagamento.currency_id)
+    if (!planoPix) {
       return { acao: 'ignorar', motivo: 'valor_moeda_divergente' }
     }
     return {
       acao: 'ativar_pix',
-      motivo: 'pix_aprovado',
+      motivo: `pix_aprovado_${planoPix.periodo}`,
       idAtualPix: id,
       camposCrianca: {
         assinaturaAtiva: true,
         plano: 'pix',
         pixStatus: 'pago',
+        planoPeriodo: planoPix.periodo,
         assinaturaInicio: agora,
-        pixDiasRestantes: 30,
-        pixExpiraEm: new Date(agora.getTime() + 30 * 24 * 60 * 60 * 1000),
+        pixDuracaoDias: planoPix.dias,
+        pixDiasRestantes: planoPix.dias,
+        pixExpiraEm: new Date(agora.getTime() + planoPix.dias * 24 * 60 * 60 * 1000),
       },
     }
   }
@@ -144,7 +151,14 @@ function decidirPreapproval({ assinatura, dadosCrianca, idAtualPreapproval, vinc
     // Só ativa com valor/moeda exatos do plano, presentes na resposta.
     const valor = assinatura.auto_recurring?.transaction_amount
     const moeda = assinatura.auto_recurring?.currency_id
-    if (!valorMoedaOk(valor, moeda)) {
+    const planoCartao = planoDoValor(valor, moeda)
+    // Valor e frequência têm que bater: 20 = mensal (1 mês),
+    // 180 = anual (12 meses). Frequência ausente = legado mensal.
+    const freq = assinatura.auto_recurring?.frequency
+    const freqTipo = assinatura.auto_recurring?.frequency_type
+    const freqOk = planoCartao && (freq == null ||
+      (freqTipo === 'months' && Number(freq) === (planoCartao.periodo === 'anual' ? 12 : 1)))
+    if (!planoCartao || !freqOk) {
       return { acao: 'ignorar', motivo: 'valor_moeda_divergente' }
     }
     // Já há outro cartão ativo: checkout duplicado autorizado depois
@@ -157,6 +171,7 @@ function decidirPreapproval({ assinatura, dadosCrianca, idAtualPreapproval, vinc
       assinaturaAtiva: true,
       assinaturaStatus: 'ativa',
       assinaturaCartaoInicio: agora,
+      planoPeriodo: planoCartao.periodo,
       // Pix vigente mantém plano/início próprios (expiração do Pix é
       // contada de assinaturaInicio); sem Pix, marca plano de cartão.
       plano: temPix ? 'pix' : 'assinatura',
@@ -191,6 +206,8 @@ function decidirPreapproval({ assinatura, dadosCrianca, idAtualPreapproval, vinc
 
 module.exports = {
   VALOR_PLANO,
+  VALOR_ANUAL,
+  PLANOS,
   MOEDA_PLANO,
   refMascarada,
   hashCodigo,

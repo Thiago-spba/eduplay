@@ -50,13 +50,18 @@ function cartaoAtivo(dados) {
   return !!dados && dados.assinaturaAtiva === true && dados.assinaturaStatus === 'ativa'
 }
 
-// Pix pago e dentro dos 30 dias a partir da confirmação.
+// Pix pago e dentro do período comprado: mensal = 30 dias, anual =
+// 365 dias (pixDuracaoDias/pixExpiraEm gravados pelo webhook conforme
+// o valor pago; registros antigos sem esses campos = 30 dias).
 function pixValido(dados, agora = new Date()) {
   if (!dados || dados.plano !== 'pix' || dados.pixStatus !== 'pago') return false
   const inicio = paraData(dados.assinaturaInicio)
   if (!inicio) return false
+  const expira = paraData(dados.pixExpiraEm)
+  if (expira) return agora.getTime() >= inicio.getTime() && agora.getTime() < expira.getTime()
+  const dias = dados.pixDuracaoDias === 365 ? 365 : 30
   const diffMs = agora.getTime() - inicio.getTime()
-  return diffMs >= 0 && diffMs < 30 * 24 * 60 * 60 * 1000
+  return diffMs >= 0 && diffMs < dias * 24 * 60 * 60 * 1000
 }
 
 function planoValido(dados, agora = new Date()) {

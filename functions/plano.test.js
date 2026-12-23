@@ -55,3 +55,9 @@ test('cancelamento/reembolso não ressuscita pelo trial', () => {
   const cartao = { assinaturaAtiva: true, assinaturaStatus: 'ativa', pixStatus: 'refunded' }
   assert.equal(planoValido(cartao, SEG), true)
 })
+
+test('pix anual vale 365 dias', () => {
+  const dados = { plano: 'pix', pixStatus: 'pago', assinaturaAtiva: true, assinaturaInicio: ts(SEG), pixDuracaoDias: 365 }
+  assert.equal(planoValido(dados, dias(SEG, 364)), true)
+  assert.equal(planoValido(dados, dias(SEG, 366)), false)
+})

@@ -46,16 +46,18 @@ export default defineConfig({
         cleanupOutdatedCaches: true,
         runtimeCaching: [
           {
-            // Navegação rápida: serve a página guardada na hora e atualiza
-            // em segundo plano (stale-while-revalidate). A visita seguinte já
-            // pega a versão nova; com autoUpdate + skipWaiting o SW novo
-            // assume sem esperar fechar o app. Os assets com hash da página
-            // antiga continuam no cache 'assets' abaixo, então nada quebra
-            // entre uma versão e outra.
+            // Navegação: rede primeiro (timeout curto) para a versão
+            // nova substituir a antiga já na abertura — quem tinha a
+            // versão velha em cache não fica preso nela (preços/textos
+            // antigos). Sem rede ou rede lenta, cai para a página
+            // guardada: offline básico preservado. Com autoUpdate +
+            // skipWaiting + clientsClaim, o SW novo assume sem esperar
+            // fechar o app.
             urlPattern: ({ request }) => request.mode === 'navigate',
-            handler: 'StaleWhileRevalidate',
+            handler: 'NetworkFirst',
             options: {
               cacheName: 'paginas',
+              networkTimeoutSeconds: 3,
               cacheableResponse: { statuses: [200] },
             },
           },
