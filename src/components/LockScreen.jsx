@@ -13,18 +13,19 @@ export default function LockScreen({ timer, lock }) {
   const c = {
     bg1: tema === "escuro" ? "#0D2137" : "#E8F7FF",
     bg2: tema === "escuro" ? "#0A1520" : "#D0EEE8",
-    titulo: tema === "escuro" ? "#F7F5F0" : "#1A2B3C",
-    subtitulo: tema === "escuro" ? "#A8C5C3" : "#5A7A8A",
-    card: tema === "escuro" ? "#1A2B3C" : "#F7F5F0",
+    titulo: tema === "escuro" ? "#E2E8F0" : "#1A2B3C",
+    subtitulo: tema === "escuro" ? "#A8C5C3" : "#41606E",
+    card: tema === "escuro" ? "#1A2B3C" : "#FFFFFF",
     cardBorda: tema === "escuro" ? "#2A3F52" : "#DDE8F0",
-    label: tema === "escuro" ? "#8BAFC0" : "#7A7A7A",
+    label: tema === "escuro" ? "#A8C4D4" : "#52657A",
     input: tema === "escuro" ? "#0F1923" : "#FFFFFF",
     inputBorda: tema === "escuro" ? "#2A3F52" : "#A8C5C3",
-    erro: tema === "escuro" ? "#FF8080" : "#A65D5D",
-    contador: "#00D4AA",
-    btnAtivo: "#00D4AA",
-    btnInativo: tema === "escuro" ? "#2A3F52" : "#A8C5C3",
+    erro: tema === "escuro" ? "#FCA5A5" : "#B42318",
+    contador: tema === "escuro" ? "#00D4AA" : "#0B7A63",
+    btnAtivo: "#0B7A63",
+    btnInativo: tema === "escuro" ? "#2A3F52" : "#D7E3EC",
     btnTexto: "#FFFFFF",
+    btnTextoInativo: tema === "escuro" ? "#A8B8C4" : "#41606E",
   };
 
   useEffect(() => {
@@ -135,12 +136,13 @@ export default function LockScreen({ timer, lock }) {
       {/* Botão tema */}
       <button
         onClick={alternarTema}
+        aria-label={tema === "escuro" ? "Usar tema claro" : "Usar tema escuro"}
         style={{
           position: "absolute",
           top: "16px",
           right: "16px",
-          width: "40px",
-          height: "40px",
+          width: "44px",
+          height: "44px",
           background: tema === "escuro" ? "#1A2B3C" : "#FFFFFF44",
           border: `2px solid ${tema === "escuro" ? "#2A3F52" : "#FFFFFF66"}`,
           borderRadius: "12px",
@@ -322,7 +324,7 @@ export default function LockScreen({ timer, lock }) {
             whiteSpace: "normal",
             background:
               lock.emCooldown || senha.length < 4 ? c.btnInativo : c.btnAtivo,
-            color: c.btnTexto,
+            color: lock.emCooldown || senha.length < 4 ? c.btnTextoInativo : c.btnTexto,
             border: "none",
             borderRadius: "16px",
             fontSize: "1.1rem",

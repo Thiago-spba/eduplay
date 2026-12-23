@@ -372,7 +372,8 @@ export default function HomePage({ playerName }) {
                 background: "rgba(255,255,255,0.12)",
                 border: "none",
                 borderRadius: 9,
-                padding: "5px 10px",
+                minHeight: 44,
+                padding: "5px 12px",
                 color: "#9FE1CB",
                 fontSize: "0.72rem",
                 fontWeight: 700,
@@ -384,12 +385,13 @@ export default function HomePage({ playerName }) {
             </button>
             <button
               onClick={alternarTema}
+              aria-label={e ? "Usar tema claro" : "Usar tema escuro"}
               style={{
                 background: "rgba(255,255,255,0.12)",
                 border: "none",
                 borderRadius: 9,
-                width: 32,
-                height: 32,
+                width: 44,
+                height: 44,
                 cursor: "pointer",
                 fontSize: "0.95rem",
                 display: "flex",
@@ -446,7 +448,7 @@ export default function HomePage({ playerName }) {
           {[
             {
               icone: "🔥",
-              label: "dias seguidos",
+              label: "sequência",
               valor: `${diasSeguidos} ${diasSeguidos === 1 ? "dia" : "dias"}`,
               aceso: diasSeguidos > 0,
             },
@@ -553,7 +555,7 @@ export default function HomePage({ playerName }) {
               </p>
               <button
                 onClick={() => navigate(missaoPrincipal ? `/${missaoPrincipal.id}` : "/mapa")}
-                style={{ background: "linear-gradient(90deg,#FFD700,#FF8A3D)", color: "#3A2500", border: "none", borderRadius: 12, padding: "8px 16px", fontSize: "0.85rem", fontWeight: 800, cursor: "pointer", fontFamily: "'Nunito', sans-serif" }}
+                style={{ background: "linear-gradient(90deg,#FFD700,#FF8A3D)", color: "#3A2500", border: "none", borderRadius: 12, minHeight: 44, padding: "8px 16px", fontSize: "0.85rem", fontWeight: 800, cursor: "pointer", fontFamily: "'Nunito', sans-serif" }}
               >
                 ▶ Bora!
               </button>
@@ -605,7 +607,7 @@ export default function HomePage({ playerName }) {
                     )}
                     <button
                       onClick={() => navigate(`/${item.id}`)}
-                      style={{ alignSelf: "flex-end", background: item.cor, color: "#0D141C", border: "none", borderRadius: 14, padding: "9px 20px", fontSize: "0.9rem", fontWeight: 800, cursor: "pointer", fontFamily: "'Nunito', sans-serif", boxShadow: `0 4px 12px ${item.cor}55` }}
+                      style={{ alignSelf: "flex-end", background: item.cor, color: "#0D141C", border: "none", borderRadius: 14, minHeight: 44, padding: "9px 20px", fontSize: "0.9rem", fontWeight: 800, cursor: "pointer", fontFamily: "'Nunito', sans-serif", boxShadow: `0 4px 12px ${item.cor}55` }}
                     >
                       ▶ Jogar
                     </button>
@@ -698,11 +700,11 @@ export default function HomePage({ playerName }) {
                   alignItems: "center",
                   justifyContent: "center",
                   background: d.feito
-                    ? c.verdeClaro
+                    ? e ? "#14332B" : c.verdeClaro
                     : d.hoje
-                      ? "#E6F1FB"
+                      ? e ? "#16324A" : "#E6F1FB"
                       : d.incompleto
-                        ? "#FFF4D6"
+                        ? e ? "#3A2E10" : "#FFF4D6"
                         : "transparent",
                   border: d.feito
                     ? "1.5px solid #5DCAA5"
@@ -716,7 +718,7 @@ export default function HomePage({ playerName }) {
                 {d.feito ? (
                   <span
                     style={{
-                      color: c.verde,
+                      color: e ? "#5DCAA5" : c.verde,
                       fontSize: "0.8rem",
                       fontWeight: 700,
                     }}
@@ -726,7 +728,7 @@ export default function HomePage({ playerName }) {
                 ) : d.hoje || d.incompleto ? (
                   <span
                     style={{
-                      color: d.hoje ? "#185FA5" : "#B26A00",
+                      color: d.hoje ? (e ? "#7FB8E8" : "#185FA5") : e ? "#F5A623" : "#B26A00",
                       fontSize: "0.9rem",
                       fontWeight: 700,
                     }}
@@ -750,7 +752,7 @@ export default function HomePage({ playerName }) {
           ))}
         </div>
         {restamHoje > 0 && feitasHoje > 0 && (
-          <p style={{ margin: "-12px 0 20px", fontSize: "0.8rem", fontWeight: 700, color: "#185FA5", textAlign: "center" }}>
+          <p style={{ margin: "-12px 0 20px", fontSize: "0.8rem", fontWeight: 700, color: e ? "#7FB8E8" : "#185FA5", textAlign: "center", lineHeight: 1.4 }}>
             Falta pouco! Ainda {restamHoje === 1 ? "resta 1 missão" : `restam ${restamHoje} missões`} hoje 🚀
           </p>
         )}

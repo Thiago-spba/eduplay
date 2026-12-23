@@ -174,7 +174,7 @@ export default function AvatarCrianca({ fotoUrl, avatar, nome, tamanho = 56, bor
   }
   const inicial = (typeof nome === "string" ? nome.trim().charAt(0) : "").toUpperCase();
   return (
-    <div style={{ ...base, fontSize: tamanho * 0.48, lineHeight: 1 }} role="img" aria-label={nome ? `Avatar de ${nome}` : "Avatar"}>
+    <div style={{ ...base, fontSize: tamanho * 0.44, lineHeight: 1 }} role="img" aria-label={nome ? `Avatar de ${nome}` : "Avatar"}>
       {typeof avatar === "string" && avatar ? avatar : inicial || "🧑‍🚀"}
     </div>
   );

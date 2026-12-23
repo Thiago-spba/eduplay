@@ -46,6 +46,8 @@ test("notaDaMissao: soma quiz + atividade, tolera dado velho", () => {
   assert.equal(notaDaMissao({ notasEtapas: { quiz: { a: 3, t: 3 }, forca: { a: 1, t: 1 } } }), 100);
   assert.equal(notaDaMissao({ notasEtapas: { quiz: { a: 2, t: 3 } } }), 67);
   assert.equal(notaDaMissao({ notasEtapas: { quiz: { a: 9, t: 3 } } }), null);
+  assert.equal(notaDaMissao({ percentual: 88 }), 88); // missão antiga, só percentual
+  assert.equal(notaDaMissao({ percentual: 140 }), null);
   assert.equal(notaDaMissao({}), null);
   assert.equal(notaDaMissao(null), null);
 });

@@ -16,8 +16,8 @@ export default function BottomNav() {
 
   const c = {
     bg: e ? "#0D1820" : "#FFFFFF",
-    borda: e ? "#1A2B3C" : "#E8F4EE",
-    texto: e ? "#4A6A7A" : "#94A3B8",
+    borda: e ? "#2A4356" : "#E2E8F0",
+    texto: e ? "#9FB8C6" : "#52657A",
     ativo: e ? "#9FE1CB" : "#0F6E56",
     pill: e ? "rgba(15,110,86,0.18)" : "#E1F5EE",
   };
@@ -56,7 +56,7 @@ export default function BottomNav() {
               borderRadius: 14,
               cursor: "pointer",
               transition: "all 0.2s",
-              minWidth: 72,
+              minWidth: 72, minHeight: 52, boxSizing: "border-box",
             }}
           >
             <Icon
