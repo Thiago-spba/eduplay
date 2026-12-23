@@ -7,6 +7,7 @@ const {
   decidirPagamento,
   decidirPreapproval,
   refMascarada,
+  precoFamilia,
 } = require('./pagamentos')
 
 const AGORA = new Date('2026-12-22T15:00:00Z')
@@ -220,6 +221,50 @@ test('cartão anual: 180 com frequência 12 meses ativa; frequência errada não
   const errado = decidirPreapproval({
     assinatura: { ...anual, auto_recurring: { ...anual.auto_recurring, frequency: 1 } },
     dadosCrianca: {}, idAtualPreapproval: null, vinculado: true, statusProcessado: null, agora: AGORA,
+  })
+  assert.equal(errado.motivo, 'valor_moeda_divergente')
+})
+
+test('preço família: 1 filho 20, 2 filhos 35, 3 filhos 50; anual 180/315/450', () => {
+  assert.equal(precoFamilia(1), 20)
+  assert.equal(precoFamilia(2), 35)
+  assert.equal(precoFamilia(3), 50)
+  assert.equal(precoFamilia(1, 'anual'), 180)
+  assert.equal(precoFamilia(2, 'anual'), 315)
+  assert.equal(precoFamilia(3, 'anual'), 450)
+  assert.equal(precoFamilia(4), 65) // extra além de 3: +15
+})
+
+test('pix família R$35 ativa com planoQtdFilhos 2; valor diferente do checkout não ativa', () => {
+  const d = decidirPagamento({
+    pagamento: { ...pixAprovado, transaction_amount: 35 },
+    dadosCrianca: {}, idAtualPix: null, vinculado: true, statusProcessado: null,
+    valorEsperado: 35, agora: AGORA,
+  })
+  assert.equal(d.acao, 'ativar_pix')
+  assert.equal(d.camposCrianca.planoQtdFilhos, 2)
+  assert.equal(d.camposCrianca.pixDuracaoDias, 30)
+  // Pagou preço de 1 filho num checkout de 2: não libera a família.
+  const errado = decidirPagamento({
+    pagamento: { ...pixAprovado, transaction_amount: 20 },
+    dadosCrianca: {}, idAtualPix: null, vinculado: true, statusProcessado: null,
+    valorEsperado: 35, agora: AGORA,
+  })
+  assert.equal(errado.acao, 'ignorar')
+  assert.equal(errado.motivo, 'valor_moeda_divergente')
+})
+
+test('cartão família anual R$450 ativa; valor divergente do checkout não', () => {
+  const anual3 = { ...preapprovalOk, auto_recurring: { frequency: 12, frequency_type: 'months', transaction_amount: 450, currency_id: 'BRL' } }
+  const d = decidirPreapproval({
+    assinatura: anual3, dadosCrianca: {}, idAtualPreapproval: null,
+    vinculado: true, statusProcessado: null, valorEsperado: 450, agora: AGORA,
+  })
+  assert.equal(d.acao, 'ativar_cartao')
+  assert.equal(d.camposCrianca.planoQtdFilhos, 3)
+  const errado = decidirPreapproval({
+    assinatura: anual3, dadosCrianca: {}, idAtualPreapproval: null,
+    vinculado: true, statusProcessado: null, valorEsperado: 180, agora: AGORA,
   })
   assert.equal(errado.motivo, 'valor_moeda_divergente')
 })

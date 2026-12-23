@@ -15,6 +15,7 @@ getCrianca, getResponsavel,
 import ModalPremiacao from '../components/ModalPremiacao';
 import { metaPremioAtingida } from "../utils/premiacao";
 import FimDeSemana from '../components/FimDeSemana';
+import DiagnosticoCrianca from '../components/DiagnosticoCrianca';
 import DesafioRelampago, { escolherDesafio } from '../components/DesafioRelampago';
 import AvatarCrianca from "../components/AvatarCrianca";
 import { fraseDaAbertura } from "../utils/frases";
@@ -133,7 +134,7 @@ export default function HomePage({ playerName }) {
         try {
           // Premio agora e lido direto do doc da crianca (espelhado pelo painel do pai)
           const criancaFB = await getCrianca(codigoAcesso);
-          if (criancaFB) setPerfilCrianca({ fotoUrl: criancaFB.fotoUrl, avatar: criancaFB.avatar, autoMissoes: criancaFB.autoMissoes, autoPausadaPorInatividade: criancaFB.autoPausadaPorInatividade, missoesPausadas: criancaFB.missoesPausadas });
+          if (criancaFB) setPerfilCrianca({ fotoUrl: criancaFB.fotoUrl, avatar: criancaFB.avatar, autoMissoes: criancaFB.autoMissoes, autoPausadaPorInatividade: criancaFB.autoPausadaPorInatividade, missoesPausadas: criancaFB.missoesPausadas, diagnosticoStatus: criancaFB.diagnostico?.status || null });
           if (criancaFB && typeof criancaFB.premio === "string" && criancaFB.premio.length > 0) {
             const [freqBruta, ...resto] = criancaFB.premio.split("|");
             setPremioConfig({
@@ -509,6 +510,13 @@ export default function HomePage({ playerName }) {
 
       {/* ── CONTEÚDO ── */}
       <main style={{ padding: "20px 16px", maxWidth: 600, margin: "0 auto" }}>
+        {codigoAcesso && ["pendente", "em_andamento"].includes(perfilCrianca?.diagnosticoStatus) && (
+          <DiagnosticoCrianca
+            c={c}
+            codigoAcesso={codigoAcesso}
+            onConcluir={() => setPerfilCrianca((p) => ({ ...p, diagnosticoStatus: "concluido" }))}
+          />
+        )}
         {desafioDoDia && codigoAcesso && (
           <DesafioRelampago
             key={desafioDoDia.missao.id}
@@ -584,7 +592,10 @@ export default function HomePage({ playerName }) {
                           ⏳ Ficou pendente {rotuloAtraso(item.missao.data)}. Bora fechar? 💪
                         </p>
                       )}
-                      <p style={{ fontSize: "0.7rem", fontWeight: 700, color: c.textoSub, margin: "0 0 2px" }}>{item.label}</p>
+                      <p style={{ fontSize: "0.7rem", fontWeight: 700, color: c.textoSub, margin: "0 0 2px" }}>
+                        {item.label}
+                        {item.missao?.tipoMissao === "revisao-sexta" ? " · 🔁 Revisão de sexta" : item.missao?.tipoMissao === "revisao-diagnostico" ? " · 🔁 Revisão" : ""}
+                      </p>
                       <p style={{ fontSize: "0.85rem", fontWeight: 700, color: c.texto, margin: 0, lineHeight: 1.3 }}>
                         {item.missao?.titulo || `Missão de ${item.label}`}
                       </p>

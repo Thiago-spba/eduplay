@@ -1,0 +1,142 @@
+import { useState } from "react";
+import { httpsCallable } from "firebase/functions";
+import { functions } from "../services/firebaseFunctions";
+
+const NOMES = {
+  matematica: "Matemática", portugues: "Português", ciencias: "Ciências",
+  historia: "História", geografia: "Geografia",
+};
+
+// Avaliação diagnóstica pedida pelo responsável: 10 perguntas curtas
+// (2 de cada disciplina). O gabarito fica no servidor; aqui a criança
+// só responde e vê o resultado por disciplina no fim.
+export default function DiagnosticoCrianca({ c, codigoAcesso, onConcluir }) {
+  const [etapa, setEtapa] = useState("convite"); // convite | carregando | respondendo | enviando | fim | erro
+  const [perguntas, setPerguntas] = useState([]);
+  const [atual, setAtual] = useState(0);
+  const [respostas, setRespostas] = useState([]);
+  const [resultados, setResultados] = useState([]);
+  const [erro, setErro] = useState("");
+
+  const comecar = async () => {
+    setEtapa("carregando");
+    setErro("");
+    try {
+      const res = await httpsCallable(functions, "gerarDiagnostico")({ codigoAcesso });
+      const lista = res.data?.perguntas || [];
+      if (!lista.length) throw new Error("sem perguntas");
+      setPerguntas(lista);
+      setRespostas([]);
+      setAtual(0);
+      setEtapa("respondendo");
+    } catch (err) {
+      setErro("Não foi possível preparar a avaliação agora. Tente de novo em instantes.");
+      setEtapa("erro");
+    }
+  };
+
+  const responder = async (indice) => {
+    const novas = [...respostas, indice];
+    setRespostas(novas);
+    if (atual + 1 < perguntas.length) {
+      setAtual(atual + 1);
+      return;
+    }
+    setEtapa("enviando");
+    try {
+      const res = await httpsCallable(functions, "concluirDiagnostico")({
+        codigoAcesso, respostas: novas,
+      });
+      setResultados(res.data?.resultados || []);
+      setEtapa("fim");
+      onConcluir?.();
+    } catch (err) {
+      setErro("Suas respostas não foram enviadas. Toque em tentar de novo.");
+      setEtapa("erro");
+    }
+  };
+
+  const caixa = {
+    background: c.card, border: `2px solid ${c.borda}`, borderRadius: 20,
+    padding: "20px 18px", marginBottom: 20, boxSizing: "border-box",
+  };
+  const botaoPrincipal = {
+    width: "100%", padding: 14, borderRadius: 14, border: "none",
+    background: "linear-gradient(135deg,#00C896,#0099FF)", color: "#fff",
+    fontWeight: 900, fontSize: "1rem", cursor: "pointer",
+    fontFamily: "'Nunito', sans-serif", boxSizing: "border-box", lineHeight: 1.4,
+  };
+
+  if (etapa === "convite" || etapa === "erro") {
+    return (
+      <div style={caixa}>
+        <p style={{ fontSize: "1.1rem", fontWeight: 800, color: c.texto, margin: "0 0 6px", lineHeight: 1.4 }}>
+          🩺 Avaliação rápida
+        </p>
+        <p style={{ fontSize: "0.9rem", color: c.textoSub, lineHeight: 1.55, margin: "0 0 14px" }}>
+          Seu responsável pediu uma avaliação curta: 10 perguntinhas das
+          5 disciplinas, para saber onde você já está bem e onde vale revisar.
+        </p>
+        {erro && (
+          <p style={{ fontSize: "0.85rem", color: "#EF4444", fontWeight: 700, lineHeight: 1.5, margin: "0 0 12px" }}>{erro}</p>
+        )}
+        <button onClick={comecar} style={botaoPrincipal}>
+          {etapa === "erro" ? "Tentar de novo" : "Começar a avaliação →"}
+        </button>
+      </div>
+    );
+  }
+  if (etapa === "carregando" || etapa === "enviando") {
+    return (
+      <div style={{ ...caixa, textAlign: "center" }}>
+        <p style={{ fontSize: "1rem", fontWeight: 800, color: c.texto, margin: 0, lineHeight: 1.5 }}>
+          {etapa === "carregando" ? "Preparando suas perguntas..." : "Enviando suas respostas..."}
+        </p>
+      </div>
+    );
+  }
+  if (etapa === "fim") {
+    return (
+      <div style={caixa}>
+        <p style={{ fontSize: "1.1rem", fontWeight: 800, color: c.texto, margin: "0 0 10px", lineHeight: 1.4 }}>
+          ✅ Avaliação concluída!
+        </p>
+        {resultados.map((r) => (
+          <p key={r.disciplina} style={{ fontSize: "0.9rem", color: c.textoSub, margin: "0 0 6px", lineHeight: 1.5 }}>
+            {NOMES[r.disciplina] || r.disciplina}: <strong style={{ color: c.texto }}>{r.acertos} de {r.total}</strong>
+          </p>
+        ))}
+        <p style={{ fontSize: "0.85rem", color: c.textoSub, lineHeight: 1.55, margin: "10px 0 0" }}>
+          O relatório já foi para o seu responsável. Bom trabalho, Agente!
+        </p>
+      </div>
+    );
+  }
+  const q = perguntas[atual];
+  return (
+    <div style={caixa}>
+      <p style={{ fontSize: "0.75rem", fontWeight: 800, color: c.textoSub, textTransform: "uppercase", letterSpacing: 1, margin: "0 0 8px" }}>
+        {NOMES[q.disciplina] || q.disciplina} · pergunta {atual + 1} de {perguntas.length}
+      </p>
+      <p style={{ fontSize: "1rem", fontWeight: 700, color: c.texto, lineHeight: 1.55, margin: "0 0 14px" }}>
+        {q.pergunta}
+      </p>
+      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        {q.opcoes.map((opcao, i) => (
+          <button
+            key={i}
+            onClick={() => responder(i)}
+            style={{
+              width: "100%", padding: "12px 14px", borderRadius: 12, boxSizing: "border-box",
+              border: `2px solid ${c.borda}`, background: "transparent", color: c.texto,
+              fontWeight: 700, fontSize: "0.92rem", cursor: "pointer", textAlign: "left",
+              fontFamily: "'Nunito', sans-serif", lineHeight: 1.45,
+            }}
+          >
+            {opcao}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}

@@ -374,6 +374,9 @@ test("missão criada pelo cliente: formato real passa, falsa é negada", async (
   await assertFails(addDoc(collection(crianca(), "missoes/ONZE/geradas"), { ...missaoOk, feita: true }));
   await assertFails(addDoc(collection(crianca(), "missoes/ONZE/geradas"), { titulo: "falsa" }));
   await assertFails(addDoc(collection(crianca(), "missoes/ONZE/geradas"), { ...missaoOk, disciplina: "ingles" }));
+  // Revisão de sexta salva pelo painel: tipoMissao válido passa, inventado não.
+  await assertSucceeds(addDoc(collection(paiEmail(), "missoes/abc123/geradas"), { ...missaoOk, tipoMissao: "revisao-sexta" }));
+  await assertFails(addDoc(collection(paiEmail(), "missoes/abc123/geradas"), { ...missaoOk, tipoMissao: "inventado" }));
 });
 test("hash do PIN não entra mais no documento da criança (mora no servidor)", async () => {
   const ref = doc(paiEmail(), "criancas/abc123");
@@ -387,4 +390,7 @@ test("fila de revisão e PIN são só do servidor: nem admin lê pelo cliente", 
   await assertFails(getDoc(doc(paiEmail(), "pinCriancas/abc")));
   await assertFails(setDoc(doc(paiEmail(), "pinCriancas/abc"), { hash: "x" }));
   await assertFails(getDoc(doc(crianca(), "revisaoFila/item1")));
+  // Gabarito do diagnóstico também é só do servidor.
+  await assertFails(getDoc(doc(paiEmail(), "diagnosticos/abc")));
+  await assertFails(setDoc(doc(paiEmail(), "diagnosticos/abc"), { status: "concluido" }));
 });

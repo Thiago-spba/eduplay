@@ -8,10 +8,10 @@ import {
   query, where, orderBy, serverTimestamp, increment, limit,
 } from "firebase/firestore";
 import { db } from "./firebaseDb";
-import { fmtDataSP, ehFimDeSemanaSP } from "../utils/datas";
+import { fmtDataSP, ehFimDeSemanaSP, ehFeriadoNacionalISO, ehFeriadoNacionalSP } from "../utils/datas";
 
 // Reexportado para quem já importava daqui (ex.: MapaPage)
-export { ehFimDeSemanaSP };
+export { ehFimDeSemanaSP, ehFeriadoNacionalSP };
 
 // ─────────────────────────────────────────────────────────────
 // RESPONSÁVEL
@@ -122,6 +122,22 @@ export async function getCriancaPorPai(uidPai) {
   return { id: d.id, ...d.data() };
 }
 
+/** Busca TODOS os filhos do responsável (plano família), mais antigos primeiro */
+export async function getCriancasPorPai(uidPai) {
+  const q = query(
+    collection(db, "criancas"),
+    where("parentId", "==", uidPai)
+  );
+  const snap = await getDocs(q);
+  return snap.docs
+    .map((d) => ({ id: d.id, ...d.data() }))
+    .sort((a, b) => {
+      const ta = a.criadoEm?.toMillis ? a.criadoEm.toMillis() : 0;
+      const tb = b.criadoEm?.toMillis ? b.criadoEm.toMillis() : 0;
+      return ta - tb;
+    });
+}
+
 /** Renova a liberação de acesso por mais 180 dias — só com ação explícita do responsável */
 export async function renovarAcessoLiberado(codigoAcesso, uidPai) {
   const agora = new Date();
@@ -227,37 +243,9 @@ export function bimestreAtualSP(data = new Date()) {
   return "4bimestre";
 }
 
-// Feriados nacionais (lei federal). Nesses dias o Desafio do dia é opcional e não fazer
-// missão não quebra a sequência. Sexta-feira Santa muda todo ano: calculada pela Páscoa.
-const FERIADOS_NACIONAIS_FIXOS = [
-  "01-01", // Confraternização Universal
-  "04-21", // Tiradentes
-  "05-01", // Dia do Trabalho
-  "09-07", // Independência
-  "10-12", // Nossa Senhora Aparecida
-  "11-02", // Finados
-  "11-15", // Proclamação da República
-  "11-20", // Dia Nacional de Zumbi e da Consciência Negra
-  "12-25", // Natal
-];
-/** Sexta-feira Santa (AAAA-MM-DD) do ano — Páscoa pelo algoritmo de Meeus/Butcher, menos 2 dias */
-function sextaFeiraSanta(ano) {
-  const a = ano % 19, b = Math.floor(ano / 100), c = ano % 100;
-  const d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25);
-  const g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30;
-  const i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7;
-  const m = Math.floor((a + 11 * h + 22 * l) / 451);
-  const mes = Math.floor((h + l - 7 * m + 114) / 31), dia = ((h + l - 7 * m + 114) % 31) + 1;
-  const pascoa = new Date(Date.UTC(ano, mes - 1, dia - 2));
-  return pascoa.toISOString().slice(0, 10);
-}
-function ehFeriadoNacionalISO(iso) {
-  return FERIADOS_NACIONAIS_FIXOS.includes(iso.slice(5)) || iso === sextaFeiraSanta(Number(iso.slice(0, 4)));
-}
-/** Feriado nacional no fuso de SP — Desafio do dia opcional, sem quebrar a sequência */
-export function ehFeriadoNacionalSP(data = new Date()) {
-  return ehFeriadoNacionalISO(fmtDataSP(data));
-}
+// Feriados nacionais: lista única em utils/datas.js (fixos + Carnaval,
+// Sexta-feira Santa e Corpus Christi calculados pela Páscoa), a mesma
+// do bloqueio de fim de semana/feriado e do servidor.
 
 /** Dias úteis (seg-sex, sem feriado nacional) depois de isoA até isoB inclusive. Sexta -> segunda = 1 */
 function diasUteisEntre(isoA, isoB) {
@@ -460,6 +448,7 @@ export async function salvarMissao(codigoAcesso, disciplina, missao, serie = "",
     roteiroPodcast: missao.roteiroPodcast || "",
     video: missao.video || {},
     atividades: missao.atividades || {},
+    ...(missao.tipoMissao ? { tipoMissao: missao.tipoMissao } : {}),
     feita: false,
     criadoEm: serverTimestamp(),
   });

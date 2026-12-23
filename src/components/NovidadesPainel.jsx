@@ -3,7 +3,6 @@ const CONTATO_EMAIL = "contato@olloapp.com.br";
 
 const EM_BREVE = [
   ["📝", "Simulado ETEC e IFSP", "Para quem está no 9º ano: provas no estilo do vestibulinho, rumo ao ensino médio técnico, com nota e evolução mês a mês."],
-  ["👨‍👩‍👧‍👦", "Vários filhos na mesma conta", "Um painel só para acompanhar todos os seus filhos."],
   ["🎨", "Desenhos interativos", "Figuras, mapas e linhas do tempo que se mexem para explicar o conteúdo."],
 ];
 
@@ -11,7 +10,7 @@ export default function NovidadesPainel({ c }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12, marginTop: 4 }}>
       <a
-        href={`mailto:${CONTATO_EMAIL}?subject=${encodeURIComponent("EduPlay — tenho mais de um filho")}`}
+        href={`mailto:${CONTATO_EMAIL}?subject=${encodeURIComponent("EduPlay — dúvida")}`}
         style={{
           display: "flex", alignItems: "center", gap: 12, textDecoration: "none", background: c.card,
           border: `1.5px solid ${c.borda}`, borderRadius: 16, padding: "14px 16px",
@@ -19,9 +18,9 @@ export default function NovidadesPainel({ c }) {
       >
         <span style={{ fontSize: "1.6rem", flexShrink: 0 }}>👨‍👩‍👧‍👦</span>
         <span style={{ minWidth: 0 }}>
-          <span style={{ display: "block", fontSize: "0.88rem", fontWeight: 800, color: c.texto }}>Tem mais de um filho?</span>
+          <span style={{ display: "block", fontSize: "0.88rem", fontWeight: 800, color: c.texto }}>Precisa de ajuda?</span>
           <span style={{ display: "block", fontSize: "0.76rem", color: c.textoSub, lineHeight: 1.4 }}>
-            Fale com a gente que montamos o acesso para todos: <span style={{ overflowWrap: "anywhere" }}>{CONTATO_EMAIL}</span>
+            Fale com a gente: <span style={{ overflowWrap: "anywhere" }}>{CONTATO_EMAIL}</span>
           </span>
         </span>
       </a>

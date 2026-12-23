@@ -19,3 +19,84 @@ export function ehFimDeSemanaSP(data = new Date()) {
   const dia = new Date(fmtDataSP(data) + "T12:00:00").getDay();
   return dia === 0 || dia === 6;
 }
+
+// ── Calendário escolar: descanso da criança ──────────────────────────
+// Sexta às 18h trava, volta segunda às 6h; sábado, domingo e feriado
+// nacional não funciona para a criança. Mesma lógica do servidor em
+// functions/calendario.js — mudou aqui, muda lá.
+const FERIADOS_FIXOS = [
+  "01-01", "04-21", "05-01", "09-07", "10-12",
+  "11-02", "11-15", "11-20", "12-25",
+];
+const isoDeUTC = (d) => d.toISOString().slice(0, 10);
+export const somarDiasISO = (iso, dias) => {
+  const d = new Date(iso + "T12:00:00Z");
+  d.setUTCDate(d.getUTCDate() + dias);
+  return isoDeUTC(d);
+};
+export const diaSemanaISO = (iso) => new Date(iso + "T12:00:00Z").getUTCDay();
+
+function pascoaISO(ano) {
+  const a = ano % 19, b = Math.floor(ano / 100), c = ano % 100;
+  const d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const mes = Math.floor((h + l - 7 * m + 114) / 31);
+  const dia = ((h + l - 7 * m + 114) % 31) + 1;
+  return isoDeUTC(new Date(Date.UTC(ano, mes - 1, dia)));
+}
+
+/** Feriado nacional (fixo ou móvel: Carnaval, Sexta Santa, Corpus Christi) */
+export function ehFeriadoNacionalISO(iso) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(iso || ""))) return false;
+  if (FERIADOS_FIXOS.includes(iso.slice(5))) return true;
+  const pascoa = pascoaISO(Number(iso.slice(0, 4)));
+  return iso === somarDiasISO(pascoa, -48) ||
+    iso === somarDiasISO(pascoa, -47) ||
+    iso === somarDiasISO(pascoa, -2) ||
+    iso === somarDiasISO(pascoa, 60);
+}
+export const ehFeriadoNacionalSP = (data = new Date()) =>
+  ehFeriadoNacionalISO(fmtDataSP(data));
+
+export const ehDiaLetivoISO = (iso) => {
+  const dia = diaSemanaISO(iso);
+  return dia >= 1 && dia <= 5 && !ehFeriadoNacionalISO(iso);
+};
+
+function partesSP(agora = new Date()) {
+  const partes = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Sao_Paulo",
+    year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).formatToParts(agora);
+  const p = Object.fromEntries(partes.map((x) => [x.type, x.value]));
+  return { iso: `${p.year}-${p.month}-${p.day}`, hora: Number(p.hour) };
+}
+
+const NOMES_DIA = ["domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado"];
+
+/**
+ * Estado de descanso da criança agora: { bloqueado, motivo, voltaISO,
+ * voltaLabel }. A volta é sempre às 6h de um dia letivo.
+ */
+export function estadoDescanso(agora = new Date()) {
+  const { iso, hora } = partesSP(agora);
+  const dia = diaSemanaISO(iso);
+  let motivo = null;
+  if (ehFeriadoNacionalISO(iso) && dia >= 1 && dia <= 5) motivo = "feriado";
+  else if (dia === 0 || dia === 6) motivo = "fim-de-semana";
+  else if (dia === 5 && hora >= 18) motivo = "sexta-noite";
+  else if (hora < 6 && (dia === 1 || ehFeriadoNacionalISO(somarDiasISO(iso, -1)))) motivo = "antes-das-6";
+  if (!motivo) return { bloqueado: false, motivo: null, voltaISO: null, voltaLabel: null };
+  let voltaISO = iso;
+  if (!(ehDiaLetivoISO(iso) && hora < 6)) {
+    voltaISO = somarDiasISO(iso, 1);
+    while (!ehDiaLetivoISO(voltaISO)) voltaISO = somarDiasISO(voltaISO, 1);
+  }
+  const voltaLabel = voltaISO === iso
+    ? "hoje às 6h"
+    : `${NOMES_DIA[diaSemanaISO(voltaISO)]} às 6h`;
+  return { bloqueado: true, motivo, voltaISO, voltaLabel };
+}

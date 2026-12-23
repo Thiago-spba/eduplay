@@ -447,7 +447,7 @@ function TelaConversao({ c, e, alternarTema, demoInfo, resultadoInfo, navigate }
                 margin: "0 0 4px",
               }}
             >
-              Depois, <strong style={{ color: c.texto }}>R$ 20,00/mês</strong>
+              Depois, <strong style={{ color: c.texto }}>a partir de R$ 20,00/mês</strong>
             </p>
             <p
               style={{
@@ -1530,7 +1530,7 @@ export default function DemoPage() {
               Isso foi só a amostra. 🎓
             </p>
             <p style={{ fontSize: "0.88rem", color: c.textoSub, margin: "0 0 14px", lineHeight: 1.55 }}>
-              Com cadastro, são <strong style={{ color: c.texto }}>5 dias úteis grátis</strong> de missões completas — depois, R$ 20,00/mês. Na versão completa tem ainda:
+              Com cadastro, são <strong style={{ color: c.texto }}>5 dias úteis grátis</strong> de missões completas — depois, a partir de R$ 20,00/mês (plano família). Na versão completa tem ainda:
             </p>
             {VERSAO_COMPLETA.map((item) => (
               <p key={item} style={{ fontSize: "0.88rem", color: c.texto, margin: "0 0 8px", lineHeight: 1.45 }}>

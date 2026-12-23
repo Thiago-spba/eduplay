@@ -398,7 +398,7 @@ service cloud.firestore {
         request.resource.data.keys().hasOnly([
           'disciplina', 'serie', 'bimestre', 'titulo', 'perguntaCentral',
           'resumo', 'topicos', 'roteiroPodcast', 'video', 'atividades',
-          'feita', 'criadoEm'
+          'tipoMissao', 'feita', 'criadoEm'
         ]) &&
         request.resource.data.keys().hasAll([
           'disciplina', 'serie', 'bimestre', 'titulo', 'perguntaCentral',
@@ -419,6 +419,8 @@ service cloud.firestore {
         request.resource.data.video.size() <= 10 &&
         request.resource.data.atividades is map &&
         request.resource.data.atividades.size() <= 10 &&
+        (!('tipoMissao' in request.resource.data) ||
+          request.resource.data.tipoMissao in ['revisao-sexta', 'revisao-diagnostico']) &&
         request.resource.data.feita == false &&
         request.resource.data.criadoEm == request.time;
       allow read:   if acessoAtivoParaCrianca(codigoAcesso);
@@ -504,6 +506,9 @@ service cloud.firestore {
     // O cliente nunca lê a fila (tem dados de outras famílias) nem o PIN.
     match /revisaoFila/{id} { allow read, write: if false; }
     match /pinCriancas/{id} { allow read, write: if false; }
+    // Diagnóstico: gabarito e estado só no servidor; o relatório curto
+    // vai espelhado no documento da criança (campo diagnostico).
+    match /diagnosticos/{id} { allow read, write: if false; }
 
     // -- Podcasts -- leitura publica autenticada, escrita so admin --
     match /podcasts/{podcastId} {
