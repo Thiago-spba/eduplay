@@ -31,7 +31,7 @@ export default function PrivacidadePage() {
       >
         <h2
           style={{
-            fontSize: "16px",
+            fontSize: "1rem",
             fontWeight: 700,
             color: cor.destaque,
             margin: 0,
@@ -46,7 +46,7 @@ export default function PrivacidadePage() {
               background: escuro ? "#0A1A2F" : "#F0F4FF",
               border: "1px solid #4A90E2",
               borderRadius: "999px",
-              fontSize: "10px",
+              fontSize: "0.72rem",
               fontWeight: 700,
               color: "#4A90E2",
             }}
@@ -62,7 +62,7 @@ export default function PrivacidadePage() {
   const P = ({ children }) => (
     <p
       style={{
-        fontSize: "14px",
+        fontSize: "0.9rem",
         color: cor.texto,
         lineHeight: "1.75",
         marginBottom: "12px",
@@ -75,7 +75,7 @@ export default function PrivacidadePage() {
   const Li = ({ children }) => (
     <li
       style={{
-        fontSize: "14px",
+        fontSize: "0.9rem",
         color: cor.texto,
         lineHeight: "1.75",
         marginBottom: "6px",
@@ -106,7 +106,7 @@ export default function PrivacidadePage() {
           <Link
             to="/"
             style={{
-              fontSize: "13px",
+              fontSize: "0.85rem",
               color: cor.link,
               textDecoration: "none",
               display: "inline-block",
@@ -117,7 +117,7 @@ export default function PrivacidadePage() {
           </Link>
           <h1
             style={{
-              fontSize: "22px",
+              fontSize: "1.3rem",
               fontWeight: 800,
               color: cor.titulo,
               marginBottom: "6px",
@@ -126,7 +126,7 @@ export default function PrivacidadePage() {
             Pol&#237;tica de Privacidade
           </h1>
           <p
-            style={{ fontSize: "13px", color: cor.texto, marginBottom: "12px" }}
+            style={{ fontSize: "0.85rem", color: cor.texto, marginBottom: "12px" }}
           >
             EduPlay &#8212; Instituto do Saber &#183; &#218;ltima
             atualiza&#231;&#227;o: dezembro de 2026
@@ -138,7 +138,7 @@ export default function PrivacidadePage() {
                 background: escuro ? "#0A2A1F" : "#F0FFF8",
                 border: "1px solid #00D4AA",
                 borderRadius: "999px",
-                fontSize: "10px",
+                fontSize: "0.72rem",
                 fontWeight: 700,
                 color: "#00D4AA",
               }}
@@ -151,7 +151,7 @@ export default function PrivacidadePage() {
                 background: escuro ? "#0A1A2F" : "#F0F4FF",
                 border: "1px solid #4A90E2",
                 borderRadius: "999px",
-                fontSize: "10px",
+                fontSize: "0.72rem",
                 fontWeight: 700,
                 color: "#4A90E2",
               }}
@@ -164,7 +164,7 @@ export default function PrivacidadePage() {
                 background: escuro ? "#1A0A2F" : "#F8F0FF",
                 border: "1px solid #9B59B6",
                 borderRadius: "999px",
-                fontSize: "10px",
+                fontSize: "0.72rem",
                 fontWeight: 700,
                 color: "#9B59B6",
               }}
@@ -191,7 +191,7 @@ export default function PrivacidadePage() {
         >
           <p
             style={{
-              fontSize: "13px",
+              fontSize: "0.85rem",
               color: escuro ? "#F59E0B" : "#92400E",
               fontWeight: 700,
               marginBottom: "4px",
@@ -200,7 +200,7 @@ export default function PrivacidadePage() {
             &#9888;&#65039; Esta pol&#237;tica &#233; dirigida aos pais e
             respons&#225;veis legais.
           </p>
-          <p style={{ fontSize: "13px", color: cor.texto, margin: 0 }}>
+          <p style={{ fontSize: "0.85rem", color: cor.texto, margin: 0 }}>
             O EduPlay &#233; um produto educacional voltado a menores de idade.
             A contrata&#231;&#227;o, gest&#227;o da assinatura e
             responsabilidade pelo uso cabem exclusivamente ao respons&#225;vel
@@ -212,8 +212,8 @@ export default function PrivacidadePage() {
         <Section titulo="1. Quem somos">
           <P>
             O EduPlay &#233; uma plataforma educacional gamificada do Instituto
-            do Saber. As miss&#245;es s&#227;o revisadas por uma pedagoga
-            p&#243;s-graduada e um professor, nas disciplinas de{" "}
+            do Saber. As miss&#245;es s&#227;o elaboradas e revisadas por
+            professores e pedagogos, nas disciplinas de{" "}
             <strong style={{ color: cor.titulo }}>
               Hist&#243;ria, Geografia, Matem&#225;tica, Ci&#234;ncias e
               L&#237;ngua Portuguesa
@@ -467,7 +467,7 @@ Thiago Fernando, respons&#225;vel pelo EduPlay (eduplay.olloapp.com.br)
         >
           <p
             style={{
-              fontSize: "13px",
+              fontSize: "0.85rem",
               color: cor.texto,
               lineHeight: "1.6",
               margin: 0,

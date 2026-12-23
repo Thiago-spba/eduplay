@@ -268,3 +268,37 @@ test('cartão família anual R$450 ativa; valor divergente do checkout não', ()
   })
   assert.equal(errado.motivo, 'valor_moeda_divergente')
 })
+
+test('cancelar cartão mantém acesso até a próxima cobrança informada pelo MP', () => {
+  const crianca = {
+    assinaturaAtiva: true, assinaturaStatus: 'ativa', plano: 'assinatura',
+    planoPeriodo: 'mensal', assinaturaCartaoInicio: AGORA,
+  }
+  const proxima = new Date(AGORA.getTime() + 12 * 24 * 60 * 60 * 1000)
+  const d = decidirPreapproval({
+    assinatura: { id: 'pre-1', status: 'cancelled', next_payment_date: proxima.toISOString() },
+    dadosCrianca: crianca, idAtualPreapproval: 'pre-1',
+    vinculado: true, statusProcessado: null, agora: AGORA,
+  })
+  assert.equal(d.acao, 'derrubar_cartao')
+  assert.equal(d.camposCrianca.acessoAte.getTime(), proxima.getTime())
+  assert.equal(d.camposCrianca.assinaturaAtiva, true)
+  assert.equal(d.camposCrianca.plano, 'assinatura')
+})
+
+test('cancelar sem next_payment_date projeta o ciclo a partir do início', () => {
+  const inicio = new Date(AGORA.getTime() - 40 * 24 * 60 * 60 * 1000)
+  const crianca = {
+    assinaturaAtiva: true, assinaturaStatus: 'ativa', plano: 'assinatura',
+    planoPeriodo: 'mensal', assinaturaCartaoInicio: inicio,
+  }
+  const d = decidirPreapproval({
+    assinatura: { id: 'pre-1', status: 'cancelled' },
+    dadosCrianca: crianca, idAtualPreapproval: 'pre-1',
+    vinculado: true, statusProcessado: null, agora: AGORA,
+  })
+  // Início há 40 dias: já renovou uma vez; fim do ciclo atual é futuro
+  // e menor que um mês à frente.
+  assert.ok(d.camposCrianca.acessoAte.getTime() > AGORA.getTime())
+  assert.ok(d.camposCrianca.acessoAte.getTime() < AGORA.getTime() + 31 * 24 * 60 * 60 * 1000)
+})

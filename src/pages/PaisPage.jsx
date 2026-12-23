@@ -3814,13 +3814,19 @@ export default function PaisPage({ userPai, timer }) {
         setFotoFilhoUrl(typeof crianca.fotoUrl === "string" ? crianca.fotoUrl : null);
         if (resp.premio) setPremio(resp.premio);
         if (resp.premioImagemUrl) setPremioImagemUrl(resp.premioImagemUrl);
-        if (resp.limiteMissoes) setLimiteMissoes(resp.limiteMissoes);
-        if (resp.tempoEstudo)
-          setConfig((prev) => ({ ...prev, tempoEstudo: resp.tempoEstudo }));
-        if (resp.autoMissoes !== undefined) setAutoMissoes(resp.autoMissoes);
+        // Configurações por filho: vale o que está no documento dele;
+        // sem valor próprio (família antiga), herda o da família.
+        if (crianca.limiteMissoes || resp.limiteMissoes)
+          setLimiteMissoes(crianca.limiteMissoes || resp.limiteMissoes);
+        if (crianca.tempoEstudoMin || resp.tempoEstudo)
+          setConfig((prev) => ({ ...prev, tempoEstudo: crianca.tempoEstudoMin || resp.tempoEstudo }));
+        setAutoMissoes(
+          crianca.autoMissoes !== undefined ? crianca.autoMissoes === true : resp.autoMissoes === true,
+        );
         // Espelha o modo no doc da criança (a tela dela não lê o doc do
-        // responsável) — só grava quando está diferente do que já tem lá.
-        if (crianca.id && crianca.autoMissoes !== (resp.autoMissoes === true)) {
+        // responsável) só na migração: filho sem valor próprio herda o
+        // da família uma vez; depois, cada filho tem o seu.
+        if (crianca.id && crianca.autoMissoes === undefined && resp.autoMissoes !== undefined) {
           try {
             const { db } = await import("../services/firebaseDb");
             const { doc, setDoc } = await import("firebase/firestore");
@@ -3831,13 +3837,6 @@ export default function PaisPage({ userPai, timer }) {
             );
           } catch (_) {}
         }
-        if (resp.serie) {
-          setConfig((prev) => ({ ...prev, serie: resp.serie }));
-          localStorage.setItem("eduplay_config_serie", resp.serie);
-        }
-        if (resp.tempoEstudo)
-          setConfig((prev) => ({ ...prev, tempoEstudo: resp.tempoEstudo }));
-        if (resp.autoMissoes !== undefined) setAutoMissoes(resp.autoMissoes);
         if (resp.serie) {
           setConfig((prev) => ({ ...prev, serie: resp.serie }));
           localStorage.setItem("eduplay_config_serie", resp.serie);
@@ -4002,7 +4001,6 @@ export default function PaisPage({ userPai, timer }) {
         dados.pinDefinido = true;
         delete dados.pinParentalHash;
       }
-      await salvarResponsavel(userPai.uid, { tempoEstudo: config.tempoEstudo });
       setFilho((f) => ({ ...f, ...dados }));
       setBloqueioAtivo(ativar);
       setPinNovo("");
@@ -5293,6 +5291,21 @@ export default function PaisPage({ userPai, timer }) {
             >
               💳 Reativar com cartão — R${precoFamilia(filhos.length || 1)}/mês
             </button>
+          </div>
+        )}
+
+        {/* Assinatura cancelada, acesso até o fim do período pago */}
+        {planoAtivoCliente(filho).cancelada && (
+          <div style={{ background: "#FAEEDA", border: "1px solid #EF9F27", borderRadius: 16, padding: 16, boxSizing: "border-box" }}>
+            <p style={{ fontSize: "0.88rem", fontWeight: 800, color: "#633806", margin: "0 0 4px", lineHeight: 1.4 }}>
+              Assinatura cancelada — sem nova cobrança.
+            </p>
+            <p style={{ fontSize: "0.8rem", color: "#854F0B", margin: 0, lineHeight: 1.5 }}>
+              O acesso continua ativo até{" "}
+              {planoAtivoCliente(filho).acessoAte?.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })},
+              fim do período já pago. Depois dessa data, o acesso é
+              bloqueado até uma nova assinatura.
+            </p>
           </div>
         )}
 
@@ -7629,6 +7642,7 @@ export default function PaisPage({ userPai, timer }) {
         {/* Já assinante: mostra o status em vez da oferta (evita assinar duas vezes).
             PIX com 5 dias ou menos volta a mostrar a oferta, para renovar. */}
         {secao === "assinar" && planoAtivoCliente(filho).ativo &&
+        !planoAtivoCliente(filho).cancelada &&
         !(pixDiasRestantes !== null && pixDiasRestantes <= 5) ? (
           <div
             style={{
@@ -7651,7 +7665,9 @@ export default function PaisPage({ userPai, timer }) {
                 : " A renovação é automática no cartão."}
             </p>
             <p style={{ fontSize: "0.78rem", color: c.textoSub, margin: 0 }}>
-              Dúvidas ou cancelamento: contato@olloapp.com.br
+              Para cancelar: pelo Mercado Pago ou pelo e-mail
+              contato@olloapp.com.br. Cancelando, não há nova cobrança e o
+              acesso continua até o fim do período já pago; depois, bloqueia.
             </p>
           </div>
         ) : secao === "assinar" && (
@@ -8265,14 +8281,6 @@ export default function PaisPage({ userPai, timer }) {
                         const novo = Math.max(30, config.tempoEstudo - 15);
                         setConfig((p) => ({ ...p, tempoEstudo: novo }));
                         try {
-                          const { db } = await import("../services/firebaseDb");
-                          const { doc, setDoc } =
-                            await import("firebase/firestore");
-                          await setDoc(
-                            doc(db, "responsaveis", userPai.uid),
-                            { tempoEstudo: novo },
-                            { merge: true },
-                          );
                           if (filho?.id)
                             await atualizarCrianca(filho.id, { tempoEstudoMin: novo });
                         } catch (_) {}
@@ -8298,14 +8306,6 @@ export default function PaisPage({ userPai, timer }) {
                         const novo = Math.min(120, config.tempoEstudo + 15);
                         setConfig((p) => ({ ...p, tempoEstudo: novo }));
                         try {
-                          const { db } = await import("../services/firebaseDb");
-                          const { doc, setDoc } =
-                            await import("firebase/firestore");
-                          await setDoc(
-                            doc(db, "responsaveis", userPai.uid),
-                            { tempoEstudo: novo },
-                            { merge: true },
-                          );
                           if (filho?.id)
                             await atualizarCrianca(filho.id, { tempoEstudoMin: novo });
                         } catch (_) {}
@@ -8424,14 +8424,8 @@ export default function PaisPage({ userPai, timer }) {
                         const novo = Math.max(3, limiteMissoes - 1);
                         setLimiteMissoes(novo);
                         try {
-                          const { db } = await import("../services/firebaseDb");
-                          const { doc, setDoc } =
-                            await import("firebase/firestore");
-                          await setDoc(
-                            doc(db, "responsaveis", userPai.uid),
-                            { limiteMissoes: novo },
-                            { merge: true },
-                          );
+                          if (filho?.id)
+                            await atualizarCrianca(filho.id, { limiteMissoes: novo });
                         } catch (_) {}
                       }}
                       style={{
@@ -8455,14 +8449,8 @@ export default function PaisPage({ userPai, timer }) {
                         const novo = Math.min(7, limiteMissoes + 1);
                         setLimiteMissoes(novo);
                         try {
-                          const { db } = await import("../services/firebaseDb");
-                          const { doc, setDoc } =
-                            await import("firebase/firestore");
-                          await setDoc(
-                            doc(db, "responsaveis", userPai.uid),
-                            { limiteMissoes: novo },
-                            { merge: true },
-                          );
+                          if (filho?.id)
+                            await atualizarCrianca(filho.id, { limiteMissoes: novo });
                         } catch (_) {}
                       }}
                       style={{
@@ -8617,19 +8605,26 @@ export default function PaisPage({ userPai, timer }) {
                       const { db } = await import("../services/firebaseDb");
                       const { doc, setDoc } =
                         await import("firebase/firestore");
-                      await setDoc(
-                        doc(db, "responsaveis", userPai.uid),
-                        { autoMissoes: novo },
-                        { merge: true },
-                      );
-                      // Espelho para a tela da criança saber o modo
+                      // Por filho: grava no documento dele. No
+                      // responsável fica só "algum filho ligado",
+                      // que é o que o job da madrugada procura.
                       if (filho?.id) {
                         await setDoc(
                           doc(db, "criancas", filho.id),
                           { autoMissoes: novo },
                           { merge: true },
                         ).catch(() => {});
+                        setFilhos((prev) =>
+                          prev.map((f) => (f.id === filho.id ? { ...f, autoMissoes: novo } : f)),
+                        );
                       }
+                      const algumLigado =
+                        novo || filhos.some((f) => f.id !== filho?.id && f.autoMissoes === true);
+                      await setDoc(
+                        doc(db, "responsaveis", userPai.uid),
+                        { autoMissoes: algumLigado },
+                        { merge: true },
+                      );
                     } catch (_) {}
                   }}
                   style={{

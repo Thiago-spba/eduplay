@@ -34,6 +34,21 @@ export function planoAtivoCliente(dados, agora = new Date()) {
   if (dados.assinaturaAtiva === true && dados.assinaturaStatus === "ativa")
     return { ativo: true, tipo: "cartao", diasRestantes: null };
 
+  // Cartão cancelado/pausado: acesso até o fim do período já pago
+  // (acessoAte gravado pelo webhook), depois bloqueia. Espelho do
+  // servidor (functions/plano.js).
+  if (["cancelled", "paused"].includes(dados.assinaturaStatus)) {
+    const ate = paraDataCliente(dados.acessoAte);
+    if (ate && agora.getTime() < ate.getTime())
+      return {
+        ativo: true,
+        tipo: "cartao",
+        diasRestantes: Math.ceil((ate.getTime() - agora.getTime()) / (24 * 60 * 60 * 1000)),
+        cancelada: true,
+        acessoAte: ate,
+      };
+  }
+
   if (dados.plano === "pix" && dados.pixStatus === "pago") {
     const inicio = paraDataCliente(dados.assinaturaInicio);
     if (!inicio) return { ativo: false, tipo: null, diasRestantes: null };
