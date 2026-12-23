@@ -50,18 +50,17 @@ const linha = (cor, w = "100%") => <div style={{ height: 5, width: w, background
 
 const PERGUNTAS = [
   ["Para qual série é o EduPlay?", "Do 6º ao 9º ano do Ensino Fundamental, seguindo o Currículo Paulista de cada série e bimestre — o bimestre muda sozinho pelo calendário escolar."],
-  ["Quanto tempo por dia?", "Cerca de 30 minutos: 3 missões de ~10 minutos, de segunda a sexta. No fim de semana o app incentiva o descanso e a convivência em família."],
+  ["Quanto tempo por dia?", "Cerca de 30 minutos: 3 missões de ~10 minutos, de segunda a sexta. Sexta a partir das 18h, no fim de semana e em feriado nacional o app pausa para descanso e convivência em família, e volta no próximo dia de aula às 6h. Na sexta, uma missão revisa os pontos fracos da semana."],
   ["Preciso montar as missões?", "Não. O sistema gera as missões automaticamente todo dia útil. Você pode gerar outras quando quiser pelo Painel dos Pais."],
   ["Como sei que meu filho aprendeu de verdade?", "Além do quiz, ele explica com as próprias palavras (escrevendo ou falando) e a IA dá uma nota. No painel você vê o tempo, as tentativas e a explicação dele."],
   ["Funciona no celular?", "Sim. Funciona no navegador de qualquer celular, tablet ou computador, e pode ser instalado como aplicativo — sem loja."],
-  ["Tenho mais de um filho. E agora?", `Fale com a gente pelo e-mail ${CONTATO_EMAIL} que montamos o acesso para os seus filhos.`],
+  ["Tenho mais de um filho. E agora?", "O plano é da família: 1 filho R$ 20/mês, 2 filhos R$ 35/mês e 3 filhos R$ 50/mês (anual: R$ 180, R$ 315 e R$ 450). No cadastro você escolhe quantos filhos e cada um recebe o próprio link, num painel só."],
   ["Como cancelo?", "Quando quiser, sem fidelidade e sem multa. No Pix o acesso vale 30 dias e você renova se quiser."],
   ["Como funciona a garantia?", "Se seu filho fizer as 3 missões diárias em todos os dias úteis dos primeiros 30 dias após o primeiro pagamento e você não notar evolução, peça o reembolso em até 7 dias após o fim desse período: devolvemos o valor pago em até 10 dias úteis, pelo mesmo meio de pagamento. Condições completas nos Termos de Uso."],
 ];
 
 const EM_BREVE = [
   ["📝", "Simulado ETEC e IFSP", "Para quem está no 9º ano: provas no estilo do vestibulinho, rumo ao ensino médio técnico, com nota e evolução mês a mês."],
-  ["👨‍👩‍👧‍👦", "Vários filhos na mesma conta", "Um painel só para acompanhar todos os seus filhos."],
   ["🎨", "Desenhos interativos", "Figuras, mapas e linhas do tempo que se mexem para explicar o conteúdo."],
   ["🎬", "Vídeo-aulas dentro do app", "Vídeos selecionados que tocam no próprio EduPlay."],
 ];
@@ -119,7 +118,7 @@ export default function VendasResponsavel({ tema, onComecar, onDemo }) {
           <p style={{ margin: "2px 0", fontSize: "2.2rem", fontWeight: 900, color: p.texto, fontFamily: "'Fredoka', sans-serif" }}>
             R$ 20<span style={{ fontSize: "1rem", color: p.sub }}>/mês</span>
           </p>
-          <p style={{ margin: "0 0 10px", fontSize: "0.8rem", color: p.sub }}>Menos de R$ 1 por dia · Cartão ou Pix · Sem fidelidade<br />Ou plano anual de R$ 180/ano (equivale a R$ 15/mês)</p>
+          <p style={{ margin: "0 0 10px", fontSize: "0.8rem", color: p.sub, lineHeight: 1.55 }}>Para 1 filho · Cartão ou Pix · Sem fidelidade<br />Plano família: 2 filhos R$ 35/mês · 3 filhos R$ 50/mês<br />Anual: R$ 180 (1 filho) · R$ 315 (2) · R$ 450 (3)</p>
           <div style={{ background: "#FFD70018", border: "1.5px solid #FFD70066", borderRadius: 12, padding: "8px 10px", fontSize: "0.78rem", color: p.texto, lineHeight: 1.5 }}>
             🛡️ <strong>Garantia de 30 dias:</strong> se seu filho fizer as 3
             missões diárias em todos os dias úteis dos primeiros 30 dias após

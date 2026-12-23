@@ -641,7 +641,7 @@ export default function LandingPage({ onComecar, onResponsavel }) {
           >
             🎁 Testar uma mini-missão grátis — sem cadastro
             <span style={{ display: "block", fontSize: "0.78rem", fontWeight: 700, marginTop: 2 }}>
-              Escolha série, bimestre e disciplina · depois, 5 dias úteis grátis · R$ 20,00/mês
+              Escolha série, bimestre e disciplina · depois, 5 dias úteis grátis · a partir de R$ 20,00/mês
             </span>
           </button>
 

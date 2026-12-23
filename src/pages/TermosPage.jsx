@@ -244,11 +244,11 @@ export default function TermosPage() {
         {/* Seção 3 — inalterada */}
         <Section titulo="3. Assinatura e cancelamento">
           <P>
-            A assinatura custa{" "}
-            <strong style={{ color: cor.titulo }}>R$ 20,00 por m&#234;s</strong>
+            A assinatura &#233; do plano fam&#237;lia e custa{" "}
+            <strong style={{ color: cor.titulo }}>R$ 20,00 por m&#234;s para 1 filho, R$ 35,00 por m&#234;s para 2 filhos e R$ 50,00 por m&#234;s para 3 filhos</strong>
             {" "}no plano mensal, ou{" "}
-            <strong style={{ color: cor.titulo }}>R$ 180,00 por ano</strong>
-            {" "}no plano anual (equivalente a R$ 15,00 por m&#234;s), valores
+            <strong style={{ color: cor.titulo }}>R$ 180,00, R$ 315,00 e R$ 450,00 por ano</strong>
+            {" "}no plano anual, respectivamente, valores
             exibidos ao respons&#225;vel antes da contrata&#231;&#227;o.
             No cart&#227;o, a assinatura &#233;{" "}
             <strong style={{ color: cor.titulo }}>

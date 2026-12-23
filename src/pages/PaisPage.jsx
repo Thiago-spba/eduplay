@@ -10,6 +10,7 @@ import AvatarCrianca, { AVATARES_SVG } from "../components/AvatarCrianca";
 import { ConfigResumo, CaixaResumos } from "../components/ResumoPais";
 import { functions } from "../services/firebaseFunctions";
 import { pinValido } from "../utils/pinParental";
+import { precoFamilia, rotuloFilhos } from "../utils/precos";
 import { auth } from "../services/auth";
 import {
   getResponsavel,
@@ -17,6 +18,7 @@ import {
   migrarResponsavel,
   salvarResponsavel,
   getCriancaPorPai,
+  getCriancasPorPai,
   criarCrianca,
   renovarAcessoLiberado,
   atualizarCrianca,
@@ -3139,9 +3141,9 @@ function OrientacaoTab({ c, e, filho, getMissoesConcluidas }) {
     </div>
   );
 }
-function CardAssinaturaCompacto({ c, e, filho, functions, userPai }) {
+function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1 }) {
   const [metodo, setMetodo] = useState("cartao");
-  const [periodo, setPeriodo] = useState("mensal"); // "mensal" R$20 | "anual" R$180
+  const [periodo, setPeriodo] = useState("mensal"); // família: 20/35/50 mensal, 180/315/450 anual
   const [carregando, setCarregando] = useState(false);
   const [pixData, setPixData] = useState(null);
   const [pixCopiado, setPixCopiado] = useState(false);
@@ -3245,7 +3247,7 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai }) {
                 lineHeight: 1,
               }}
             >
-              {periodo === "anual" ? 180 : 20}
+              {precoFamilia(qtdFilhos, periodo)}
             </span>
             <span style={{ fontSize: "0.9rem", fontWeight: 700, color: verde }}>
               {periodo === "anual" ? "/ano" : "/mês"}
@@ -3258,7 +3260,7 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai }) {
               margin: "4px 0 0",
             }}
           >
-            {periodo === "anual" ? "Equivale a R$ 15/mês — 365 dias de acesso" : "Menos de R$ 1 por dia — 30 dias de acesso"}
+            {periodo === "anual" ? `Equivale a R$ ${Math.round(precoFamilia(qtdFilhos, "anual") / 12)}/mês — 365 dias de acesso para ${rotuloFilhos(qtdFilhos)}` : `30 dias de acesso para ${rotuloFilhos(qtdFilhos)}`}
           </p>
         </div>
         <div
@@ -3292,8 +3294,8 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai }) {
       {/* Seletor período: mensal R$ 20 ou anual R$ 180 */}
       <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
         {[
-          { id: "mensal", label: "Mensal · R$ 20" },
-          { id: "anual", label: "Anual · R$ 180 (R$ 15/mês)" },
+          { id: "mensal", label: `Mensal · R$ ${precoFamilia(qtdFilhos, "mensal")}` },
+          { id: "anual", label: `Anual · R$ ${precoFamilia(qtdFilhos, "anual")}` },
         ].map((m) => (
           <button
             key={m.id}
@@ -3485,8 +3487,8 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai }) {
         {carregando
           ? "Aguarde..."
           : metodo === "pix"
-            ? `⚡ Gerar QR Code PIX — R$${periodo === "anual" ? 180 : 20}`
-            : `🚀 Garantir acesso — R$${periodo === "anual" ? "180/ano" : "20/mês"}`}
+            ? `⚡ Gerar QR Code PIX — R$${precoFamilia(qtdFilhos, periodo)}`
+            : `🚀 Garantir acesso — R$${precoFamilia(qtdFilhos, periodo)}/${periodo === "anual" ? "ano" : "mês"}`}
       </button>
 
       <p
@@ -3604,6 +3606,11 @@ export default function PaisPage({ userPai, timer }) {
 
   const [etapa, setEtapa] = useState("verificando");
   const [filho, setFilho] = useState(null);
+  const [filhos, setFilhos] = useState([]);
+  const [filhosCadastro, setFilhosCadastro] = useState([{ nome: "", serie: "6ano" }]);
+  const [codigosGerados, setCodigosGerados] = useState([]);
+  const [diagMsg, setDiagMsg] = useState("");
+  const [diagCarregando, setDiagCarregando] = useState(false);
   const [diasTrial, setDiasTrial] = useState(null);
   const [autoMissoes, setAutoMissoes] = useState(false);
   const [pixDiasRestantes, setPixDiasRestantes] = useState(null);
@@ -3660,8 +3667,6 @@ export default function PaisPage({ userPai, timer }) {
   const [mostrarECA, setMostrarECA] = useState(false);
   const [salvandoECA, setSalvandoECA] = useState(false);
   const [erroECA, setErroECA] = useState("");
-  const [nomeFilho, setNomeFilho] = useState("");
-  const [serieFilho, setSerieFilho] = useState("6ano");
   const [salvandoFilho, setSalvandoFilho] = useState(false);
   const [erroFilho, setErroFilho] = useState("");
   const [codigoCopiado, setCodigoCopiado] = useState(false);
@@ -3790,11 +3795,14 @@ export default function PaisPage({ userPai, timer }) {
           resp = await getResponsavel(userPai.uid);
         }
 
-        const crianca = await getCriancaPorPai(userPai.uid);
-        if (!crianca) {
+        const todasCriancas = await getCriancasPorPai(userPai.uid);
+        if (!todasCriancas.length) {
           setEtapa("cadastro");
           return;
         }
+        setFilhos(todasCriancas);
+        const selecionadoId = localStorage.getItem("eduplay_filho_selecionado");
+        const crianca = todasCriancas.find((f) => f.id === selecionadoId) || todasCriancas[0];
         setFilho(crianca);
         setBloqueioAtivo(crianca.bloqueioTempoAtivo === true);
         const planoFilho = planoAtivoCliente(crianca);
@@ -4046,33 +4054,79 @@ export default function PaisPage({ userPai, timer }) {
   };
 
   const handleCadastrarFilho = async () => {
-    if (!nomeFilho.trim()) {
-      setErroFilho("Digite o nome do seu filho.");
+    const lista = filhosCadastro.map((f) => ({ nome: f.nome.trim(), serie: f.serie }));
+    if (lista.some((f) => !f.nome)) {
+      setErroFilho("Digite o nome de cada filho.");
+      return;
+    }
+    if (filhos.length + lista.length > 3) {
+      setErroFilho("O plano família cobre até 3 filhos neste cadastro.");
       return;
     }
     setSalvandoFilho(true);
     setErroFilho("");
     try {
-      const codigo = gerarCodigo(nomeFilho);
-      const dados = {
-        parentId: userPai.uid,
-        nome: nomeFilho.trim(),
-        avatar: "🧑‍🚀",
-        serie: serieFilho,
-        consentimentoECA: true,
-        status: "ativo",
-      };
-      await criarCrianca(codigo, dados);
-      // Trial é do responsável: espelha o início já existente na criança
-      // nova, para ela não ganhar 5 dias novos.
+      const novos = [];
+      for (const item of lista) {
+        const codigo = gerarCodigo(item.nome);
+        const dados = {
+          parentId: userPai.uid,
+          nome: item.nome,
+          avatar: "🧑‍🚀",
+          serie: item.serie,
+          consentimentoECA: true,
+          status: "ativo",
+        };
+        await criarCrianca(codigo, dados);
+        novos.push({ id: codigo, ...dados });
+      }
+      // Trial é do responsável: espelha o início já existente nas
+      // crianças novas, para não ganharem 5 dias novos.
       httpsCallable(functions, "sincronizarTrialResponsavel")({}).catch(() => {});
-      setFilho({ id: codigo, ...dados });
-      setConfig((prev) => ({ ...prev, serie: serieFilho }));
+      setFilhos((prev) => [...prev, ...novos]);
+      setFilho(novos[0]);
+      setCodigosGerados(novos);
+      setConfig((prev) => ({ ...prev, serie: novos[0].serie }));
       setEtapa("codigo");
     } catch (err) {
       setErroFilho("Erro ao salvar. Tente novamente.");
     } finally {
       setSalvandoFilho(false);
+    }
+  };
+
+  // ── Diagnóstico opcional (escolha do pai) ──
+  const pedirDiagnostico = async () => {
+    if (!filho?.id || diagCarregando) return;
+    setDiagCarregando(true);
+    setDiagMsg("");
+    try {
+      await httpsCallable(functions, "solicitarDiagnostico")({ codigoAcesso: filho.id });
+      setFilho((f) => ({ ...f, diagnostico: { ...(f.diagnostico || {}), status: "pendente" } }));
+      setDiagMsg(`Avaliação pedida: ${filho.nome?.split(" ")[0] || "seu filho"} faz na tela inicial dele, no próximo dia de aula.`);
+    } catch (err) {
+      setDiagMsg("Não foi possível pedir a avaliação agora. Tente de novo em instantes.");
+    } finally {
+      setDiagCarregando(false);
+    }
+  };
+  const aceitarRevisaoDiagnostico = async () => {
+    if (!filho?.id || diagCarregando) return;
+    setDiagCarregando(true);
+    setDiagMsg("");
+    try {
+      const res = await httpsCallable(functions, "aceitarRevisaoDiagnostico")({ codigoAcesso: filho.id });
+      const dataBR = String(res.data?.dataPrevista || "").split("-").reverse().slice(0, 2).join("/");
+      setFilho((f) => ({
+        ...f,
+        diagnostico: { ...(f.diagnostico || {}), revisaoAceita: true, revisaoDataPrevista: res.data?.dataPrevista },
+        revisaoAgendada: { status: "agendada", dataPrevista: res.data?.dataPrevista, disciplinas: f.diagnostico?.dificuldades || [] },
+      }));
+      setDiagMsg(`Revisão agendada para segunda-feira${dataBR ? ` (${dataBR})` : ""}, junto das missões.`);
+    } catch (err) {
+      setDiagMsg("Não foi possível agendar a revisão agora. Tente de novo em instantes.");
+    } finally {
+      setDiagCarregando(false);
     }
   };
 
@@ -4090,7 +4144,7 @@ export default function PaisPage({ userPai, timer }) {
     }
   };
 
-  const gerarMissao = async (disciplinaId) => {
+  const gerarMissao = async (disciplinaId, tipo = null) => {
     if (limiteAtingido || !filho) return;
     setGerando(disciplinaId);
     setMensagem(null);
@@ -4115,10 +4169,11 @@ export default function PaisPage({ userPai, timer }) {
         tema: temaAtual,
         titulosJaGerados,
         codigoAcesso: filho.id,
+        tipo,
       });
       await salvarMissao(
         filho.id,
-        disciplinaId,
+        missao.disciplina || disciplinaId,
         missao,
         config.serie,
         config.bimestre,
@@ -4144,7 +4199,9 @@ export default function PaisPage({ userPai, timer }) {
         titulo:
           err?.message === "ASSINATURA_EXPIRADA"
             ? "Seu período de teste ou assinatura expirou. Assine na aba Assinar para continuar gerando missões."
-            : err?.message === "LIMITE_PENDENTES"
+            : err?.message === "DESCANSO_FIM_DE_SEMANA"
+              ? "Fim de semana e feriado são de descanso: as missões voltam no próximo dia de aula, às 6h."
+              : err?.message === "LIMITE_PENDENTES"
               ? "Seu filho ainda tem missões pendentes. Novas missões são liberadas quando ele concluir as atuais com pelo menos 60% de acertos."
               : "Erro ao gerar missao.",
         topicos: [],
@@ -4671,10 +4728,12 @@ export default function PaisPage({ userPai, timer }) {
                 margin: "0 0 6px",
               }}
             >
-              Cadastre seu filho
+              {filhos.length ? "Adicionar filho" : "Cadastre seus filhos"}
             </h1>
-            <p style={{ fontSize: "0.85rem", color: c.textoSub, margin: 0 }}>
-              Ele receberá um link exclusivo para acessar as missões
+            <p style={{ fontSize: "0.85rem", color: c.textoSub, margin: 0, lineHeight: 1.5 }}>
+              Cada filho recebe um link exclusivo. Plano família: 1 filho
+              R$ 20/mês, 2 filhos R$ 35/mês, 3 filhos R$ 50/mês — com
+              5 dias úteis grátis para conhecer.
             </p>
           </div>
           <div
@@ -4687,81 +4746,73 @@ export default function PaisPage({ userPai, timer }) {
           >
             <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
               <div>
-                <label
-                  style={{
-                    fontSize: "0.8rem",
-                    fontWeight: 800,
-                    color: c.textoSub,
-                    textTransform: "uppercase",
-                    letterSpacing: 1,
-                    display: "block",
-                    marginBottom: 8,
-                  }}
-                >
-                  Nome do seu filho
+                <label style={{ fontSize: "0.8rem", fontWeight: 800, color: c.textoSub, textTransform: "uppercase", letterSpacing: 1, display: "block", marginBottom: 8 }}>
+                  Quantos filhos vão usar?
                 </label>
-                <input
-                  type="text"
-                  placeholder="Ex: João Pedro"
-                  value={nomeFilho}
-                  onChange={(ev) => setNomeFilho(ev.target.value)}
-                  style={{
-                    width: "100%",
-                    padding: "12px 16px",
-                    borderRadius: 12,
-                    border: `2px solid ${c.borda}`,
-                    background: c.card2,
-                    color: c.texto,
-                    fontSize: "1rem",
-                    fontFamily: "'Nunito', sans-serif",
-                    outline: "none",
-                    boxSizing: "border-box",
-                  }}
-                />
-              </div>
-              <div>
-                <label
-                  style={{
-                    fontSize: "0.8rem",
-                    fontWeight: 800,
-                    color: c.textoSub,
-                    textTransform: "uppercase",
-                    letterSpacing: 1,
-                    display: "block",
-                    marginBottom: 8,
-                  }}
-                >
-                  Série escolar
-                </label>
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "repeat(2, 1fr)",
-                    gap: 8,
-                  }}
-                >
-                  {SERIES.map((s) => (
+                <div style={{ display: "flex", gap: 8 }}>
+                  {Array.from({ length: Math.max(1, 3 - filhos.length) }, (_, i) => i + 1).map((n) => (
                     <button
-                      key={s.id}
-                      onClick={() => setSerieFilho(s.id)}
+                      key={n}
+                      onClick={() => setFilhosCadastro((prev) =>
+                        Array.from({ length: n }, (_, i) => prev[i] || { nome: "", serie: "6ano" }))}
                       style={{
-                        padding: "10px",
-                        borderRadius: 12,
-                        border: `2px solid ${serieFilho === s.id ? c.accent : c.borda}`,
-                        background:
-                          serieFilho === s.id ? `${c.accent}15` : "transparent",
-                        color: serieFilho === s.id ? c.accent : c.textoSub,
-                        fontWeight: 800,
-                        fontSize: "0.9rem",
-                        cursor: "pointer",
-                        fontFamily: "'Nunito', sans-serif",
+                        flex: 1, padding: "10px 6px", borderRadius: 12, boxSizing: "border-box",
+                        border: `2px solid ${filhosCadastro.length === n ? c.accent : c.borda}`,
+                        background: filhosCadastro.length === n ? `${c.accent}15` : "transparent",
+                        color: filhosCadastro.length === n ? c.accent : c.textoSub,
+                        fontWeight: 800, fontSize: "0.85rem", cursor: "pointer",
+                        fontFamily: "'Nunito', sans-serif", lineHeight: 1.35,
                       }}
                     >
-                      {s.label}
+                      {n} {n === 1 ? "filho" : "filhos"}
+                      <span style={{ display: "block", fontSize: "0.72rem", fontWeight: 700 }}>
+                        R$ {precoFamilia(filhos.length + n)}/mês
+                      </span>
                     </button>
                   ))}
                 </div>
               </div>
+              {filhosCadastro.map((item, idx) => (
+                <div key={idx} style={{ border: `1.5px solid ${c.borda}`, borderRadius: 16, padding: 14, display: "flex", flexDirection: "column", gap: 12, boxSizing: "border-box" }}>
+                  <label style={{ fontSize: "0.8rem", fontWeight: 800, color: c.textoSub, textTransform: "uppercase", letterSpacing: 1, display: "block" }}>
+                    Nome do {filhosCadastro.length > 1 ? `${idx + 1}º filho` : "seu filho"}
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Ex: João Pedro"
+                    value={item.nome}
+                    onChange={(ev) => setFilhosCadastro((prev) =>
+                      prev.map((f, i) => (i === idx ? { ...f, nome: ev.target.value } : f)))}
+                    style={{
+                      width: "100%", padding: "12px 16px", borderRadius: 12, boxSizing: "border-box",
+                      border: `2px solid ${c.borda}`, background: c.card2, color: c.texto,
+                      fontSize: "1rem", fontFamily: "'Nunito', sans-serif", outline: "none",
+                    }}
+                  />
+                  <label style={{ fontSize: "0.8rem", fontWeight: 800, color: c.textoSub, textTransform: "uppercase", letterSpacing: 1, display: "block" }}>
+                    Série escolar
+                  </label>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: 8 }}>
+                    {SERIES.map((serieOpcao) => (
+                      <button
+                        key={serieOpcao.id}
+                        onClick={() => setFilhosCadastro((prev) =>
+                          prev.map((f, i) => (i === idx ? { ...f, serie: serieOpcao.id } : f)))}
+                        style={{
+                          padding: "10px", borderRadius: 12, boxSizing: "border-box",
+                          border: `2px solid ${item.serie === serieOpcao.id ? c.accent : c.borda}`,
+                          background: item.serie === serieOpcao.id ? `${c.accent}15` : "transparent",
+                          color: item.serie === serieOpcao.id ? c.accent : c.textoSub,
+                          fontWeight: 800, fontSize: "0.9rem", cursor: "pointer",
+                          fontFamily: "'Nunito', sans-serif",
+                        }}
+                      >
+                        {serieOpcao.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
               {erroFilho && (
                 <div
                   style={{
@@ -4795,7 +4846,7 @@ export default function PaisPage({ userPai, timer }) {
                   fontFamily: "'Nunito', sans-serif",
                 }}
               >
-                {salvandoFilho ? "Salvando..." : "Criar perfil do filho →"}
+                {salvandoFilho ? "Salvando..." : filhosCadastro.length > 1 ? "Criar perfis dos filhos →" : "Criar perfil do filho →"}
               </button>
             </div>
           </div>
@@ -4805,170 +4856,47 @@ export default function PaisPage({ userPai, timer }) {
     );
 
   if (etapa === "codigo") {
-    const nomeFirst = filho?.nome?.split(" ")[0] || "Agente";
-    const slug = gerarSlug(filho?.nome, filho?.id);
-    const linkCompleto = `https://eduplay.olloapp.com.br/agente/${slug}`;
+    const gerados = codigosGerados.length ? codigosGerados : filho ? [filho] : [];
     return (
-      <div
-        style={{
-          minHeight: "100dvh",
-          background: c.bg,
-          fontFamily: "'Nunito', sans-serif",
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          justifyContent: "center",
-          padding: "24px 20px",
-        }}
-      >
-        <div
-          style={{
-            width: "100%",
-            maxWidth: 440,
-            animation: "fadeIn 0.4s ease",
-          }}
-        >
+      <div style={{ minHeight: "100dvh", background: c.bg, fontFamily: "'Nunito', sans-serif", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "24px 20px", boxSizing: "border-box" }}>
+        <div style={{ width: "100%", maxWidth: 440, animation: "fadeIn 0.4s ease" }}>
           <div style={{ textAlign: "center", marginBottom: 24 }}>
             <div style={{ fontSize: "3.5rem", marginBottom: 8 }}>🎉</div>
-            <h1
-              style={{
-                fontFamily: "'Fredoka', sans-serif",
-                fontSize: "1.7rem",
-                color: c.accent,
-                margin: "0 0 6px",
-              }}
-            >
-              {nomeFirst} está pronto!
+            <h1 style={{ fontFamily: "'Fredoka', sans-serif", fontSize: "1.7rem", color: c.accent, margin: "0 0 6px", lineHeight: 1.3 }}>
+              {gerados.length > 1 ? "Seus filhos estão prontos!" : `${gerados[0]?.nome?.split(" ")[0] || "Agente"} está pronto!`}
             </h1>
-          </div>
-          <div
-            style={{
-              background: c.card,
-              borderRadius: 24,
-              padding: "24px",
-              border: `2px solid ${c.accent}44`,
-              marginBottom: 14,
-            }}
-          >
-            <p
-              style={{
-                fontSize: "0.72rem",
-                fontWeight: 800,
-                color: c.textoSub,
-                textTransform: "uppercase",
-                letterSpacing: 1,
-                margin: "0 0 8px",
-              }}
-            >
-              🔗 Link exclusivo
+            <p style={{ fontSize: "0.85rem", color: c.textoSub, margin: 0, lineHeight: 1.5 }}>
+              Envie o link de cada filho para o aparelho dele. Plano família: R$ {precoFamilia(filhos.length || gerados.length)}/mês para {rotuloFilhos(filhos.length || gerados.length)}.
             </p>
-            <div
-              style={{
-                background: c.card2,
-                borderRadius: 12,
-                padding: "10px 14px",
-                fontSize: "0.78rem",
-                color: c.textoSub,
-                fontFamily: "monospace",
-                marginBottom: 14,
-                wordBreak: "break-all",
-                border: `1.5px solid ${c.borda}`,
-              }}
-            >
-              {linkCompleto}
-            </div>
-            <div
-              style={{
-                background: `${c.accent}12`,
-                borderRadius: 14,
-                padding: "16px",
-                textAlign: "center",
-                marginBottom: 16,
-                border: `2px dashed ${c.accent}44`,
-              }}
-            >
-              <span
-                style={{
-                  fontFamily: "'Fredoka', sans-serif",
-                  fontSize: "2.2rem",
-                  color: c.accent,
-                  letterSpacing: 6,
-                  fontWeight: 700,
-                }}
-              >
-                {filho?.id}
-              </span>
-            </div>
-            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              <button
-                onClick={compartilharCodigoWhatsApp}
-                style={{
-                  width: "100%",
-                  padding: "14px",
-                  borderRadius: 14,
-                  border: "none",
-                  background: "#25D366",
-                  color: "#fff",
-                  fontWeight: 900,
-                  fontSize: "0.95rem",
-                  cursor: "pointer",
-                  fontFamily: "'Nunito', sans-serif",
-                }}
-              >
-                📲 Enviar para {nomeFirst} pelo WhatsApp
-              </button>
-              <div style={{ display: "flex", gap: 8 }}>
+          </div>
+          {gerados.map((f) => {
+            const link = `https://eduplay.olloapp.com.br/agente/${gerarSlug(f.nome, f.id)}`;
+            const nome = f.nome?.split(" ")[0] || "Agente";
+            return (
+              <div key={f.id} style={{ background: c.card, borderRadius: 24, padding: "24px", border: `2px solid ${c.accent}44`, marginBottom: 14, boxSizing: "border-box" }}>
+                <p style={{ fontSize: "0.72rem", fontWeight: 800, color: c.textoSub, textTransform: "uppercase", letterSpacing: 1, margin: "0 0 8px" }}>
+                  🔗 Link exclusivo de {nome}
+                </p>
+                <div style={{ background: c.card2, borderRadius: 12, padding: "10px 14px", fontSize: "0.78rem", color: c.textoSub, fontFamily: "monospace", marginBottom: 14, wordBreak: "break-all", border: `1.5px solid ${c.borda}` }}>
+                  {link}
+                </div>
+                <div style={{ background: `${c.accent}12`, borderRadius: 14, padding: "16px", textAlign: "center", marginBottom: 16, border: `2px dashed ${c.accent}44`, overflowWrap: "anywhere" }}>
+                  <span style={{ fontFamily: "'Fredoka', sans-serif", fontSize: "1.4rem", color: c.accent, letterSpacing: 2, fontWeight: 700, lineHeight: 1.3 }}>
+                    {f.id}
+                  </span>
+                </div>
                 <button
-                  onClick={copiarLink}
-                  style={{
-                    flex: 1,
-                    padding: "11px",
-                    borderRadius: 12,
-                    border: `2px solid ${c.borda}`,
-                    background: linkCopiado ? `${c.accent}15` : "transparent",
-                    color: linkCopiado ? c.accent : c.textoSub,
-                    fontWeight: 700,
-                    fontSize: "0.8rem",
-                    cursor: "pointer",
-                    fontFamily: "'Nunito', sans-serif",
-                  }}
+                  onClick={() => window.open(`https://wa.me/?text=${encodeURIComponent(`${nome}, criei sua conta no EduPlay! 🎉\n\n${link}\n\nCódigo: *${f.id}*`)}`, "_blank")}
+                  style={{ width: "100%", padding: "14px", borderRadius: 14, border: "none", background: "#25D366", color: "#fff", fontWeight: 900, fontSize: "0.95rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", boxSizing: "border-box" }}
                 >
-                  {linkCopiado ? "✅ Copiado!" : "📋 Copiar link"}
-                </button>
-                <button
-                  onClick={copiarCodigo}
-                  style={{
-                    flex: 1,
-                    padding: "11px",
-                    borderRadius: 12,
-                    border: `2px solid ${c.borda}`,
-                    background: codigoCopiado ? `${c.accent}15` : "transparent",
-                    color: codigoCopiado ? c.accent : c.textoSub,
-                    fontWeight: 700,
-                    fontSize: "0.8rem",
-                    cursor: "pointer",
-                    fontFamily: "'Nunito', sans-serif",
-                  }}
-                >
-                  {codigoCopiado ? "✅ Copiado!" : "🔑 Copiar código"}
+                  📲 Enviar para {nome} pelo WhatsApp
                 </button>
               </div>
-            </div>
-          </div>
+            );
+          })}
           <button
-            onClick={() => setEtapa("painel")}
-            style={{
-              width: "100%",
-              padding: "14px",
-              borderRadius: 14,
-              border: "none",
-              background: `linear-gradient(135deg, ${c.accent}, #0099FF)`,
-              color: "#fff",
-              fontWeight: 900,
-              fontSize: "1rem",
-              cursor: "pointer",
-              fontFamily: "'Nunito', sans-serif",
-            }}
+            onClick={() => window.location.reload()}
+            style={{ width: "100%", padding: "14px", borderRadius: 14, border: "none", background: `linear-gradient(135deg, ${c.accent}, #0099FF)`, color: "#fff", fontWeight: 900, fontSize: "1rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", boxSizing: "border-box" }}
           >
             Ir para o painel →
           </button>
@@ -5066,6 +4994,54 @@ export default function PaisPage({ userPai, timer }) {
           gap: 16,
         }}
       >
+        {/* Plano família: escolher qual filho acompanhar + adicionar */}
+        <div style={{ background: c.card, border: `1.5px solid ${c.borda}`, borderRadius: 16, padding: "14px 16px", boxSizing: "border-box" }}>
+          <p style={{ margin: "0 0 10px", fontSize: "0.75rem", fontWeight: 800, color: c.textoSub, textTransform: "uppercase", letterSpacing: 1 }}>
+            👨‍👩‍👧‍👦 Minha família · R$ {precoFamilia(filhos.length || 1)}/mês para {rotuloFilhos(filhos.length || 1)}
+          </p>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            {filhos.map((f) => (
+              <button
+                key={f.id}
+                onClick={() => {
+                  if (f.id === filho?.id) return;
+                  localStorage.setItem("eduplay_filho_selecionado", f.id);
+                  window.location.reload();
+                }}
+                style={{
+                  padding: "10px 14px", borderRadius: 12, boxSizing: "border-box",
+                  border: `2px solid ${f.id === filho?.id ? c.accent : c.borda}`,
+                  background: f.id === filho?.id ? `${c.accent}15` : "transparent",
+                  color: f.id === filho?.id ? c.accent : c.textoSub,
+                  fontWeight: 800, fontSize: "0.85rem", cursor: "pointer",
+                  fontFamily: "'Nunito', sans-serif", lineHeight: 1.35,
+                }}
+              >
+                {f.nome?.split(" ")[0] || "Filho"}
+                <span style={{ display: "block", fontSize: "0.7rem", fontWeight: 700 }}>
+                  {SERIES.find((x) => x.id === f.serie)?.label || f.serie || ""}
+                </span>
+              </button>
+            ))}
+            {filhos.length < 3 && (
+              <button
+                onClick={() => { setFilhosCadastro([{ nome: "", serie: "6ano" }]); setEtapa("cadastro"); }}
+                style={{
+                  padding: "10px 14px", borderRadius: 12, boxSizing: "border-box",
+                  border: `2px dashed ${c.borda}`, background: "transparent",
+                  color: c.textoSub, fontWeight: 800, fontSize: "0.85rem", cursor: "pointer",
+                  fontFamily: "'Nunito', sans-serif", lineHeight: 1.35,
+                }}
+              >
+                + Adicionar filho
+                <span style={{ display: "block", fontSize: "0.7rem", fontWeight: 700 }}>
+                  família vai para R$ {precoFamilia(filhos.length + 1)}/mês
+                </span>
+              </button>
+            )}
+          </div>
+        </div>
+
         {/* Banner trial dia 4 — 1 dia restante */}
         {diasTrial === 1 && (
           <div
@@ -5253,7 +5229,7 @@ export default function PaisPage({ userPai, timer }) {
                   fontFamily: "'Nunito', sans-serif",
                 }}
               >
-                💳 Migrar para cartão — R$20/mês
+                💳 Migrar para cartão — R${precoFamilia(filhos.length || 1)}/mês
               </button>
             </div>
           )}
@@ -5315,7 +5291,7 @@ export default function PaisPage({ userPai, timer }) {
                 fontFamily: "'Nunito', sans-serif",
               }}
             >
-              💳 Reativar com cartão — R$20/mês
+              💳 Reativar com cartão — R${precoFamilia(filhos.length || 1)}/mês
             </button>
           </div>
         )}
@@ -6966,6 +6942,53 @@ export default function PaisPage({ userPai, timer }) {
         )}
 
         {/* Mais de um filho + novidades a caminho (fim da aba Visão) */}
+        {/* Diagnóstico opcional: pai pede, criança faz, relatório curto */}
+        {secao === "visao" && (
+          <div style={{ background: c.card, border: `1.5px solid ${c.borda}`, borderRadius: 16, padding: "16px", boxSizing: "border-box" }}>
+            <p style={{ margin: "0 0 6px", fontSize: "0.95rem", fontWeight: 800, color: c.texto, lineHeight: 1.4 }}>
+              🩺 Avaliação diagnóstica
+            </p>
+            <p style={{ margin: "0 0 12px", fontSize: "0.82rem", color: c.textoSub, lineHeight: 1.55 }}>
+              Avaliação curta das 5 disciplinas, no nível da série e do bimestre de {filho?.nome?.split(" ")[0] || "seu filho"}.
+              Você recebe um relatório breve e decide se quer a revisão na segunda-feira.
+            </p>
+            {filho?.diagnostico?.status === "concluido" && filho.diagnostico.relatorio ? (
+              <>
+                <p style={{ margin: "0 0 12px", fontSize: "0.88rem", color: c.texto, lineHeight: 1.6, background: c.card2, border: `1px solid ${c.borda}`, borderRadius: 12, padding: "12px 14px", boxSizing: "border-box" }}>
+                  {filho.diagnostico.relatorio}
+                </p>
+                {filho.diagnostico.revisaoSugerida && !filho.diagnostico.revisaoAceita && (
+                  <button onClick={aceitarRevisaoDiagnostico} disabled={diagCarregando}
+                    style={{ width: "100%", padding: "12px", borderRadius: 12, border: "none", background: "#0F6E56", color: "#E1F5EE", fontWeight: 800, fontSize: "0.88rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", boxSizing: "border-box", marginBottom: 8 }}>
+                    {diagCarregando ? "Agendando..." : "✅ Aceitar revisão na segunda-feira"}
+                  </button>
+                )}
+                {filho.diagnostico.revisaoAceita && (
+                  <p style={{ margin: "0 0 8px", fontSize: "0.82rem", color: "#0F6E56", fontWeight: 700, lineHeight: 1.5 }}>
+                    Revisão agendada para segunda-feira{filho.diagnostico.revisaoDataPrevista ? ` (${String(filho.diagnostico.revisaoDataPrevista).split("-").reverse().slice(0, 2).join("/")})` : ""}, junto das missões.
+                  </p>
+                )}
+                <button onClick={pedirDiagnostico} disabled={diagCarregando}
+                  style={{ width: "100%", padding: "11px", borderRadius: 12, border: `2px solid ${c.borda}`, background: "transparent", color: c.textoSub, fontWeight: 800, fontSize: "0.85rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", boxSizing: "border-box" }}>
+                  Pedir nova avaliação
+                </button>
+              </>
+            ) : filho?.diagnostico?.status === "pendente" || filho?.diagnostico?.status === "em_andamento" ? (
+              <p style={{ margin: 0, fontSize: "0.85rem", color: c.textoSub, lineHeight: 1.55 }}>
+                ⏳ Avaliação pedida. {filho?.nome?.split(" ")[0] || "Seu filho"} faz na tela inicial dele, no próximo dia de aula — o relatório aparece aqui.
+              </p>
+            ) : (
+              <button onClick={pedirDiagnostico} disabled={diagCarregando}
+                style={{ width: "100%", padding: "12px", borderRadius: 12, border: "none", background: "#0F6E56", color: "#E1F5EE", fontWeight: 800, fontSize: "0.88rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", boxSizing: "border-box" }}>
+                {diagCarregando ? "Pedindo..." : "Pedir avaliação diagnóstica"}
+              </button>
+            )}
+            {diagMsg && (
+              <p style={{ margin: "10px 0 0", fontSize: "0.82rem", color: c.textoSub, lineHeight: 1.5 }}>{diagMsg}</p>
+            )}
+          </div>
+        )}
+
         {secao === "visao" && <CaixaResumos c={c} uid={userPai?.uid} />}
         {secao === "visao" && <NovidadesPainel c={c} />}
 
@@ -7494,6 +7517,25 @@ export default function PaisPage({ userPai, timer }) {
               </div>
             )}
 
+            {/* Revisão de sexta: pontos fracos da semana (servidor escolhe) */}
+            {!gerando && !limiteAtingido &&
+              new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo", weekday: "short" }) === "Fri" && (
+              <button
+                onClick={() => gerarMissao("matematica", "revisao-sexta")}
+                style={{
+                  width: "100%", padding: "14px 16px", borderRadius: 16, boxSizing: "border-box",
+                  border: "2px solid #5DCAA5", background: "#E1F5EE", color: "#085041",
+                  fontWeight: 900, fontSize: "0.9rem", cursor: "pointer",
+                  fontFamily: "'Nunito', sans-serif", lineHeight: 1.45, textAlign: "left",
+                }}
+              >
+                🔁 Gerar revisão de sexta-feira
+                <span style={{ display: "block", fontSize: "0.78rem", fontWeight: 700, marginTop: 2 }}>
+                  Missão curta dos pontos fracos da semana de {filho?.nome?.split(" ")[0] || "seu filho"}, antes do descanso do fim de semana.
+                </span>
+              </button>
+            )}
+
             {/* Botoes de gerar */}
             {!gerando && !limiteAtingido && (
               <div
@@ -7637,7 +7679,7 @@ export default function PaisPage({ userPai, timer }) {
                   padding: "4px 14px",
                 }}
               >
-                🚀 plano mensal — R$20/mês
+                🚀 plano família — R${precoFamilia(filhos.length || 1)}/mês para {rotuloFilhos(filhos.length || 1)}
               </div>
             </div>
 
@@ -7676,6 +7718,7 @@ export default function PaisPage({ userPai, timer }) {
               filho={filho}
               functions={functions}
               userPai={userPai}
+              qtdFilhos={filhos.length || 1}
             />
 
             {/* Frases rotativas */}
@@ -8030,7 +8073,7 @@ export default function PaisPage({ userPai, timer }) {
                 letterSpacing: 0.5,
               }}
             >
-              🚀 Garantir acesso agora — R$20/mês
+              🚀 Garantir acesso agora — R${precoFamilia(filhos.length || 1)}/mês
             </button>
             <p
               style={{

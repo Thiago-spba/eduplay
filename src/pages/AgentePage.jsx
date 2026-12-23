@@ -8,6 +8,8 @@ import {
   getTodasMissoes,
 } from "../services/db";
 import { useTema } from "../context/ThemeContext";
+import DescansoCrianca from "../components/DescansoCrianca";
+import { estadoDescanso } from "../utils/datas";
 
 const MSGS = [
   {
@@ -413,7 +415,7 @@ Meu acesso ao EduPlay pausou.
 
 Eu estava estudando todo dia — História, Matemática, Português, Ciências...
 
-São só R$20 por mês, menos que R$1 por dia. Bem menos que cursinho.
+São só R$20 por mês para 1 filho, menos que R$1 por dia. Bem menos que cursinho.
 
 Você pode reativar aqui 👇
 https://eduplay.olloapp.com.br/pais`;
@@ -886,6 +888,11 @@ export default function AgentePage() {
     }
   };
   const entrarSemInstalar = () => window.location.replace("/");
+
+  // Descanso (sexta 18h–segunda 6h e feriado): criança não entra pelo
+  // link; admin logado neste aparelho não é travado.
+  if (estadoDescanso().bloqueado && auth.currentUser?.email !== "thiago.rpba@gmail.com")
+    return <DescansoCrianca navigate={navigate} />;
 
   if (etapa === "verificando")
     return (

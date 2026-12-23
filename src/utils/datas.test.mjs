@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert";
-import { fmtDataSP, ehFimDeSemanaSP } from "./datas.js";
+import { fmtDataSP, ehFimDeSemanaSP, estadoDescanso, ehFeriadoNacionalISO } from "./datas.js";
 
 test("fmtDataSP sem argumento retorna hoje em SP (crash da conta Onze)", () => {
   // useTimer chama fmtDataSP() para "hoje"; sem padrão lançava TypeError
@@ -19,4 +19,15 @@ test("ehFimDeSemanaSP sem argumento não lança", () => {
   assert.equal(typeof ehFimDeSemanaSP(), "boolean");
   assert.equal(ehFimDeSemanaSP(new Date("2026-12-23T15:00:00Z")), false); // quarta
   assert.equal(ehFimDeSemanaSP(new Date("2026-12-26T15:00:00Z")), true); // sábado
+});
+
+test("estadoDescanso: sexta 18h trava, volta segunda 6h; feriado trava", () => {
+  const sp = (iso, hora) => new Date(`${iso}T${String(hora + 3).padStart(2, "0")}:00:00Z`);
+  assert.equal(estadoDescanso(sp("2026-12-18", 17)).bloqueado, false);
+  assert.equal(estadoDescanso(sp("2026-12-18", 18)).voltaISO, "2026-12-21");
+  assert.equal(estadoDescanso(sp("2026-12-21", 5)).bloqueado, true);
+  assert.equal(estadoDescanso(sp("2026-12-21", 6)).bloqueado, false);
+  assert.equal(estadoDescanso(sp("2026-04-21", 10)).motivo, "feriado"); // Tiradentes, terça
+  assert.equal(ehFeriadoNacionalISO("2026-02-17"), true); // terça de Carnaval
+  assert.equal(ehFeriadoNacionalISO("2026-06-04"), true); // Corpus Christi
 });

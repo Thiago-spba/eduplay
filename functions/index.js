@@ -7,13 +7,15 @@ const crypto = require('crypto')
 const { planoValido, cartaoAtivo, pixValido, diasUteisTrial } = require('./plano')
 const {
   validarAssinaturaWebhookMP, decidirPagamento, decidirPreapproval,
-  refMascarada, hashCodigo,
+  refMascarada, hashCodigo, precoFamilia,
 } = require('./pagamentos')
 const { normQuiz, validarQuiz, problemaDoExtra, revisarMissaoIA } = require('./validador')
 const { ordenarVideosPorSerie } = require('./videos')
 const { MAX_TOKENS_DEMO, montarPromptDemo, problemaDaMissaoDemo } = require('./demo')
 const { ehAdminToken, montarItemFila, itemParaTela } = require('./revisao')
 const { exigirAppCheck } = require('./appcheck')
+const { estadoDescanso, ehFeriadoNacionalISO, ehSextaSP, hojeISO_SP, segundaDaSemanaISO, proximaSegundaISO } = require('./calendario')
+const { escolherPontoFraco, temaRevisao, relatorioDiagnostico } = require('./pontosFracos')
 
 const ANTHROPIC_KEY = defineSecret('ANTHROPIC_API_KEY')
 const GOOGLE_TTS_KEY = defineSecret('GOOGLE_TTS_KEY')
@@ -327,6 +329,31 @@ const NOMES = {
 // no Firestore (verificarTrialExpirado escreve nele), só não era lido
 // em nenhum outro lugar. Ver relatório de auditoria, item B1.
 // ═══════════════════════════════════════════════════════════════════════
+// Descanso da criança (sexta 18h–segunda 6h e feriado nacional): o
+// servidor barra gerar missão/IA da criança nesse período, não só a
+// tela. Demo não passa por aqui; admin não é travado; painel do pai
+// (orientação, mensagem motivacional) continua funcionando.
+function exigirForaDoDescanso(request) {
+  if (ehAdminToken(request?.auth?.token)) return
+  if (estadoDescanso().bloqueado) {
+    throw new HttpsError('failed-precondition', 'DESCANSO_FIM_DE_SEMANA')
+  }
+}
+
+// Ponto fraco da semana (revisão de sexta): sessões concluídas desde
+// segunda-feira. As sessões guardam disciplina/tópicos/percentual —
+// não qual pergunta foi errada — então a revisão mira a disciplina e
+// os tópicos de menor percentual.
+async function pontoFracoDaSemana(codigoAcesso) {
+  const segunda = segundaDaSemanaISO(hojeISO_SP())
+  const desde = admin.firestore.Timestamp.fromDate(new Date(segunda + 'T03:00:00Z'))
+  const snap = await db.collection('quizSessions')
+    .where('codigoAcesso', '==', codigoAcesso)
+    .where('criadoEm', '>=', desde)
+    .get()
+  return escolherPontoFraco(snap.docs.map(d => d.data()))
+}
+
 /**
  * Busca a criança pelo código de acesso e garante que ela pertence ao
  * responsável autenticado (mesma regra do firestore.rules) antes de
@@ -644,6 +671,7 @@ async function exigirDemoConsumida(uid) {
 // ou pelo responsável dono. Exige também a liberação de acesso vigente
 // quando quem chama não é o dono — o código sozinho não basta sem ela.
 async function exigirCriancaComPlano(request, codigoAcesso) {
+  exigirForaDoDescanso(request)
   if (!codigoAcesso || typeof codigoAcesso !== 'string' || codigoAcesso.includes('/') || codigoAcesso.trim() === '') {
     throw new HttpsError('invalid-argument', 'Código de acesso obrigatório.')
   }
@@ -723,7 +751,8 @@ exports.gerarMissao = onCall(
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso Negado: Agente não identificado.')
 
-    const { disciplina, serie, bimestre, tema, contextoTemporal, isDemo, titulosJaGerados, codigoAcesso } = request.data || {}
+    let { disciplina, tema } = request.data || {}
+    const { serie, bimestre, contextoTemporal, isDemo, titulosJaGerados, codigoAcesso, tipo } = request.data || {}
     // Valida ANTES de consumir demo/rate limit: entrada inválida não
     // pode queimar a demo única nem vagas dos tetos.
     if (!DISCIPLINAS_PERMITIDAS.includes(disciplina)) throw new HttpsError('invalid-argument', 'Disciplina inválida.')
@@ -732,7 +761,7 @@ exports.gerarMissao = onCall(
     if (!tema || typeof tema !== 'string' || tema.length > TEMA_MAX_CHARS) throw new HttpsError('invalid-argument', 'Tema inválido.')
     // Sanitização ANTES de reservar demo/rate limit: tema inválido não
     // pode queimar a demonstração única de quem chegou.
-    const temaSanitizado = tema.replace(/[<>{}[\]\\/]/g, '').trim()
+    let temaSanitizado = tema.replace(/[<>{}[\]\\/]/g, '').trim()
     if (temaSanitizado.length < 3) throw new HttpsError('invalid-argument', 'Tema muito curto.')
 
     const uidMissao = request.auth.uid
@@ -770,13 +799,37 @@ exports.gerarMissao = onCall(
         throw err
       }
     } else {
+      exigirForaDoDescanso(request)
       // Rate limit de seguranca — teto generoso, acima do maximo que a
       // configuracao do responsavel permite (7/dia), so pra barrar abuso.
       // Por uid E por criança (hash do código): trocar de login não zera.
       await consumirRateLimit('gerarMissao', uidMissao, 10)
       // Fora da demo gratuita, só gera missão pra quem tem um filho com
       // trial ativo ou assinatura em dia — ver planoValido() acima.
-      await exigirAcessoValido(uidMissao, codigoAcesso)
+      const criancaMissao = await exigirAcessoValido(uidMissao, codigoAcesso)
+      // Revisão de sexta (manual): o servidor escolhe o ponto fraco da
+      // semana — o cliente não decide disciplina/tema da revisão.
+      if (tipo === 'revisao-sexta') {
+        if (!ehSextaSP() && !ehAdminToken(request.auth.token)) {
+          throw new HttpsError('failed-precondition', 'REVISAO_SO_NA_SEXTA')
+        }
+        const pf = await pontoFracoDaSemana(codigoAcesso.trim())
+        disciplina = pf.disciplina
+        temaSanitizado = temaRevisao(pf)
+      }
+      // Revisão do diagnóstico aceita pelo pai (manual): só com
+      // agendamento vigente gravado no documento da criança.
+      if (tipo === 'revisao-diagnostico') {
+        const ag = criancaMissao.revisaoAgendada
+        if (!ag || ag.status !== 'agendada' || String(ag.dataPrevista || '') > hojeISO_SP()) {
+          throw new HttpsError('failed-precondition', 'REVISAO_NAO_AGENDADA')
+        }
+        disciplina = (ag.disciplinas || [])[0] || disciplina
+        temaSanitizado = temaRevisao({ disciplina, topicos: ag.topicos || [], geral: false })
+        await db.collection('criancas').doc(codigoAcesso.trim()).set({
+          revisaoAgendada: { ...ag, status: 'gerada', geradaEm: admin.firestore.FieldValue.serverTimestamp() },
+        }, { merge: true })
+      }
       await consumirRateLimitCrianca('gerarMissaoCrianca', codigoAcesso, 10)
       await exigirVagaDeMissao(uidMissao, codigoAcesso.trim())
       // Teto global de custo de IA do dia (missões manuais + automáticas).
@@ -952,7 +1005,7 @@ REGRAS INVIOLÁVEIS:
     }
     return {
       ok: true,
-      missao: { ...missao, id: `${disciplina}_${serie}_${bimestre}_${Date.now()}`, disciplina, serie, bimestre, tema: temaSanitizado, geradaPorIA: true, desbloqueada: true, criadaEm: new Date().toISOString() }
+      missao: { ...missao, id: `${disciplina}_${serie}_${bimestre}_${Date.now()}`, disciplina, serie, bimestre, tema: temaSanitizado, ...(tipo === 'revisao-sexta' || tipo === 'revisao-diagnostico' ? { tipoMissao: tipo } : {}), geradaPorIA: true, desbloqueada: true, criadaEm: new Date().toISOString() }
     }
   }
 )
@@ -1383,6 +1436,8 @@ function periodoDoResumo(freq, agora = new Date()) {
   const diaSemana = d.getUTCDay() // 0 dom ... 6 sab
   if (freq === 'diario') {
     if (diaSemana === 0 || diaSemana === 6) return null
+    // Feriado nacional: criança descansa, sem resumo diário.
+    if (ehFeriadoNacionalISO(hoje)) return null
     return { tipo: 'diario', inicio: hoje, fim: hoje, chave: `d-${hoje}`, titulo: `Resumo do dia ${dataBR(hoje)}` }
   }
   if (freq === 'semanal') {
@@ -1624,7 +1679,7 @@ async function exigirCriancaDoResponsavel(request, codigoAcesso) {
 // do servidor (vínculo do webhook) + campo pendente no responsável.
 // Não altera nenhum campo de plano — plano ativo continua valendo até
 // o webhook confirmar o pagamento novo.
-async function registrarCheckoutPendente({ tipo, id, codigoAcesso, parentId, validadeDias, periodo = 'mensal' }) {
+async function registrarCheckoutPendente({ tipo, id, codigoAcesso, parentId, validadeDias, periodo = 'mensal', valorEsperado = null, qtdFilhos = 1 }) {
   const agora = new Date()
   const batch = db.batch()
   batch.set(db.collection('checkoutPendentes').doc(`${tipo}_${id}`), {
@@ -1633,6 +1688,10 @@ async function registrarCheckoutPendente({ tipo, id, codigoAcesso, parentId, val
     // espalhar a credencial da criança por mais uma coleção.
     codigoHash: hashCodigo(codigoAcesso),
     periodo,
+    // Valor do checkout da família: o webhook confere o pagamento
+    // contra este valor, não contra qualquer valor de tabela.
+    valorEsperado,
+    qtdFilhos,
     parentId,
     criadoEm: admin.firestore.Timestamp.fromDate(agora),
     expiraEm: admin.firestore.Timestamp.fromDate(
@@ -1646,6 +1705,18 @@ async function registrarCheckoutPendente({ tipo, id, codigoAcesso, parentId, val
   await batch.commit()
 }
 
+// Plano família: o servidor conta os filhos ativos do responsável e
+// precifica (1 = R$ 20, 2 = R$ 35, 3 = R$ 50; anual 180/315/450).
+// O cliente não escolhe o valor.
+async function precoDaFamilia(parentId, periodo) {
+  const snap = await db.collection('criancas')
+    .where('parentId', '==', parentId)
+    .where('status', '==', 'ativo')
+    .get()
+  const qtdFilhos = Math.max(1, snap.size)
+  return { qtdFilhos, valor: precoFamilia(qtdFilhos, periodo) }
+}
+
 /** Cria link de checkout de assinatura no Mercado Pago */
 exports.criarAssinatura = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [MP_ACCESS_TOKEN], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
   async (request) => {
@@ -1654,6 +1725,7 @@ exports.criarAssinatura = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [
     const anual = periodo === 'anual'
 
     await exigirCriancaDoResponsavel(request, codigoAcesso)
+    const { qtdFilhos, valor } = await precoDaFamilia(request.auth.uid, anual ? 'anual' : 'mensal')
     await consumirRateLimit('criarAssinatura', request.auth.uid, 5)
     await consumirRateLimit('criarCheckout', request.auth.uid, 6)
 
@@ -1665,11 +1737,11 @@ exports.criarAssinatura = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [
           'Authorization': `Bearer ${MP_ACCESS_TOKEN.value()}`,
         },
         body: JSON.stringify({
-          reason: anual ? 'EduPlay — Plano Anual' : 'EduPlay — Plano Mensal',
+          reason: `EduPlay — Plano Família ${anual ? 'Anual' : 'Mensal'} (${qtdFilhos} ${qtdFilhos === 1 ? 'filho' : 'filhos'})`,
           auto_recurring: {
             frequency: anual ? 12 : 1,
             frequency_type: 'months',
-            transaction_amount: anual ? 180.00 : 20.00,
+            transaction_amount: valor,
             currency_id: 'BRL',
           },
           back_url: 'https://eduplay.olloapp.com.br/pais',
@@ -1694,9 +1766,10 @@ exports.criarAssinatura = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [
       await registrarCheckoutPendente({
         tipo: 'preapproval', id: data.id, codigoAcesso: codigoAcesso.trim(),
         parentId: request.auth.uid, validadeDias: 30, periodo: anual ? 'anual' : 'mensal',
+        valorEsperado: valor, qtdFilhos,
       })
 
-      return { ok: true, checkoutUrl: data.init_point, preapprovalId: data.id }
+      return { ok: true, checkoutUrl: data.init_point, preapprovalId: data.id, valor, qtdFilhos }
     } catch (err) {
       if (err instanceof HttpsError) throw err
       console.error('[criarAssinatura] erro:', err.message)
@@ -1716,6 +1789,7 @@ exports.criarPagamentoPix = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets:
     const anual = periodo === 'anual'
 
     await exigirCriancaDoResponsavel(request, codigoAcesso)
+    const { qtdFilhos, valor } = await precoDaFamilia(request.auth.uid, anual ? 'anual' : 'mensal')
     await consumirRateLimit('criarPagamentoPix', request.auth.uid, 5)
     await consumirRateLimit('criarCheckout', request.auth.uid, 6)
 
@@ -1730,8 +1804,8 @@ exports.criarPagamentoPix = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets:
           'X-Idempotency-Key': `pix-${hashCodigo(codigoAcesso.trim()).slice(0, 24)}-${Date.now()}`,
         },
         body: JSON.stringify({
-          transaction_amount: anual ? 180.00 : 20.00,
-          description: anual ? 'EduPlay — Acesso Anual (365 dias)' : 'EduPlay — Acesso Mensal (30 dias)',
+          transaction_amount: valor,
+          description: `EduPlay — Família ${anual ? 'Anual (365 dias)' : 'Mensal (30 dias)'} (${qtdFilhos} ${qtdFilhos === 1 ? 'filho' : 'filhos'})`,
           payment_method_id: 'pix',
           payer: {
             email: emailResponsavel || 'pagador@eduplay.com.br',
@@ -1754,6 +1828,7 @@ exports.criarPagamentoPix = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets:
       await registrarCheckoutPendente({
         tipo: 'pix', id: data.id, codigoAcesso: codigoAcesso.trim(),
         parentId: request.auth.uid, validadeDias: 7, periodo: anual ? 'anual' : 'mensal',
+        valorEsperado: valor, qtdFilhos,
       })
 
       return {
@@ -1762,6 +1837,7 @@ exports.criarPagamentoPix = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets:
         qrCode: data.point_of_interaction.transaction_data.qr_code,
         qrCodeBase64: data.point_of_interaction.transaction_data.qr_code_base64,
         expiracao: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+        valor, qtdFilhos,
       }
     } catch (err) {
       if (err instanceof HttpsError) throw err
@@ -1807,12 +1883,18 @@ async function aplicarEventoMP({ tipo, recurso }) {
   const parentId = criancaSnap0.data().parentId
   const respRef = parentId ? db.collection('responsaveis').doc(parentId) : null
 
+  // Plano família: o plano é espelhado em TODOS os filhos do
+  // responsável (planoValido continua lendo o documento de cada um).
+  const irmaosQuery = parentId
+    ? db.collection('criancas').where('parentId', '==', parentId)
+    : null
   return db.runTransaction(async (tx) => {
-    const [criancaSnap, pendenteSnap, processadoSnap, respSnap] = await Promise.all([
+    const [criancaSnap, pendenteSnap, processadoSnap, respSnap, irmaosSnap] = await Promise.all([
       tx.get(criancaRef),
       tx.get(pendenteRef),
       tx.get(processadoRef),
       respRef ? tx.get(respRef) : Promise.resolve(null),
+      irmaosQuery ? tx.get(irmaosQuery) : Promise.resolve(null),
     ])
     if (!criancaSnap.exists) return 'crianca_inexistente'
     const dadosCrianca = criancaSnap.data()
@@ -1834,14 +1916,19 @@ async function aplicarEventoMP({ tipo, recurso }) {
     const statusProcessado = processadoSnap.exists
       ? processadoSnap.data().ultimoStatus : null
 
+    // Valor esperado do checkout da família (só quando o vínculo é o
+    // checkout pendente; renovação de cartão não tem pendente e vale
+    // pela tabela de preços).
+    const valorEsperado = pendenteValido && pendente.valorEsperado != null
+      ? pendente.valorEsperado : null
     const decisao = tipo === 'pix'
       ? decidirPagamento({
           pagamento: recurso, dadosCrianca, idAtualPix: ids.pixAtual,
-          vinculado, statusProcessado, agora,
+          vinculado, statusProcessado, valorEsperado, agora,
         })
       : decidirPreapproval({
           assinatura: recurso, dadosCrianca, idAtualPreapproval: ids.preapprovalAtual,
-          vinculado, statusProcessado, agora,
+          vinculado, statusProcessado, valorEsperado, agora,
         })
 
     if (decisao.acao === 'ignorar' && decisao.motivo === 'ja_processado') {
@@ -1864,7 +1951,10 @@ async function aplicarEventoMP({ tipo, recurso }) {
         if (campos[k] instanceof Date) campos[k] = admin.firestore.Timestamp.fromDate(campos[k])
       }
       campos.atualizadoEm = admin.firestore.FieldValue.serverTimestamp()
-      tx.set(criancaRef, campos, { merge: true })
+      // Espelha em todos os irmãos: um pagamento libera a família toda.
+      const refs = irmaosSnap && !irmaosSnap.empty
+        ? irmaosSnap.docs.map(d => d.ref) : [criancaRef]
+      for (const ref of refs) tx.set(ref, campos, { merge: true })
     }
 
     // ID atual mora no doc do responsável, nunca no da criança.
@@ -2034,6 +2124,8 @@ async function processarLoteAutoMissoes() {
     const diaSemana = _agora.getDay() // 1-5 = seg-sex
 
     if (diaSemana === 0 || diaSemana === 6) return
+    // Feriado nacional: criança descansa, nenhuma missão automática.
+    if (ehFeriadoNacionalISO(hoje)) return
 
     // Qual vaga de 20min é esta execucao (0 = 01h00, 1 = 01h20, ... 17 = 06h40)
     const vagaAtual = (_agora.getHours() - 1) * 3 + Math.floor(_agora.getMinutes() / 20)
@@ -2065,7 +2157,6 @@ async function processarLoteAutoMissoes() {
         const resp = respDoc.data()
         const paiId = respDoc.id
         const limiteDia = resp.limiteMissoes || 3
-        const serie = resp.serie || '6ano'
         // Bimestre automatico pelo calendario (SP): jan-abr 1o, mai-jul 2o, ago-set 3o, out-dez 4o
         const mesSP = Number(new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }).slice(5, 7))
         const bimestre = mesSP <= 4 ? '1bimestre' : mesSP <= 7 ? '2bimestre' : mesSP <= 9 ? '3bimestre' : '4bimestre'
@@ -2074,283 +2165,324 @@ async function processarLoteAutoMissoes() {
         const criancaSnap = await db.collection('criancas')
           .where('parentId', '==', paiId)
           .where('status', '==', 'ativo')
-          .limit(1)
           .get()
 
         if (criancaSnap.empty) continue
-        const crianca = criancaSnap.docs[0]
-        const criancaId = crianca.id
-        const criancaData = crianca.data()
+        // Plano família: missões automáticas para TODOS os filhos ativos.
+        for (const crianca of criancaSnap.docs) {
+          if (tetoGlobalEstourado) break
+          try {
+          const criancaId = crianca.id
+          const criancaData = crianca.data()
+          // Série de cada filho (irmãos podem estar em séries diferentes);
+          // resp.serie é o legado de quando era um filho só.
+          const serie = SERIES_PERMITIDAS.includes(criancaData.serie)
+            ? criancaData.serie : (resp.serie || '6ano')
 
-        // Mesma régua do resto do servidor: planoValido cobre cartão
-        // ativo, Pix dentro dos 30 dias e trial de 5 dias úteis.
-        // Pix reembolsado/expirado, cartão cancelado e trial vencido
-        // NÃO geram missão paga (antes o job tinha regra própria e
-        // gerava para Pix expirado com assinaturaAtiva residual).
-        if (!planoValido(criancaData, new Date(), { trialInicioResponsavel: await trialInicioDoResponsavel(paiId) })) {
-          console.log(`[auto] pulando ${refMascarada(criancaId)} — plano invalido/expirado`)
-          continue
-        }
-
-        // Respeita a pausa manual do responsavel (recurso "Pausar missoes")
-        if (criancaData.missoesPausadas) {
-          console.log(`[auto] pulando ${refMascarada(criancaId)} — missoes pausadas manualmente pelo responsavel`)
-          continue
-        }
-
-        // Ja pausado automaticamente por inatividade — so volta quando o responsavel reativar
-        if (criancaData.autoPausadaPorInatividade) {
-          console.log(`[auto] pulando ${refMascarada(criancaId)} — pausado por inatividade, aguardando reativacao manual`)
-          continue
-        }
-
-        // Pausa automatica: 3+ dias sem completar nenhuma missao
-        const ultimaFeitaSnap = await db.collection('missoes').doc(criancaId).collection('geradas')
-          .where('feita', '==', true)
-          .orderBy('feitaEm', 'desc')
-          .limit(1)
-          .get()
-
-        // Referencia = o mais recente entre ultima missao feita, retomada pelo responsavel e criacao.
-        // Sem a retomada, a crianca seria pausada de novo no dia seguinte sem receber nenhuma missao.
-        const datasRef = [
-          !ultimaFeitaSnap.empty ? ultimaFeitaSnap.docs[0].data().feitaEm?.toDate?.() : null,
-          criancaData.retomadaEm?.toDate?.() || null,
-          criancaData.criadoEm?.toDate?.() || null,
-        ].filter(Boolean)
-        const referenciaAtividade = datasRef.length
-          ? new Date(Math.max(...datasRef.map(d => d.getTime())))
-          : null
-
-        if (referenciaAtividade) {
-          // Conta so dias uteis completos entre a referencia e hoje (sabado e domingo nao contam)
-          const fmtSP = (d) => d.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
-          const cursorDia = new Date(fmtSP(referenciaAtividade) + 'T12:00:00Z')
-          const hojeDia = new Date(fmtSP(new Date()) + 'T12:00:00Z')
-          let diasSemAtividade = 0
-          cursorDia.setUTCDate(cursorDia.getUTCDate() + 1)
-          while (cursorDia < hojeDia) {
-            const ds = cursorDia.getUTCDay()
-            if (ds !== 0 && ds !== 6) diasSemAtividade++
-            cursorDia.setUTCDate(cursorDia.getUTCDate() + 1)
-          }
-          if (diasSemAtividade >= 3) {
-            await db.collection('criancas').doc(criancaId).set({
-              autoPausadaPorInatividade: true,
-              autoPausadaEm: admin.firestore.FieldValue.serverTimestamp(),
-            }, { merge: true })
-            console.log(`[auto] ${refMascarada(criancaId)} pausado automaticamente — ${diasSemAtividade} dias sem completar missao`)
+          // Mesma régua do resto do servidor: planoValido cobre cartão
+          // ativo, Pix dentro dos 30 dias e trial de 5 dias úteis.
+          // Pix reembolsado/expirado, cartão cancelado e trial vencido
+          // NÃO geram missão paga (antes o job tinha regra própria e
+          // gerava para Pix expirado com assinaturaAtiva residual).
+          if (!planoValido(criancaData, new Date(), { trialInicioResponsavel: await trialInicioDoResponsavel(paiId) })) {
+            console.log(`[auto] pulando ${refMascarada(criancaId)} — plano invalido/expirado`)
             continue
           }
-        }
 
-
-        // Conta missoes geradas hoje (subcolecao geradas/{criancaId})
-        const missoesHoje = await db.collection('missoes').doc(criancaId).collection('geradas')
-          .where('data', '==', hoje)
-          .get()
-
-        const qtdHoje = missoesHoje.size
-        if (qtdHoje >= limiteDia) {
-          console.log(`[auto] ${refMascarada(criancaId)} ja tem ${qtdHoje} missoes hoje`)
-          continue
-        }
-
-        // Vagas pelo teto de pendentes: nunca deixa acumular mais missoes nao
-        // concluidas do que a quantidade escolhida pelo responsavel
-        const pendentesSnap = await db.collection('missoes').doc(criancaId).collection('geradas')
-          .where('feita', '==', false)
-          .select()
-          .get()
-        const vagasPendentes = limiteDia - pendentesSnap.size
-        if (vagasPendentes <= 0) {
-          console.log(`[auto] ${refMascarada(criancaId)} ja tem ${pendentesSnap.size} missoes pendentes (limite ${limiteDia})`)
-          continue
-        }
-
-        const faltam = Math.min(limiteDia - qtdHoje, vagasPendentes)
-        const disciplinas = ['matematica', 'portugues', 'geografia', 'ciencias', 'historia']
-
-        // Busca titulos ja gerados (com a materia de cada um) para evitar repeticao
-        const titulosSnap = await db.collection('missoes').doc(criancaId).collection('geradas')
-          .orderBy('criadoEm', 'desc')
-          .limit(40)
-          .get()
-        const historicoTitulos = titulosSnap.docs.map(d => ({
-          titulo: d.data().titulo || '',
-          disciplina: d.data().disciplina || '',
-        })).filter(t => t.titulo)
-
-        // Estatisticas por materia para o equilibrio automatico
-        const todasSnap = await db.collection('missoes').doc(criancaId).collection('geradas')
-          .select('disciplina', 'feita', 'criadoEm', 'serie', 'bimestre')
-          .get()
-        const stats = {}
-        let ultimaDisciplina = null
-        let ultimaCriacao = 0
-        todasSnap.docs.forEach(d => {
-          const m = d.data()
-          if (!disciplinas.includes(m.disciplina)) return
-          const st = stats[m.disciplina] = stats[m.disciplina] || { feitas: 0, ultimaEm: 0, noBimestre: 0 }
-          const criado = m.criadoEm?.toMillis?.() || 0
-          if (m.feita) st.feitas++
-          if (m.serie === serie && m.bimestre === bimestre) st.noBimestre++
-          st.ultimaEm = Math.max(st.ultimaEm, criado)
-          if (criado > ultimaCriacao) { ultimaCriacao = criado; ultimaDisciplina = m.disciplina }
-        })
-
-        // Novas tentativas: antes, se a IA devolvesse uma missao cortada ou reprovada no
-        // controle de qualidade, aquela vaga do dia simplesmente se perdia (a familia so e
-        // atendida uma vez por noite). Agora tenta de novo, ate 3 tentativas extras, e a
-        // materia que falhou fica de fora nesta noite para nao repetir o mesmo erro.
-        let geradasAgora = 0
-        const falharamAgora = new Set()
-        const maxTentativas = faltam + 3
-        for (let tentativa = 0; geradasAgora < faltam && tentativa < maxTentativas; tentativa++) {
-          const disponiveis = disciplinas.filter(d => !falharamAgora.has(d))
-          const disciplina = escolherDisciplinaEquilibrada(disponiveis.length ? disponiveis : disciplinas, stats, ultimaDisciplina)
-          const tema = CURRICULO[disciplina]?.[serie]?.[bimestre] || disciplina
-          // Teto global diário de IA (compartilhado com gerarMissao):
-          // estourou, para o lote — não adianta tentar as próximas.
-          if ((await tentarConsumirTetoGlobal('iaMissoes', TETO_IA_MISSOES_DIA)) === false) {
-            console.warn('[auto] teto global diario de IA atingido — encerrando lote')
-            tetoGlobalEstourado = true
-            break
+          // Respeita a pausa manual do responsavel (recurso "Pausar missoes")
+          if (criancaData.missoesPausadas) {
+            console.log(`[auto] pulando ${refMascarada(criancaId)} — missoes pausadas manualmente pelo responsavel`)
+            continue
           }
-          try {
-            // Gera missao via Anthropic com prompt completo
-            const anthropic = new Anthropic({ apiKey: ANTHROPIC_KEY.value() })
-            const curriculoTema = CURRICULO[disciplina]?.[serie]?.[bimestre] || tema
-            const foco = topicoDaVez(curriculoTema, stats[disciplina]?.noBimestre || 0)
-            // Anti-repeticao especifica da MESMA materia (nao mistura com outras disciplinas)
-            const titulosMesmaMateria = historicoTitulos
-              .filter(t => t.disciplina === disciplina)
-              .slice(0, 8)
-              .map(t => t.titulo)
-            const antiRep = titulosMesmaMateria.length > 0
-              ? '\nTITULOS JA GERADOS PARA ESSA MATERIA — NAO REPITA: ' + titulosMesmaMateria.join(', ') + '. Crie um angulo diferente.'
-              : ''
-            const prompt = `Voce e um especialista em educacao basica brasileira.
-Crie uma missao educacional gamificada para o EduPlay.
 
-DADOS:
-- Disciplina: ${NOMES.disciplina[disciplina] || disciplina}
-- Serie: ${NOMES.serie[serie] || serie}
-- Bimestre: ${NOMES.bimestre[bimestre] || bimestre}
-- Curriculo: ${curriculoTema}${foco ? `\n- Foco desta missao (siga a ordem do bimestre, sem pular conteudo): ${foco}` : ''}${antiRep}
+          // Ja pausado automaticamente por inatividade — so volta quando o responsavel reativar
+          if (criancaData.autoPausadaPorInatividade) {
+            console.log(`[auto] pulando ${refMascarada(criancaId)} — pausado por inatividade, aguardando reativacao manual`)
+            continue
+          }
 
-Faixa etaria: 11-14 anos (6o ao 9o ano). Ajuste vocabulario e profundidade a serie indicada: 6o ano = frases curtas e exemplos do cotidiano; 9o ano = mais abstracao e conexoes entre conceitos. Tom: investigativo, desafiador, NAO infantilizado.
-A crianca e um "Agente Pesquisador" que investiga misterios.
+          // Pausa automatica: 3+ dias sem completar nenhuma missao
+          const ultimaFeitaSnap = await db.collection('missoes').doc(criancaId).collection('geradas')
+            .where('feita', '==', true)
+            .orderBy('feitaEm', 'desc')
+            .limit(1)
+            .get()
 
-Gere EXATAMENTE este JSON, sem texto adicional, sem markdown:
-{
-  "titulo": "titulo investigativo max 50 chars",
-  "subtitulo": "subtitulo curto max 60 chars",
-  "perguntaCentral": "pergunta intrigante max 100 chars",
-  "icone": "emoji unico",
-  "xp": numero entre 80 e 200,
-  "video": {
-    "titulo": "titulo do podcast estilo investigacao max 60 chars",
-    "duracao": "X min"
-  },
-  "atividades": {
-    "quiz": [
-      {
-        "pergunta": "pergunta clara e contextualizada",
-        "explicacao": "PRIMEIRO resolva: explicacao de 1-2 frases (em conta de matematica mostre o calculo)",
-        "respostaCorreta": "texto EXATO da resposta certa, conforme a explicacao",
-        "opcoes": ["repita o texto exato de respostaCorreta", "erro plausivel 1", "erro plausivel 2", "erro plausivel 3"],
-        "correta": 0
-      },
-      {
-        "pergunta": "segunda pergunta nivel medio",
-        "explicacao": "explicacao com dado curioso (resolva antes de escolher a resposta)",
-        "respostaCorreta": "texto exato da resposta certa",
-        "opcoes": ["repita o texto exato de respostaCorreta", "erro plausivel 1", "erro plausivel 2", "erro plausivel 3"],
-        "correta": 0
-      },
-      {
-        "pergunta": "terceira pergunta conexao com realidade",
-        "explicacao": "explicacao que amplia visao (resolva antes de escolher a resposta)",
-        "respostaCorreta": "texto exato da resposta certa",
-        "opcoes": ["repita o texto exato de respostaCorreta", "erro plausivel 1", "erro plausivel 2", "erro plausivel 3"],
-        "correta": 0
-      }
-    ],
-    "forca": {
-      "palavra": "UMA_PALAVRA_REAL_MAIUSCULO_SEM_ACENTO_SEM_ESPACO",
-      "palavraAcentuada": "A MESMA PALAVRA em maiusculas COM acentos e cedilha corretos (ex.: TRANSPIRAÇÃO)",
-      "dicas": ["1a dica: pista concreta e especifica sobre o significado, sem citar a palavra max 70 chars", "2a dica: descricao concreta ou exemplo do dia a dia em linguagem simples max 80 chars", "3a dica: quase entrega, como definicao curta max 80 chars"]
-    }
-  },
-  "resumo": "explicacao em 3 blocos curtos separados por \\n\\n (um conceito por bloco, cada um com um exemplo; 6 a 8 frases simples e curtas no total, de 90 a 130 palavras no resumo inteiro) que CONTEXTUALIZA (onde aparece na vida do aluno), ENSINA como se faz com um exemplo resolvido passo a passo e RESPONDE diretamente a perguntaCentral e traz o que o aluno precisa saber para acertar o quiz (definicoes, formulas, fatos usados nas perguntas)",
-  "topicos": ["Nome do conceito: explicacao em uma frase simples", "Nome do conceito 2: explicacao em uma frase simples", "Nome do conceito 3: explicacao em uma frase simples", "Nome do conceito 4: explicacao em uma frase simples", "ate 5 topicos no total, SO com conceitos que as atividades cobram"],
-  "roteiroPodcast": "roteiro em 3 paragrafos separados por \\n\\n, cada um com 3 ou 4 frases curtas, de 150 a 200 palavras no total (cerca de 1 minuto e meio de audio). Paragrafo 1: situacao intrigante do dia a dia. Paragrafo 2: o conceito com o exemplo. Paragrafo 3: uma curiosidade real e o fecho. Linguagem investigativa e falada. Ultima frase: Missao registrada, Agente!"
-}
+          // Referencia = o mais recente entre ultima missao feita, retomada pelo responsavel e criacao.
+          // Sem a retomada, a crianca seria pausada de novo no dia seguinte sem receber nenhuma missao.
+          const datasRef = [
+            !ultimaFeitaSnap.empty ? ultimaFeitaSnap.docs[0].data().feitaEm?.toDate?.() : null,
+            criancaData.retomadaEm?.toDate?.() || null,
+            criancaData.criadoEm?.toDate?.() || null,
+          ].filter(Boolean)
+          const referenciaAtividade = datasRef.length
+            ? new Date(Math.max(...datasRef.map(d => d.getTime())))
+            : null
 
-REGRAS: quiz com 4 opcoes. Escreva a explicacao ANTES (resolvendo passo a passo), depois respostaCorreta coerente com ela. A opcao 0 e SEMPRE a resposta correta (igual a respostaCorreta) e correta e SEMPRE 0; as opcoes 1, 2 e 3 sao erros plausiveis, todos diferentes entre si e da correta (o app embaralha depois). Perguntas com resposta verificavel sobre fatos reais — nunca invente datas, nomes ou dados sem certeza absoluta. A explicacao nunca pode apontar para uma opcao diferente da correta. Nunca crie perguntas ambiguas onde mais de uma opcao poderia estar certa: as opcoes erradas devem ser claramente erradas para quem estudou, e nunca use como erro um valor que tambem poderia estar certo conforme a interpretacao (ex.: o mesmo numero com sinal diferente quando o contexto admite os dois); se o contexto admitir duas leituras, reescreva a pergunta escrevendo a condicao que decide (ex.: simetria DE EIXO VERTICAL, pois D, C e B tem simetria de eixo horizontal). Tudo que o quiz pergunta precisa estar explicado no resumo, nos topicos ou no roteiro — nao cobre o que o aluno nao leu. Opcoes erradas NUNCA podem ser formas equivalentes da resposta certa (6 : 5 e 36 : 30 sao a mesma razao; 1/2, 0,5 e 50% sao o mesmo valor). As 4 opcoes devem ter tamanho e estilo parecidos (diferenca de ate ~30% no tamanho do texto); a resposta certa NAO pode ser a mais longa nem a mais detalhada — de as erradas o mesmo nivel de detalhe. Perguntas de porcentagem (lucro, desconto, aumento) devem dizer na propria pergunta sobre qual base calcular (ex.: "em relacao ao custo"). O resumo e o roteiro devem ensinar a MESMA definicao que o quiz cobra. NUNCA escreva a data de hoje, o ano atual ou frases como "hoje e dia" em nenhum campo; so cite datas que sejam fatos historicos do curriculo (ex.: 1822). O titulo deve dizer o tema em palavras que o aluno da serie conhece (metafora so se o tema continuar evidente). Temas sensiveis (guerras, Holocausto, ditadura, escravidao, sexualidade, saude): trate com respeito, sem detalhes graficos, com linguagem adequada a idade e foco em compreender. Forca: palavra e UMA unica palavra real do dicionario (nunca duas palavras coladas como NUMEROSINTEIROS), com no maximo ${LIMITE_FORCA_PROMPT[serie] || 12} letras, comum ao vocabulario da serie; letras A-Z sem acentos sem espacos; palavraAcentuada e a mesma palavra com a grafia correta em portugues. dicas e array com 3 strings progressivas, em linguagem que o aluno da serie entende sem consultar nada, sem usar a propria palavra (nem parte dela) e sem metaforas; a 1a dica deve ser concreta e especifica (nunca vaga como "conceito importante da materia"). O roteiroPodcast deve ter 3 paragrafos separados por linha em branco (\\n\\n), cada um com 3 ou 4 frases curtas, de 150 a 200 palavras no total, ensinando o conceito central com o exemplo — nao pare na introducao e nao passe de 200 palavras. O resumo e o roteiro devem ser enxutos: frases de no maximo 15 palavras, sem enrolacao e sem repetir a mesma ideia com outras palavras. Responda APENAS JSON puro sem markdown.`
-            
-            const msg = await anthropic.messages.create({
-              model: 'claude-haiku-4-5-20251001',
-              max_tokens: 12000,
-              temperature: 0.5,
-              messages: [{ role: 'user', content: prompt + blocoExtras(escolherTipoExtra(disciplina)) }]
-            })
+          if (referenciaAtividade) {
+            // Conta so dias uteis completos entre a referencia e hoje (sabado e domingo nao contam)
+            const fmtSP = (d) => d.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
+            const cursorDia = new Date(fmtSP(referenciaAtividade) + 'T12:00:00Z')
+            const hojeDia = new Date(fmtSP(new Date()) + 'T12:00:00Z')
+            let diasSemAtividade = 0
+            cursorDia.setUTCDate(cursorDia.getUTCDate() + 1)
+            while (cursorDia < hojeDia) {
+              const ds = cursorDia.getUTCDay()
+              if (ds !== 0 && ds !== 6) diasSemAtividade++
+              cursorDia.setUTCDate(cursorDia.getUTCDate() + 1)
+            }
+            if (diasSemAtividade >= 3) {
+              await db.collection('criancas').doc(criancaId).set({
+                autoPausadaPorInatividade: true,
+                autoPausadaEm: admin.firestore.FieldValue.serverTimestamp(),
+              }, { merge: true })
+              console.log(`[auto] ${refMascarada(criancaId)} pausado automaticamente — ${diasSemAtividade} dias sem completar missao`)
+              continue
+            }
+          }
 
-            let missao
+
+          // Conta missoes geradas hoje (subcolecao geradas/{criancaId})
+          const missoesHoje = await db.collection('missoes').doc(criancaId).collection('geradas')
+            .where('data', '==', hoje)
+            .get()
+
+          const qtdHoje = missoesHoje.size
+          if (qtdHoje >= limiteDia) {
+            console.log(`[auto] ${refMascarada(criancaId)} ja tem ${qtdHoje} missoes hoje`)
+            continue
+          }
+
+          // Vagas pelo teto de pendentes: nunca deixa acumular mais missoes nao
+          // concluidas do que a quantidade escolhida pelo responsavel
+          const pendentesSnap = await db.collection('missoes').doc(criancaId).collection('geradas')
+            .where('feita', '==', false)
+            .select()
+            .get()
+          const vagasPendentes = limiteDia - pendentesSnap.size
+          if (vagasPendentes <= 0) {
+            console.log(`[auto] ${refMascarada(criancaId)} ja tem ${pendentesSnap.size} missoes pendentes (limite ${limiteDia})`)
+            continue
+          }
+
+          let faltam = Math.min(limiteDia - qtdHoje, vagasPendentes)
+          const disciplinas = ['matematica', 'portugues', 'geografia', 'ciencias', 'historia']
+
+          // Revisão entra como PRIMEIRA missão do dia: sexta = pontos
+          // fracos da semana (dentro do limite do dia); segunda (ou
+          // primeiro dia letivo) = revisão do diagnóstico aceita pelo
+          // pai, SOMANDO uma missão extra (aumenta o tempo de uso).
+          // Uma por dia, sem repetir entre vagas.
+          let revisaoAuto = null
+          const jaTemRevisaoHoje = missoesHoje.docs.some(d =>
+            ['revisao-sexta', 'revisao-diagnostico'].includes(d.data().tipoMissao))
+          if (!jaTemRevisaoHoje && diaSemana === 5) {
+            const pf = await pontoFracoDaSemana(criancaId)
+            revisaoAuto = { tipo: 'revisao-sexta', disciplina: pf.disciplina, tema: temaRevisao(pf) }
+          } else if (!jaTemRevisaoHoje &&
+              criancaData.revisaoAgendada?.status === 'agendada' &&
+              String(criancaData.revisaoAgendada.dataPrevista || '') <= hoje) {
+            const ag = criancaData.revisaoAgendada
+            const disciplinaAg = (ag.disciplinas || [])[0] || 'matematica'
+            revisaoAuto = {
+              tipo: 'revisao-diagnostico', disciplina: disciplinaAg,
+              tema: temaRevisao({ disciplina: disciplinaAg, topicos: ag.topicos || [], geral: false }),
+            }
+            faltam += 1 // extra além do limite do dia, a pedido do pai
+          }
+
+          // Busca titulos ja gerados (com a materia de cada um) para evitar repeticao
+          const titulosSnap = await db.collection('missoes').doc(criancaId).collection('geradas')
+            .orderBy('criadoEm', 'desc')
+            .limit(40)
+            .get()
+          const historicoTitulos = titulosSnap.docs.map(d => ({
+            titulo: d.data().titulo || '',
+            disciplina: d.data().disciplina || '',
+          })).filter(t => t.titulo)
+
+          // Estatisticas por materia para o equilibrio automatico
+          const todasSnap = await db.collection('missoes').doc(criancaId).collection('geradas')
+            .select('disciplina', 'feita', 'criadoEm', 'serie', 'bimestre')
+            .get()
+          const stats = {}
+          let ultimaDisciplina = null
+          let ultimaCriacao = 0
+          todasSnap.docs.forEach(d => {
+            const m = d.data()
+            if (!disciplinas.includes(m.disciplina)) return
+            const st = stats[m.disciplina] = stats[m.disciplina] || { feitas: 0, ultimaEm: 0, noBimestre: 0 }
+            const criado = m.criadoEm?.toMillis?.() || 0
+            if (m.feita) st.feitas++
+            if (m.serie === serie && m.bimestre === bimestre) st.noBimestre++
+            st.ultimaEm = Math.max(st.ultimaEm, criado)
+            if (criado > ultimaCriacao) { ultimaCriacao = criado; ultimaDisciplina = m.disciplina }
+          })
+
+          // Novas tentativas: antes, se a IA devolvesse uma missao cortada ou reprovada no
+          // controle de qualidade, aquela vaga do dia simplesmente se perdia (a familia so e
+          // atendida uma vez por noite). Agora tenta de novo, ate 3 tentativas extras, e a
+          // materia que falhou fica de fora nesta noite para nao repetir o mesmo erro.
+          let geradasAgora = 0
+          const falharamAgora = new Set()
+          const maxTentativas = faltam + 3
+          for (let tentativa = 0; geradasAgora < faltam && tentativa < maxTentativas; tentativa++) {
+            const disponiveis = disciplinas.filter(d => !falharamAgora.has(d))
+            const ehRevisao = !!revisaoAuto && geradasAgora === 0 && !falharamAgora.has(revisaoAuto.disciplina)
+            const disciplina = ehRevisao
+              ? revisaoAuto.disciplina
+              : escolherDisciplinaEquilibrada(disponiveis.length ? disponiveis : disciplinas, stats, ultimaDisciplina)
+            const tema = ehRevisao ? revisaoAuto.tema : (CURRICULO[disciplina]?.[serie]?.[bimestre] || disciplina)
+            // Teto global diário de IA (compartilhado com gerarMissao):
+            // estourou, para o lote — não adianta tentar as próximas.
+            if ((await tentarConsumirTetoGlobal('iaMissoes', TETO_IA_MISSOES_DIA)) === false) {
+              console.warn('[auto] teto global diario de IA atingido — encerrando lote')
+              tetoGlobalEstourado = true
+              break
+            }
             try {
-              const texto = msg.content[0].text
-              const json = texto.substring(texto.indexOf('{'), texto.lastIndexOf('}') + 1)
-              missao = JSON.parse(json)
-            } catch {
-              console.warn(`[auto] parse falhou para ${disciplina} (${refMascarada(criancaId)}) — stop_reason: ${msg.stop_reason}${msg.stop_reason === 'max_tokens' ? ' (resposta cortada no limite de tokens)' : ''}`)
-              falharamAgora.add(disciplina)
-              continue
-            }
+              // Gera missao via Anthropic com prompt completo
+              const anthropic = new Anthropic({ apiKey: ANTHROPIC_KEY.value() })
+              const curriculoTema = CURRICULO[disciplina]?.[serie]?.[bimestre] || tema
+              const foco = ehRevisao ? tema : topicoDaVez(curriculoTema, stats[disciplina]?.noBimestre || 0)
+              // Anti-repeticao especifica da MESMA materia (nao mistura com outras disciplinas)
+              const titulosMesmaMateria = historicoTitulos
+                .filter(t => t.disciplina === disciplina)
+                .slice(0, 8)
+                .map(t => t.titulo)
+              const antiRep = titulosMesmaMateria.length > 0
+                ? '\nTITULOS JA GERADOS PARA ESSA MATERIA — NAO REPITA: ' + titulosMesmaMateria.join(', ') + '. Crie um angulo diferente.'
+                : ''
+              const prompt = `Voce e um especialista em educacao basica brasileira.
+  Crie uma missao educacional gamificada para o EduPlay.
 
-            // Validacao de conteudo — garante que a missao gerada faz sentido
-            // antes de mostrar pra crianca (quiz, forca, textos de leitura)
-            const problema = problemaDaMissao(missao, serie)
-            if (problema) {
-              console.warn(`[auto] missao invalida gerada para ${disciplina} (${refMascarada(criancaId)}) — descartada: ${problema}`)
-              falharamAgora.add(disciplina)
-              continue
-            }
-            limparExtras(missao, 'auto')
-            await revisarMissaoIA(anthropic, missao, 'auto')
+  DADOS:
+  - Disciplina: ${NOMES.disciplina[disciplina] || disciplina}
+  - Serie: ${NOMES.serie[serie] || serie}
+  - Bimestre: ${NOMES.bimestre[bimestre] || bimestre}
+  - Curriculo: ${curriculoTema}${foco ? `\n- Foco desta missao (siga a ordem do bimestre, sem pular conteudo): ${foco}` : ''}${antiRep}
 
-            const missaoRef = await db.collection('missoes').doc(criancaId).collection('geradas').add({
-              disciplina,
-              serie,
-              bimestre,
-              titulo: missao.titulo || 'Missão do Dia',
-              perguntaCentral: missao.perguntaCentral || '',
-              resumo: missao.resumo || '',
-              topicos: missao.topicos || [],
-              roteiroPodcast: missao.roteiroPodcast || '',
-              video: missao.video || {},
-              atividades: missao.atividades || {},
-              ...(missao.revisaoPendente ? { revisaoPendente: missao.revisaoPendente } : {}),
-              feita: false,
-              autoGerada: true,
-              data: hoje,
-              criadoEm: admin.firestore.FieldValue.serverTimestamp()
-            })
-            if (missao.revisaoPendente) {
-              await registrarNaFilaRevisao(montarItemFila({
-                codigoAcesso: criancaId, missaoId: missaoRef.id,
-                criancaNome: criancaData.nome || '', serie, disciplina, bimestre,
-                origem: 'automatica', missao,
-              }))
+  Faixa etaria: 11-14 anos (6o ao 9o ano). Ajuste vocabulario e profundidade a serie indicada: 6o ano = frases curtas e exemplos do cotidiano; 9o ano = mais abstracao e conexoes entre conceitos. Tom: investigativo, desafiador, NAO infantilizado.
+  A crianca e um "Agente Pesquisador" que investiga misterios.
+
+  Gere EXATAMENTE este JSON, sem texto adicional, sem markdown:
+  {
+    "titulo": "titulo investigativo max 50 chars",
+    "subtitulo": "subtitulo curto max 60 chars",
+    "perguntaCentral": "pergunta intrigante max 100 chars",
+    "icone": "emoji unico",
+    "xp": numero entre 80 e 200,
+    "video": {
+      "titulo": "titulo do podcast estilo investigacao max 60 chars",
+      "duracao": "X min"
+    },
+    "atividades": {
+      "quiz": [
+        {
+          "pergunta": "pergunta clara e contextualizada",
+          "explicacao": "PRIMEIRO resolva: explicacao de 1-2 frases (em conta de matematica mostre o calculo)",
+          "respostaCorreta": "texto EXATO da resposta certa, conforme a explicacao",
+          "opcoes": ["repita o texto exato de respostaCorreta", "erro plausivel 1", "erro plausivel 2", "erro plausivel 3"],
+          "correta": 0
+        },
+        {
+          "pergunta": "segunda pergunta nivel medio",
+          "explicacao": "explicacao com dado curioso (resolva antes de escolher a resposta)",
+          "respostaCorreta": "texto exato da resposta certa",
+          "opcoes": ["repita o texto exato de respostaCorreta", "erro plausivel 1", "erro plausivel 2", "erro plausivel 3"],
+          "correta": 0
+        },
+        {
+          "pergunta": "terceira pergunta conexao com realidade",
+          "explicacao": "explicacao que amplia visao (resolva antes de escolher a resposta)",
+          "respostaCorreta": "texto exato da resposta certa",
+          "opcoes": ["repita o texto exato de respostaCorreta", "erro plausivel 1", "erro plausivel 2", "erro plausivel 3"],
+          "correta": 0
+        }
+      ],
+      "forca": {
+        "palavra": "UMA_PALAVRA_REAL_MAIUSCULO_SEM_ACENTO_SEM_ESPACO",
+        "palavraAcentuada": "A MESMA PALAVRA em maiusculas COM acentos e cedilha corretos (ex.: TRANSPIRAÇÃO)",
+        "dicas": ["1a dica: pista concreta e especifica sobre o significado, sem citar a palavra max 70 chars", "2a dica: descricao concreta ou exemplo do dia a dia em linguagem simples max 80 chars", "3a dica: quase entrega, como definicao curta max 80 chars"]
+      }
+    },
+    "resumo": "explicacao em 3 blocos curtos separados por \\n\\n (um conceito por bloco, cada um com um exemplo; 6 a 8 frases simples e curtas no total, de 90 a 130 palavras no resumo inteiro) que CONTEXTUALIZA (onde aparece na vida do aluno), ENSINA como se faz com um exemplo resolvido passo a passo e RESPONDE diretamente a perguntaCentral e traz o que o aluno precisa saber para acertar o quiz (definicoes, formulas, fatos usados nas perguntas)",
+    "topicos": ["Nome do conceito: explicacao em uma frase simples", "Nome do conceito 2: explicacao em uma frase simples", "Nome do conceito 3: explicacao em uma frase simples", "Nome do conceito 4: explicacao em uma frase simples", "ate 5 topicos no total, SO com conceitos que as atividades cobram"],
+    "roteiroPodcast": "roteiro em 3 paragrafos separados por \\n\\n, cada um com 3 ou 4 frases curtas, de 150 a 200 palavras no total (cerca de 1 minuto e meio de audio). Paragrafo 1: situacao intrigante do dia a dia. Paragrafo 2: o conceito com o exemplo. Paragrafo 3: uma curiosidade real e o fecho. Linguagem investigativa e falada. Ultima frase: Missao registrada, Agente!"
+  }
+
+  REGRAS: quiz com 4 opcoes. Escreva a explicacao ANTES (resolvendo passo a passo), depois respostaCorreta coerente com ela. A opcao 0 e SEMPRE a resposta correta (igual a respostaCorreta) e correta e SEMPRE 0; as opcoes 1, 2 e 3 sao erros plausiveis, todos diferentes entre si e da correta (o app embaralha depois). Perguntas com resposta verificavel sobre fatos reais — nunca invente datas, nomes ou dados sem certeza absoluta. A explicacao nunca pode apontar para uma opcao diferente da correta. Nunca crie perguntas ambiguas onde mais de uma opcao poderia estar certa: as opcoes erradas devem ser claramente erradas para quem estudou, e nunca use como erro um valor que tambem poderia estar certo conforme a interpretacao (ex.: o mesmo numero com sinal diferente quando o contexto admite os dois); se o contexto admitir duas leituras, reescreva a pergunta escrevendo a condicao que decide (ex.: simetria DE EIXO VERTICAL, pois D, C e B tem simetria de eixo horizontal). Tudo que o quiz pergunta precisa estar explicado no resumo, nos topicos ou no roteiro — nao cobre o que o aluno nao leu. Opcoes erradas NUNCA podem ser formas equivalentes da resposta certa (6 : 5 e 36 : 30 sao a mesma razao; 1/2, 0,5 e 50% sao o mesmo valor). As 4 opcoes devem ter tamanho e estilo parecidos (diferenca de ate ~30% no tamanho do texto); a resposta certa NAO pode ser a mais longa nem a mais detalhada — de as erradas o mesmo nivel de detalhe. Perguntas de porcentagem (lucro, desconto, aumento) devem dizer na propria pergunta sobre qual base calcular (ex.: "em relacao ao custo"). O resumo e o roteiro devem ensinar a MESMA definicao que o quiz cobra. NUNCA escreva a data de hoje, o ano atual ou frases como "hoje e dia" em nenhum campo; so cite datas que sejam fatos historicos do curriculo (ex.: 1822). O titulo deve dizer o tema em palavras que o aluno da serie conhece (metafora so se o tema continuar evidente). Temas sensiveis (guerras, Holocausto, ditadura, escravidao, sexualidade, saude): trate com respeito, sem detalhes graficos, com linguagem adequada a idade e foco em compreender. Forca: palavra e UMA unica palavra real do dicionario (nunca duas palavras coladas como NUMEROSINTEIROS), com no maximo ${LIMITE_FORCA_PROMPT[serie] || 12} letras, comum ao vocabulario da serie; letras A-Z sem acentos sem espacos; palavraAcentuada e a mesma palavra com a grafia correta em portugues. dicas e array com 3 strings progressivas, em linguagem que o aluno da serie entende sem consultar nada, sem usar a propria palavra (nem parte dela) e sem metaforas; a 1a dica deve ser concreta e especifica (nunca vaga como "conceito importante da materia"). O roteiroPodcast deve ter 3 paragrafos separados por linha em branco (\\n\\n), cada um com 3 ou 4 frases curtas, de 150 a 200 palavras no total, ensinando o conceito central com o exemplo — nao pare na introducao e nao passe de 200 palavras. O resumo e o roteiro devem ser enxutos: frases de no maximo 15 palavras, sem enrolacao e sem repetir a mesma ideia com outras palavras. Responda APENAS JSON puro sem markdown.`
+            
+              const msg = await anthropic.messages.create({
+                model: 'claude-haiku-4-5-20251001',
+                max_tokens: 12000,
+                temperature: 0.5,
+                messages: [{ role: 'user', content: prompt + blocoExtras(escolherTipoExtra(disciplina)) }]
+              })
+
+              let missao
+              try {
+                const texto = msg.content[0].text
+                const json = texto.substring(texto.indexOf('{'), texto.lastIndexOf('}') + 1)
+                missao = JSON.parse(json)
+              } catch {
+                console.warn(`[auto] parse falhou para ${disciplina} (${refMascarada(criancaId)}) — stop_reason: ${msg.stop_reason}${msg.stop_reason === 'max_tokens' ? ' (resposta cortada no limite de tokens)' : ''}`)
+                falharamAgora.add(disciplina)
+                continue
+              }
+
+              // Validacao de conteudo — garante que a missao gerada faz sentido
+              // antes de mostrar pra crianca (quiz, forca, textos de leitura)
+              const problema = problemaDaMissao(missao, serie)
+              if (problema) {
+                console.warn(`[auto] missao invalida gerada para ${disciplina} (${refMascarada(criancaId)}) — descartada: ${problema}`)
+                falharamAgora.add(disciplina)
+                continue
+              }
+              limparExtras(missao, 'auto')
+              await revisarMissaoIA(anthropic, missao, 'auto')
+
+              const missaoRef = await db.collection('missoes').doc(criancaId).collection('geradas').add({
+                disciplina,
+                serie,
+                bimestre,
+                titulo: missao.titulo || 'Missão do Dia',
+                perguntaCentral: missao.perguntaCentral || '',
+                resumo: missao.resumo || '',
+                topicos: missao.topicos || [],
+                roteiroPodcast: missao.roteiroPodcast || '',
+                video: missao.video || {},
+                atividades: missao.atividades || {},
+                ...(missao.revisaoPendente ? { revisaoPendente: missao.revisaoPendente } : {}),
+                feita: false,
+                autoGerada: true,
+                data: hoje,
+                criadoEm: admin.firestore.FieldValue.serverTimestamp()
+              })
+              if (missao.revisaoPendente) {
+                await registrarNaFilaRevisao(montarItemFila({
+                  codigoAcesso: criancaId, missaoId: missaoRef.id,
+                  criancaNome: criancaData.nome || '', serie, disciplina, bimestre,
+                  origem: 'automatica', missao,
+                }))
+              }
+              if (ehRevisao && revisaoAuto.tipo === 'revisao-diagnostico') {
+              await db.collection('criancas').doc(criancaId).set({
+                revisaoAgendada: { ...criancaData.revisaoAgendada, status: 'gerada', geradaEm: admin.firestore.FieldValue.serverTimestamp() },
+              }, { merge: true })
             }
             historicoTitulos.unshift({ titulo: missao.titulo, disciplina })
-            stats[disciplina] = { ...(stats[disciplina] || { feitas: 0 }), ultimaEm: Date.now(), noBimestre: (stats[disciplina]?.noBimestre || 0) + 1 }
-            ultimaDisciplina = disciplina
-            geradasAgora++
-            console.log(`[auto] missao gerada: ${disciplina} para ${refMascarada(criancaId)} (${geradasAgora}/${faltam}, tentativa ${tentativa + 1})`)
+              stats[disciplina] = { ...(stats[disciplina] || { feitas: 0 }), ultimaEm: Date.now(), noBimestre: (stats[disciplina]?.noBimestre || 0) + 1 }
+              ultimaDisciplina = disciplina
+              geradasAgora++
+              console.log(`[auto] missao gerada: ${disciplina} para ${refMascarada(criancaId)} (${geradasAgora}/${faltam}, tentativa ${tentativa + 1})`)
+            } catch (err) {
+              console.error(`[auto] erro gerando ${disciplina}:`, String(err.message || '').split(criancaId).join(refMascarada(criancaId)))
+              falharamAgora.add(disciplina)
+            }
+          }
           } catch (err) {
-            console.error(`[auto] erro gerando ${disciplina}:`, String(err.message || '').split(criancaId).join(refMascarada(criancaId)))
-            falharamAgora.add(disciplina)
+            console.error('[auto] erro na crianca', refMascarada(crianca.id), err.message)
           }
         }
       } catch (err) {
@@ -2817,5 +2949,225 @@ exports.verificarPinParental = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, regio
     // Legado ainda não migrado: o aparelho confere localmente; aqui não
     // confirmamos nada para não virar oráculo do hash antigo.
     return { ok: false, legado: !!dados.pinParentalHash }
+  }
+)
+
+// ═══════════════════════════════════════════════════════════════════════
+// Diagnóstico opcional (escolha do pai): avaliação curta por série e
+// bimestre, 2 perguntas de cada disciplina. O pai pede no painel, a
+// criança faz na home, o relatório (no máximo duas frases) volta para
+// o painel e, se o pai aceitar, a revisão entra na segunda junto das
+// missões. Gabarito só no servidor (coleção diagnosticos, negada ao
+// cliente); no documento da criança vai só status + relatório.
+// Custo: uma chamada de IA por diagnóstico (teto de saída pequeno),
+// com os mesmos tetos/rate limits das outras funções de IA.
+// ═══════════════════════════════════════════════════════════════════════
+const bimestreAtualServidor = () => {
+  const mes = Number(hojeISO_SP().slice(5, 7))
+  return mes <= 4 ? '1bimestre' : mes <= 7 ? '2bimestre' : mes <= 9 ? '3bimestre' : '4bimestre'
+}
+const diagnosticoRef = (codigoAcesso) =>
+  db.collection('diagnosticos').doc(hashCodigo(codigoAcesso.trim()))
+
+exports.solicitarDiagnostico = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
+    const { codigoAcesso } = request.data || {}
+    const crianca = await exigirCriancaDoResponsavel(request, codigoAcesso)
+    await consumirRateLimit('solicitarDiagnostico', request.auth.uid, 5)
+    const codigo = codigoAcesso.trim()
+    const atual = crianca.diagnostico
+    // Já pendente: não duplica o pedido nem gasta de novo.
+    if (atual?.status === 'pendente' || atual?.status === 'em_andamento') {
+      return { ok: true, status: atual.status, jaEstava: true }
+    }
+    const serie = SERIES_PERMITIDAS.includes(crianca.serie) ? crianca.serie : '6ano'
+    const bimestre = bimestreAtualServidor()
+    const batch = db.batch()
+    batch.set(db.collection('criancas').doc(codigo), {
+      diagnostico: {
+        status: 'pendente', serie, bimestre,
+        solicitadoEm: admin.firestore.FieldValue.serverTimestamp(),
+      },
+      atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true })
+    batch.set(diagnosticoRef(codigo), {
+      codigoAcesso: codigo, parentId: request.auth.uid,
+      status: 'pendente', serie, bimestre,
+      solicitadoEm: admin.firestore.FieldValue.serverTimestamp(),
+    })
+    await batch.commit()
+    return { ok: true, status: 'pendente' }
+  }
+)
+
+exports.gerarDiagnostico = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [ANTHROPIC_KEY], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 90 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
+    const { codigoAcesso } = request.data || {}
+    const crianca = await exigirCriancaComPlano(request, codigoAcesso)
+    const codigo = codigoAcesso.trim()
+    if (!['pendente', 'em_andamento'].includes(crianca.diagnostico?.status)) {
+      throw new HttpsError('failed-precondition', 'DIAGNOSTICO_NAO_SOLICITADO')
+    }
+    const ref = diagnosticoRef(codigo)
+    const snap = await ref.get()
+    const salvo = snap.exists ? snap.data() : null
+    // Já gerado e não concluído: devolve as mesmas perguntas, sem custo novo.
+    if (salvo?.status === 'em_andamento' && Array.isArray(salvo.perguntas) && salvo.perguntas.length) {
+      return {
+        ok: true,
+        perguntas: salvo.perguntas.map(q => ({
+          disciplina: q.disciplina, pergunta: q.pergunta, opcoes: q.opcoes,
+        })),
+      }
+    }
+    await consumirRateLimitCrianca('gerarDiagnostico', codigo, 3)
+    await consumirTetoGlobal('iaGeral', TETO_IA_GERAL_DIA)
+
+    const serie = SERIES_PERMITIDAS.includes(crianca.diagnostico.serie) ? crianca.diagnostico.serie : '6ano'
+    const bimestre = BIMESTRES_PERMITIDOS.includes(crianca.diagnostico.bimestre)
+      ? crianca.diagnostico.bimestre : bimestreAtualServidor()
+    const disciplinas = ['matematica', 'portugues', 'ciencias', 'historia', 'geografia']
+    const curriculos = disciplinas
+      .map(d => `- ${NOMES.disciplina[d]}: ${CURRICULO[d][serie][bimestre]}`)
+      .join('\n')
+    const prompt = `Você é um especialista em educação básica brasileira. Crie uma avaliação diagnóstica curta para um aluno do ${NOMES.serie[serie]}, ${NOMES.bimestre[bimestre]}, do Ensino Fundamental II.
+
+CURRÍCULO DO BIMESTRE:
+${curriculos}
+
+Gere EXATAMENTE 10 perguntas: 2 de cada disciplina (matematica, portugues, ciencias, historia, geografia), cobrindo habilidades diferentes dentro da disciplina, no nível da série e só com conteúdo até este bimestre. Sem texto de leitura: a pergunta se basta. Dificuldade média, sem pegadinha e sem pergunta de definição decorada.
+
+Responda APENAS este JSON, sem markdown:
+{"perguntas": [{"disciplina": "matematica", "pergunta": "...", "explicacao": "resolva primeiro, em 1 frase", "respostaCorreta": "texto exato da resposta certa", "opcoes": ["resposta certa", "erro plausível 1", "erro plausível 2", "erro plausível 3"], "correta": 0}, ...]}
+
+REGRAS: a opção 0 é SEMPRE a correta e igual a "respostaCorreta"; as erradas são erros plausíveis de quem entendeu pela metade, todas diferentes entre si e nunca equivalentes à certa (1/2, 0,5 e 50% são o mesmo valor); opções com tamanho parecido; nunca pergunta ambígua com duas respostas defensáveis.`
+
+    const client = new Anthropic({ apiKey: ANTHROPIC_KEY.value() })
+    let perguntas = null
+    for (let tentativa = 1; tentativa <= 2 && !perguntas; tentativa++) {
+      try {
+        const msg = await client.messages.create({
+          model: 'claude-haiku-4-5-20251001', max_tokens: 4000, temperature: 0.5,
+          messages: [{ role: 'user', content: prompt }],
+        })
+        const texto = msg.content?.[0]?.text || ''
+        const candidata = JSON.parse(texto.substring(texto.indexOf('{'), texto.lastIndexOf('}') + 1))
+        const lista = Array.isArray(candidata.perguntas) ? candidata.perguntas : []
+        const porDisciplina = disciplinas.map(d => lista.filter(q => q?.disciplina === d))
+        if (lista.length !== 10 || porDisciplina.some(qs => qs.length !== 2 || !validarQuiz(qs))) {
+          console.warn(`[diagnostico] perguntas descartadas (tentativa ${tentativa})`)
+          continue
+        }
+        perguntas = lista
+      } catch (err) {
+        console.error('[diagnostico] geração falhou:', err.message)
+      }
+    }
+    if (!perguntas) {
+      throw new HttpsError('internal', 'A avaliação não passou no controle de qualidade. Tente novamente.')
+    }
+    // Embaralha as opções no servidor; o gabarito fica só aqui.
+    const embaralhadas = perguntas.map(q => {
+      const ordem = q.opcoes.map((_, i) => i)
+      for (let i = ordem.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1))
+        ;[ordem[i], ordem[j]] = [ordem[j], ordem[i]]
+      }
+      return {
+        disciplina: q.disciplina,
+        pergunta: q.pergunta,
+        opcoes: ordem.map(i => q.opcoes[i]),
+        correta: ordem.indexOf(0),
+      }
+    })
+    const batch = db.batch()
+    batch.set(ref, {
+      status: 'em_andamento', perguntas: embaralhadas,
+      geradoEm: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true })
+    batch.set(db.collection('criancas').doc(codigo), {
+      diagnostico: { ...crianca.diagnostico, status: 'em_andamento' },
+    }, { merge: true })
+    await batch.commit()
+    return {
+      ok: true,
+      perguntas: embaralhadas.map(q => ({
+        disciplina: q.disciplina, pergunta: q.pergunta, opcoes: q.opcoes,
+      })),
+    }
+  }
+)
+
+exports.concluirDiagnostico = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
+    const { codigoAcesso, respostas } = request.data || {}
+    const crianca = await exigirCriancaComPlano(request, codigoAcesso)
+    const codigo = codigoAcesso.trim()
+    const ref = diagnosticoRef(codigo)
+    const snap = await ref.get()
+    const salvo = snap.exists ? snap.data() : null
+    if (!salvo || salvo.status !== 'em_andamento' || !Array.isArray(salvo.perguntas)) {
+      throw new HttpsError('failed-precondition', 'DIAGNOSTICO_NAO_EM_ANDAMENTO')
+    }
+    if (!Array.isArray(respostas) || respostas.length !== salvo.perguntas.length ||
+        !respostas.every(r => Number.isInteger(r) && r >= 0 && r <= 3)) {
+      throw new HttpsError('invalid-argument', 'Respostas inválidas.')
+    }
+    const porDisciplina = {}
+    salvo.perguntas.forEach((q, i) => {
+      const d = porDisciplina[q.disciplina] =
+        porDisciplina[q.disciplina] || { disciplina: q.disciplina, acertos: 0, total: 0 }
+      d.total++
+      if (respostas[i] === q.correta) d.acertos++
+    })
+    const resultados = Object.values(porDisciplina)
+    const { relatorio, fortes, dificuldades, revisaoSugerida } =
+      relatorioDiagnostico(crianca.nome, resultados)
+    const batch = db.batch()
+    batch.set(ref, {
+      status: 'concluido', resultados, relatorio,
+      concluidoEm: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true })
+    batch.set(db.collection('criancas').doc(codigo), {
+      diagnostico: {
+        status: 'concluido',
+        serie: crianca.diagnostico?.serie || null,
+        bimestre: crianca.diagnostico?.bimestre || null,
+        relatorio, fortes, dificuldades, revisaoSugerida, resultados,
+        concluidoEm: admin.firestore.FieldValue.serverTimestamp(),
+      },
+      atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true })
+    await batch.commit()
+    return { ok: true, relatorio, resultados, revisaoSugerida }
+  }
+)
+
+exports.aceitarRevisaoDiagnostico = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
+    const { codigoAcesso } = request.data || {}
+    const crianca = await exigirCriancaDoResponsavel(request, codigoAcesso)
+    await consumirRateLimit('aceitarRevisaoDiagnostico', request.auth.uid, 5)
+    const diag = crianca.diagnostico
+    if (diag?.status !== 'concluido' || diag.revisaoSugerida !== true) {
+      throw new HttpsError('failed-precondition', 'SEM_REVISAO_SUGERIDA')
+    }
+    const dataPrevista = proximaSegundaISO()
+    await db.collection('criancas').doc(codigoAcesso.trim()).set({
+      revisaoAgendada: {
+        status: 'agendada',
+        dataPrevista,
+        disciplinas: Array.isArray(diag.dificuldades) ? diag.dificuldades.slice(0, 3) : [],
+        topicos: [],
+        aceitaEm: admin.firestore.FieldValue.serverTimestamp(),
+      },
+      diagnostico: { ...diag, revisaoAceita: true, revisaoDataPrevista: dataPrevista },
+      atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true })
+    return { ok: true, dataPrevista }
   }
 )

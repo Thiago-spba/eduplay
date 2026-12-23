@@ -10,13 +10,14 @@ import {
 import { usePlayer } from "./hooks/usePlayer";
 import { useTimer } from "./hooks/useTimer";
 import { useParentLock } from "./hooks/useParentLock";
-import { ehFimDeSemanaSP } from "./utils/datas";
+import { estadoDescanso } from "./utils/datas";
 import { podeTerSessaoResponsavel } from "./utils/sessaoResponsavel";
 
 // ── Estáticos — carregam sempre no boot (sem Firebase) ──
 import LandingPage from "./pages/LandingPage";
 import LockScreen from "./components/LockScreen";
 import FooterEduPlay from "./components/FooterEduPlay";
+import DescansoCrianca from "./components/DescansoCrianca";
 
 // ── Lazy — carregam só quando a rota é acessada ──
 // Login e Código importam o Firebase: fora do boot, a landing de visitante
@@ -65,8 +66,8 @@ function PlanoExpirado({ navigate }) {
         <h1 style={{ color: "#E8F4F8", fontSize: "1.25rem", margin: "0 0 10px" }}>As missões estão pausadas</h1>
         <p style={{ color: "#A8C5C3", lineHeight: 1.55, margin: "0 0 18px", fontSize: "0.95rem" }}>
           O período gratuito de 5 dias úteis terminou. Para continuar com as
-          missões completas, o responsável pode assinar por R$ 20,00/mês —
-          ou R$ 180,00/ano — no painel dos pais.
+          missões completas, o responsável pode assinar o plano família (1 filho R$ 20,00/mês,
+          2 filhos R$ 35,00/mês, 3 filhos R$ 50,00/mês) no painel dos pais.
         </p>
         <button onClick={() => navigate("/login")} style={{ width: "100%", padding: 14, borderRadius: 14, border: "none", background: "linear-gradient(135deg,#00C896,#0099FF)", color: "#fff", fontWeight: 900, fontSize: "1rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", marginBottom: 10 }}>
           Sou o responsável — assinar →
@@ -135,7 +136,9 @@ export default function App() {
   // Na landing, uma dica barata (IndexedDB, sem baixar o Firebase) evita o
   // download para visitante deslogado; se a dica for inconclusiva, carrega
   // em idle para não prender a landing nem perder o redirecionamento.
-  const rotaExigeAuth = isRotaLogin || isRotaPais || isRotaAdmin;
+  const descanso = estadoDescanso();
+  const rotaExigeAuth = isRotaLogin || isRotaPais || isRotaAdmin ||
+    (!!playerName && descanso.bloqueado && !isRotaDemo && !isRotaAgente);
   const podeRedirecionarResponsavel =
     !playerName && !isRotaPublica && !isRotaDemo && !isRotaAgente && !rotaExigeAuth;
 
@@ -311,6 +314,10 @@ export default function App() {
   // ── 9. App da criança ──
   // Portão de plano: expirado confirmado bloqueia missão/mapa/conquistas
   // (a Home já mandava para a tela de bloqueio; a URL direta furava).
+  // Descanso: sexta 18h até segunda 6h e feriado nacional a criança
+  // não entra (painel do responsável, demo e admin não são travados).
+  const ehAdminLogado = authChecked && paisUser?.email === ADMIN_EMAIL;
+  if (descanso.bloqueado && !ehAdminLogado) return <DescansoCrianca navigate={navigate} />;
   const rotaBloqueada = planoExpirado === true && pathname !== "/";
   if (rotaBloqueada) return <PlanoExpirado navigate={navigate} />;
   return (
@@ -322,11 +329,7 @@ export default function App() {
         />
         <Route path="/conquistas" element={<ConquistasPage />} />
         <Route path="/mapa" element={<MapaPage />} />
-        {/* Missões só de segunda a sexta; no fim de semana volta para o Início */}
-        <Route
-          path="/:disciplinaId"
-          element={ehFimDeSemanaSP() ? <Navigate to="/" replace /> : <SubjectPage timer={timer} />}
-        />
+        <Route path="/:disciplinaId" element={<SubjectPage timer={timer} />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </Suspense>

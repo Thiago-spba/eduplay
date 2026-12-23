@@ -15,7 +15,7 @@ const gerarMissaoFn = httpsCallable(functions, "gerarMissao", { timeout: 160000 
  * @param {boolean} [params.isDemo] - Se true, aplica verificação e bloqueio de demo única no servidor.
  * @returns {Promise<Object>} O dossiê completo da missão gerada.
  */
-export async function gerarMissaoIA({ disciplina, serie, bimestre, tema, isDemo, titulosJaGerados, codigoAcesso }) {
+export async function gerarMissaoIA({ disciplina, serie, bimestre, tema, isDemo, titulosJaGerados, codigoAcesso, tipo }) {
   // 1. BLINDAGEM DE CUSTOS (Frontend Security)
   // Evita que o sistema faça chamadas vazias à nuvem e gere custos de API.
   if (!disciplina || !serie) {
@@ -48,6 +48,7 @@ export async function gerarMissaoIA({ disciplina, serie, bimestre, tema, isDemo,
       isDemo: isDemo === true,
       titulosJaGerados: titulosJaGerados || [],
       codigoAcesso: codigoAcesso || null,
+      tipo: tipo || null,
     });
 
     // 4. VERIFICAÇÃO DE INTEGRIDADE
@@ -83,6 +84,10 @@ export async function gerarMissaoIA({ disciplina, serie, bimestre, tema, isDemo,
     }
 
     // Servidor barrou: já existem missões pendentes na quantidade escolhida pelo responsável
+    if (error?.message?.includes('DESCANSO_FIM_DE_SEMANA')) {
+      throw new Error("DESCANSO_FIM_DE_SEMANA");
+    }
+
     if (error?.message?.includes('LIMITE_PENDENTES')) {
       throw new Error("LIMITE_PENDENTES");
     }

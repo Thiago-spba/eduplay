@@ -9,8 +9,22 @@ const { cartaoAtivo, pixValido } = require('./plano')
 const VALOR_PLANO = 20
 const VALOR_ANUAL = 180
 const MOEDA_PLANO = 'BRL'
-// Mensal R$ 20 = 30 dias; anual R$ 180 = 365 dias (R$ 15/mês).
-const PLANOS = { 20: { periodo: 'mensal', dias: 30 }, 180: { periodo: 'anual', dias: 365 } }
+// Plano família (decisão do Thiago): 1 filho R$ 20/mês, 2 filhos
+// R$ 35/mês, 3 filhos R$ 50/mês. Anual = 9x o mensal (180/315/450,
+// o mesmo desconto de 25% do anual de 1 filho). Acima de 3 filhos,
+// +R$ 15/mês por filho extra (cadastro oferece até 3; a fórmula evita
+// família grande pagando preço de 3 se criar filhos pela API).
+function precoFamilia(qtdFilhos, periodo = 'mensal') {
+  const qtd = Math.max(1, Math.floor(Number(qtdFilhos)) || 1)
+  const mensal = qtd === 1 ? 20 : qtd === 2 ? 35 : 50 + (qtd - 3) * 15
+  return periodo === 'anual' ? mensal * 9 : mensal
+}
+// Valor -> plano, para o webhook conferir: mensal 30 dias, anual 365.
+const PLANOS = {}
+for (let qtd = 1; qtd <= 10; qtd++) {
+  PLANOS[precoFamilia(qtd, 'mensal')] = { periodo: 'mensal', dias: 30, qtdFilhos: qtd }
+  PLANOS[precoFamilia(qtd, 'anual')] = { periodo: 'anual', dias: 365, qtdFilhos: qtd }
+}
 
 // Referência irreversível para logs: o código da criança é credencial
 // de acesso e nunca pode aparecer em console.* (só este hash curto).
@@ -69,7 +83,7 @@ const valorMoedaOk = (valor, moeda) => !!planoDoValor(valor, moeda)
 // gravado (criança legada ou doc do responsável). `statusProcessado`
 // é o último status já aplicado deste payment id (idempotência).
 // Retorna { acao, motivo, camposCrianca?, idAtualPix? }.
-function decidirPagamento({ pagamento, dadosCrianca, idAtualPix, vinculado, statusProcessado, agora = new Date() }) {
+function decidirPagamento({ pagamento, dadosCrianca, idAtualPix, vinculado, statusProcessado, valorEsperado = null, agora = new Date() }) {
   const status = pagamento?.status
   const id = pagamento?.id
 
@@ -89,7 +103,9 @@ function decidirPagamento({ pagamento, dadosCrianca, idAtualPix, vinculado, stat
     // e não pode virar plano Pix (quem ativa cartão é o preapproval).
     if (!ehPix) return { acao: 'ignorar', motivo: 'nao_e_pix' }
     const planoPix = planoDoValor(pagamento.transaction_amount, pagamento.currency_id)
-    if (!planoPix) {
+    // Checkout da família: o valor pago tem que ser o do checkout criado
+    // (quantidade de filhos na hora da compra), não qualquer valor válido.
+    if (!planoPix || (valorEsperado != null && Number(pagamento.transaction_amount) !== Number(valorEsperado))) {
       return { acao: 'ignorar', motivo: 'valor_moeda_divergente' }
     }
     return {
@@ -101,6 +117,7 @@ function decidirPagamento({ pagamento, dadosCrianca, idAtualPix, vinculado, stat
         plano: 'pix',
         pixStatus: 'pago',
         planoPeriodo: planoPix.periodo,
+        planoQtdFilhos: planoPix.qtdFilhos,
         assinaturaInicio: agora,
         pixDuracaoDias: planoPix.dias,
         pixDiasRestantes: planoPix.dias,
@@ -138,7 +155,7 @@ function decidirPagamento({ pagamento, dadosCrianca, idAtualPix, vinculado, stat
 }
 
 // ── Decisão: assinatura recorrente (preapproval / cartão) ─────────────
-function decidirPreapproval({ assinatura, dadosCrianca, idAtualPreapproval, vinculado, statusProcessado, agora = new Date() }) {
+function decidirPreapproval({ assinatura, dadosCrianca, idAtualPreapproval, vinculado, statusProcessado, valorEsperado = null, agora = new Date() }) {
   const status = assinatura?.status
   const id = assinatura?.id
 
@@ -158,7 +175,8 @@ function decidirPreapproval({ assinatura, dadosCrianca, idAtualPreapproval, vinc
     const freqTipo = assinatura.auto_recurring?.frequency_type
     const freqOk = planoCartao && (freq == null ||
       (freqTipo === 'months' && Number(freq) === (planoCartao.periodo === 'anual' ? 12 : 1)))
-    if (!planoCartao || !freqOk) {
+    if (!planoCartao || !freqOk ||
+        (valorEsperado != null && Number(valor) !== Number(valorEsperado))) {
       return { acao: 'ignorar', motivo: 'valor_moeda_divergente' }
     }
     // Já há outro cartão ativo: checkout duplicado autorizado depois
@@ -172,6 +190,7 @@ function decidirPreapproval({ assinatura, dadosCrianca, idAtualPreapproval, vinc
       assinaturaStatus: 'ativa',
       assinaturaCartaoInicio: agora,
       planoPeriodo: planoCartao.periodo,
+      planoQtdFilhos: planoCartao.qtdFilhos,
       // Pix vigente mantém plano/início próprios (expiração do Pix é
       // contada de assinaturaInicio); sem Pix, marca plano de cartão.
       plano: temPix ? 'pix' : 'assinatura',
@@ -207,6 +226,7 @@ function decidirPreapproval({ assinatura, dadosCrianca, idAtualPreapproval, vinc
 module.exports = {
   VALOR_PLANO,
   VALOR_ANUAL,
+  precoFamilia,
   PLANOS,
   MOEDA_PLANO,
   refMascarada,
