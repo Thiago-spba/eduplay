@@ -19,6 +19,7 @@ import {
   salvarEtapasMissao,
 } from "../services/db";
 import { AtividadeExtra, Explique, INFO_ATIVIDADE, ComoFazer } from "../components/AtividadesMissao";
+import { notaFinalMissao, mensagemResultado } from "../utils/notaMissao";
 import VideoAula from "../components/VideoAula";
 import { gerarMissaoIA } from "../services/ia";
 import { signInAnonymously } from "firebase/auth";
@@ -1108,7 +1109,12 @@ export default function SubjectPage() {
     return r.data?.ok ? { nota: r.data.nota, comentario: r.data.comentario, versaoMelhorada: r.data.versaoMelhorada || "" } : null;
   };
 
-  const concluir = async (acertos, total, explicacao = null) => {
+  const concluir = async (acertosBase, totalBase, explicacao = null) => {
+    // Nota final: quiz + atividade + explicação (máx. 1 ponto, proporcional
+    // à nota 0–10). Sem avaliação da IA (falha de rede), a explicação não
+    // conta nem a favor nem contra — ver utils/notaMissao.js.
+    const notaFinal = notaFinalMissao(acertosBase, totalBase, explicacao?.nota ?? null);
+    const { acertos, total, percentual } = notaFinal;
     // Dados para o painel dos pais e XP bônus
     const tentativas = Math.max(1, tentativasRef.current);
     const tempoSegundos = Math.round((Date.now() - inicioMissaoRef.current) / 1000);
@@ -1116,7 +1122,7 @@ export default function SubjectPage() {
     setXpGanho({ base: 10, primeira: tentativas === 1 ? 5 : 0, explicacao: explicacao?.nota >= 7 ? 5 : 0 });
     const missaoFeita = moduloSelecionado;
     setMissaoConcluida(missaoFeita);
-    setResultado({ acertos, total, detalhe: { quiz: notas.quiz, forca: notas.forca, tipo: tipoAtividade, label: infoAtividade.label } });
+    setResultado({ acertos, total, detalhe: { quiz: notas.quiz, forca: notas.forca, tipo: tipoAtividade, label: infoAtividade.label, explicacao: explicacao?.nota ?? null } });
     setAtividade(null);
     setArquivoAberto(false);
     setArquivoSecreto(null);
@@ -1135,7 +1141,7 @@ export default function SubjectPage() {
           registrarMissaoConcluida(
             codigoAcesso,
             `${disciplinaId}_${missaoFeita.id}`,
-            total > 0 ? Math.round((acertos / total) * 100) : 0,
+            percentual,
           ),
           // ── Salva resultado para o painel dos pais ──
           registrarAcessoDiario(codigoAcesso),
@@ -1146,7 +1152,7 @@ export default function SubjectPage() {
             acertos,
             total,
             codigoAcesso,
-        percentual: total > 0 ? Math.round((acertos / total) * 100) : 0,
+        percentual,
             // Para o painel dos pais: como a missão foi feita de verdade
             tentativas,
             notaPrimeiraTentativa: notaPrimeiraRef.current,
@@ -1179,7 +1185,7 @@ export default function SubjectPage() {
         tituloMissao: missaoFeita?.titulo || "",
         topicos: missaoFeita?.topicos || [],
         serie: localStorage.getItem("eduplay_serie") || "6ano",
-        percentual: total > 0 ? Math.round((acertos / total) * 100) : 0,
+        percentual,
         // O que foi cobrado de fato: o Arquivo Secreto só pode dizer que a criança "dominou" isso
         avaliado: assuntosAvaliados(missaoFeita, perguntasQuiz, tipoAtividade, perguntaExplique),
       });
@@ -1246,13 +1252,16 @@ export default function SubjectPage() {
   // ── Resultado ──
   if (resultado) {
     const pct = resultado.total > 0 ? Math.round((resultado.acertos / resultado.total) * 100) : 0;
-    // Mensagem acompanha a nota: "ótima compreensão" só com o quiz praticamente todo certo
-    const msgNota =
-      pct >= 85 ? { emoji: "🌟", titulo: "Excelente trabalho!", sub: "Você demonstrou ótima compreensão do conteúdo." }
-      : pct >= 75 ? { emoji: "🎯", titulo: "Muito bem!", sub: "Você foi bem! Dê uma olhada no que errou para deixar o assunto ainda mais firme." }
-      : pct >= NOTA_MINIMA ? { emoji: "💪", titulo: "Missão cumprida!", sub: "Você passou! Vale reler a Leitura com calma e revisar os pontos que errou." }
-      : { emoji: "📚", titulo: "Você se dedicou hoje!", sub: "O mais importante é ter tentado. Continue!" };
     const det = resultado.detalhe;
+    // Mensagem proporcional ao demonstrado: explicação fraca gera ressalva,
+    // nunca "ótima compreensão" (ver utils/notaMissao.js)
+    const msgNota = mensagemResultado(pct, det?.explicacao ?? null);
+    const textoExplicacao =
+      det && "explicacao" in det
+        ? det.explicacao === null
+          ? "Explicação sem nota (falha na avaliação)"
+          : `Explicação: ${String(det.explicacao).replace(".", ",")} de 10`
+        : null;
     const textoAtividade = det?.forca
       ? det.tipo === "forca"
         ? `${det.label}: ${det.forca.a > 0 ? "palavra descoberta" : "palavra não descoberta"}`
@@ -1279,7 +1288,7 @@ export default function SubjectPage() {
             </div>
             <p style={{ fontSize: "0.78rem", color: c.textoSub, margin: 0 }}>
               {det?.quiz
-                ? `Quiz: ${det.quiz.a} de ${det.quiz.t} ${det.quiz.t === 1 ? "questão" : "questões"}${textoAtividade ? ` · ${textoAtividade}` : ""} — nota ${pct}%`
+                ? `Quiz: ${det.quiz.a} de ${det.quiz.t} ${det.quiz.t === 1 ? "questão" : "questões"}${textoAtividade ? ` · ${textoAtividade}` : ""}${textoExplicacao ? ` · ${textoExplicacao}` : ""} — nota ${pct}%`
                 : `${formatarPontos(resultado.acertos)} de ${resultado.total} pontos — ${pct}%`}
             </p>
             {xpGanho && (

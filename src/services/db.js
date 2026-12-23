@@ -203,6 +203,9 @@ function normalizarProgresso(bruto) {
       dados.desafios && typeof dados.desafios === "object" && !Array.isArray(dados.desafios)
         ? dados.desafios
         : {},
+    premioPeriodosVistos: comoLista(dados.premioPeriodosVistos).filter(
+      (c) => typeof c === "string",
+    ),
   };
 }
 
@@ -407,6 +410,20 @@ export async function registrarDesafio(codigoAcesso, dados) {
   const data = fmtDataSP(new Date());
   await setDoc(doc(db, "progresso", codigoAcesso), {
     desafios: { [data]: { ...dados, em: new Date().toISOString() } },
+    atualizadoEm: serverTimestamp(),
+  }, { merge: true });
+}
+
+/**
+ * Registra que a festa da premiação de um período já foi mostrada
+ * (1x por período, mesmo trocando de aparelho). Ver utils/premiacao.js.
+ */
+export async function registrarPremioVisto(codigoAcesso, chavePeriodo) {
+  if (!chavePeriodo) return;
+  const prog = await getProgresso(codigoAcesso);
+  if (prog.premioPeriodosVistos.includes(chavePeriodo)) return;
+  await setDoc(doc(db, "progresso", codigoAcesso), {
+    premioPeriodosVistos: [...prog.premioPeriodosVistos, chavePeriodo].slice(-60),
     atualizadoEm: serverTimestamp(),
   }, { merge: true });
 }
