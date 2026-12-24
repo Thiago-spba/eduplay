@@ -74,3 +74,27 @@ test('montarResumo com missões traz conteúdo real', () => {
   assert.ok(linhas.some(l => l.includes('Matemática: 1')))
   assert.ok(linhas.some(l => l.includes('80%')))
 })
+
+test('montarResumo rico fica curto: no máximo 5 linhas, sem perder o essencial', () => {
+  const missoes = Array.from({ length: 10 }, (_, i) => ({
+    disciplina: ['matematica', 'portugues', 'ciencias', 'historia', 'geografia'][i % 5],
+    dia: '2026-12-' + (14 + (i % 5)),
+  }))
+  const sessoes = missoes.map((m, i) => ({
+    percentual: 60 + i * 3, notaPrimeiraTentativa: 1, tentativas: i % 3 ? 1 : 2,
+    tempoSegundos: i < 2 ? 120 : 900,
+    explicacao: 'Eu aprendi que fracoes equivalentes representam a mesma quantidade mesmo com numeros diferentes, por exemplo um meio e dois quartos sao iguais.',
+    notaExplicacao: 8, perguntaExplique: 'O que sao fracoes equivalentes?',
+  }))
+  const linhas = montarResumo({
+    nome: 'Onze', periodo: { tipo: 'semanal' }, missoes, sessoes,
+    progresso: { diasSeguidos: 4 },
+    nomesDisciplina: { matematica: 'Matemática', portugues: 'Português', ciencias: 'Ciências', historia: 'História', geografia: 'Geografia' },
+  })
+  assert.ok(linhas.length <= 5, `resumo com ${linhas.length} linhas`)
+  const texto = linhas.join('\n')
+  assert.match(texto, /10 missões concluídas/) // desempenho
+  assert.match(texto, /média 74%/)
+  assert.match(texto, /Atenção: 2 missões muito rápidas/) // onde precisa de atenção
+  assert.match(texto, /Para conversar:/) // próximo passo
+})

@@ -19,6 +19,10 @@ const { estadoDescanso, ehFeriadoNacionalISO, ehSextaSP, hojeISO_SP, segundaDaSe
 const { escolherPontoFraco, temaRevisao, relatorioDiagnostico } = require('./pontosFracos')
 const { periodosDoResumo, montarResumo } = require('./resumo')
 const { montarGabarito } = require('./diagnostico')
+const {
+  MAX_TOKENS_MENSAGEM_PAIS, MAX_TOKENS_ORIENTACAO_PAIS,
+  montarPromptMensagemPais, SYSTEM_ORIENTACAO_PAIS,
+} = require('./mensagemPais')
 
 const ANTHROPIC_KEY = defineSecret('ANTHROPIC_API_KEY')
 const GOOGLE_TTS_KEY = defineSecret('GOOGLE_TTS_KEY')
@@ -1728,32 +1732,24 @@ exports.gerarMensagemMotivacional = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, 
     const nomeFilho = nomeBruto.slice(0, 60)
     const tituloMissao = typeof tituloBruto === 'string' ? tituloBruto.slice(0, 160) : ''
 
-    let nivelDesempenho = 'sem_dados'
-    if (ultimoPercentual !== null && ultimoPercentual !== undefined) {
-      if (ultimoPercentual >= 70) nivelDesempenho = 'otimo'
-      else if (ultimoPercentual >= 40) nivelDesempenho = 'bom'
-      else nivelDesempenho = 'ruim'
-    }
-
-    const contexto = {
-      sem_dados: nomeFilho + ' ainda nao completou nenhuma atividade.',
-      otimo:     nomeFilho + ' acertou ' + ultimoPercentual + '% na ultima atividade — otimo desempenho.',
-      bom:       nomeFilho + ' acertou ' + ultimoPercentual + '% na ultima atividade — desempenho regular, em evolucao.',
-      ruim:      nomeFilho + ' acertou ' + ultimoPercentual + '% na ultima atividade — esta com dificuldades.',
-    }[nivelDesempenho]
-
     await consumirTetoGlobal('iaGeral', TETO_IA_GERAL_DIA)
-    const topicosTexto = Array.isArray(topicos) ? topicos.filter(t => typeof t === 'string').slice(0, 3).map(t => t.slice(0, 80)).join(', ') : ''
-    const missaoTexto = tituloMissao ? 'Titulo da missao: ' + tituloMissao + '. Topicos estudados: ' + topicosTexto : ''
-
-    const prompt = 'Voce e um psicologo educacional especialista em motivacao parental.\n\nGere duas coisas para o responsavel de ' + nomeFilho + ', aluno do ' + (serie || '6 ano') + '.\n\nCONTEXTO:\n- ' + contexto + '\n- Total de missoes concluidas: ' + (totalMissoes || 0) + '\n- Dias ativos no app: ' + (diasAtivos || 0) + '\n- ' + missaoTexto + '\n\nRESPONDA APENAS WITH ESTE JSON SEM MARKDOWN:\n{\n  "mensagem": "mensagem de 2-3 frases para o responsavel. Honesto sobre o desempenho. Termina com uma acao concreta para hoje. Sem emojis. Sem saudacao.",\n  "perguntas": [\n    "pergunta 1 especifica sobre o conteudo de ' + (tituloMissao || 'a missao') + ' — que o filho possa responder",\n    "pergunta 2 conectando o conteudo com situacoes do dia a dia do filho",\n    "pergunta 3 que estimule o filho a explicar o conceito com suas proprias palavras"\n  ]\n}'
+    const topicosTexto = Array.isArray(topicos) ? topicos.filter(t => typeof t === 'string').slice(0, 3).map(t => t.slice(0, 60)).join(', ') : ''
+    // Prompt mínimo: só os números já calculados + formato de saída curto.
+    const prompt = montarPromptMensagemPais({
+      nome: nomeFilho,
+      serie: typeof serie === 'string' ? serie.slice(0, 20) : '',
+      percentual: (typeof ultimoPercentual === 'number' && Number.isFinite(ultimoPercentual)) ? Math.round(ultimoPercentual) : null,
+      totalMissoes: Number(totalMissoes) || 0,
+      diasAtivos: Number(diasAtivos) || 0,
+      titulo: tituloMissao,
+      topicos: topicosTexto,
+    })
 
     const client = new Anthropic({ apiKey: ANTHROPIC_KEY.value() })
     
-    // 🛠️ MODELO ATUALIZADO
     const msg = await client.messages.create({
       model: 'claude-haiku-4-5-20251001',
-      max_tokens: 400,
+      max_tokens: MAX_TOKENS_MENSAGEM_PAIS,
       messages: [{ role: 'user', content: prompt }],
     })
 
@@ -2204,10 +2200,12 @@ exports.orientacaoFamiliar = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets
     const { messages } = request.data
 
     // Validacao do input
-    if (!Array.isArray(messages) || messages.length === 0 || messages.length > 10) {
+    if (!Array.isArray(messages) || messages.length === 0) {
       throw new HttpsError('invalid-argument', 'Formato de mensagens invalido.')
     }
-    for (const msg of messages) {
+    // Prompt mínimo: só as últimas 6 mensagens vão para a IA.
+    const recentes = messages.slice(-6)
+    for (const msg of recentes) {
       if (!msg.role || !msg.content || typeof msg.content !== 'string') {
         throw new HttpsError('invalid-argument', 'Mensagem com formato invalido.')
       }
@@ -2222,16 +2220,16 @@ exports.orientacaoFamiliar = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets
     await consumirTetoGlobal('iaGeral', TETO_IA_GERAL_DIA)
 
     // Sanitizacao — remove caracteres de controle
-    const messagesSanitizadas = messages.map(msg => ({
+    const messagesSanitizadas = recentes.map(msg => ({
       role: msg.role,
-      content: msg.content.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '').trim().slice(0, 2000),
+      content: msg.content.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '').trim().slice(0, 1000),
     }))
 
     const client = new Anthropic({ apiKey: ANTHROPIC_KEY.value() })
     const msg = await client.messages.create({
       model: 'claude-haiku-4-5-20251001',
-      max_tokens: 1000,
-      system: 'Voce e um assistente educacional do EduPlay, com formacao em pedagogia e psicologia educacional. Seu papel e orientar responsaveis sobre como apoiar o desenvolvimento escolar e emocional de criancas e adolescentes do 6 ao 9 ano do Ensino Fundamental. Responda em portugues brasileiro de forma empatica e pratica. Use linguagem acessivel. De orientacoes concretas com exemplos do dia a dia. Se voce nao tiver certeza absoluta de uma informacao factual, diga isso claramente em vez de inventar. Nunca faca diagnosticos clinicos. Nunca substitua a avaliacao de um profissional. Se o assunto for grave oriente a buscar profissional especializado. Seja objetivo com respostas entre 3 e 6 paragrafos curtos. Finalize com uma dica pratica e acolhedora. IMPORTANTE: nao use markdown, asteriscos, hashtags, negrito, italico ou qualquer formatacao especial. Escreva apenas texto simples e corrido.',
+      max_tokens: MAX_TOKENS_ORIENTACAO_PAIS,
+      system: SYSTEM_ORIENTACAO_PAIS,
       messages: messagesSanitizadas,
     })
 
