@@ -1,4 +1,4 @@
-import { useState, useEffect, lazy, Suspense } from "react";
+import { useState, useEffect, useRef, lazy, Suspense } from "react";
 import {
   Routes,
   Route,
@@ -12,7 +12,7 @@ import { useTimer } from "./hooks/useTimer";
 import { useParentLock } from "./hooks/useParentLock";
 import { estadoDescanso } from "./utils/datas";
 import { podeTerSessaoResponsavel } from "./utils/sessaoResponsavel";
-import { tabelaPrecosTexto } from "./utils/precos";
+import PlanoExpiradoCrianca from "./components/PlanoExpiradoCrianca";
 
 // ── Estáticos — carregam sempre no boot (sem Firebase) ──
 import LandingPage from "./pages/LandingPage";
@@ -57,30 +57,110 @@ const PageLoader = (
   </div>
 );
 
-// Tela clara quando o período grátis/assinatura acabou: missão já gerada,
-// mapa e conquistas não abrem mais pela URL direta (antes abriam).
-function PlanoExpirado({ navigate }) {
+// Enquanto o plano da criança salva neste aparelho não foi confirmado,
+// nenhuma rota dela abre por trás: home, missão, trilha/mapa, conquistas
+// e até a demonstração esperam. Se a rede falhar, a tela diz isso e dá
+// saída visível, em vez de liberar o conteúdo ou travar em silêncio.
+function VerificacaoPlano({ erro = false, navigate }) {
+  const trocarUsuario = () => {
+    localStorage.removeItem("eduplay_player_name");
+    localStorage.removeItem("eduplay_codigo_acesso");
+    localStorage.removeItem("eduplay_serie");
+    window.location.replace("/");
+  };
   return (
-    <div style={{ minHeight: "100dvh", display: "flex", alignItems: "center", justifyContent: "center", padding: 20, fontFamily: "'Nunito', sans-serif", background: "#0F1923" }}>
-      <div style={{ maxWidth: 420, textAlign: "center", background: "#1A2B3C", borderRadius: 20, padding: "28px 22px", border: "2px solid #1A3347" }}>
-        <div style={{ fontSize: "2.6rem", marginBottom: 10 }}>⏸️</div>
-        <h1 style={{ color: "#E8F4F8", fontSize: "1.25rem", margin: "0 0 10px", lineHeight: 1.35 }}>Plano expirado — missões novas bloqueadas</h1>
-        <p style={{ color: "#A8C5C3", lineHeight: 1.55, margin: "0 0 10px", fontSize: "0.95rem" }}>
-          O período gratuito ou o plano terminou. Para voltar a receber
-          missões novas, o responsável pode assinar o plano família ({tabelaPrecosTexto()}) no painel dos pais.
+    <main
+      style={{
+        minHeight: "100dvh",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        padding: "1.25rem 1rem 6rem",
+        boxSizing: "border-box",
+        background: "var(--bg-principal)",
+        color: "var(--text-principal)",
+        fontFamily: "'Nunito', sans-serif",
+      }}
+    >
+      <section
+        role={erro ? "alert" : "status"}
+        style={{
+          width: "100%",
+          maxWidth: 430,
+          textAlign: "center",
+          background: "var(--bg-card)",
+          border: "1.5px solid var(--borda)",
+          borderRadius: 22,
+          padding: "1.6rem 1.25rem",
+          boxShadow: "var(--sombra)",
+          boxSizing: "border-box",
+        }}
+      >
+        <div aria-hidden="true" style={{ fontSize: "2.6rem", marginBottom: "0.6rem" }}>
+          {erro ? "📶" : "🔎"}
+        </div>
+        <h1 style={{ fontSize: "1.45rem", lineHeight: 1.3, margin: "0 0 0.65rem" }}>
+          {erro ? "Não consegui conferir o plano" : "Conferindo o plano…"}
+        </h1>
+        <p style={{ color: "var(--text-secundario)", lineHeight: 1.6, margin: "0 0 1.1rem" }}>
+          {erro
+            ? "Pode ser a conexão. Para proteger a conta, as missões ficam fechadas até a conferência terminar. Confira a internet e tente de novo."
+            : "Só um instante. As missões abrem depois que eu confirmar se o período gratuito ou o plano está ativo."}
         </p>
-        <p style={{ color: "#A8C5C3", lineHeight: 1.55, margin: "0 0 18px", fontSize: "0.9rem" }}>
-          🔑 A chave de entrada da criança pode continuar válida, mas ela
-          só abre o aplicativo — quem libera missões novas é o plano.
-        </p>
-        <button onClick={() => navigate("/login")} style={{ width: "100%", padding: 14, borderRadius: 14, border: "none", background: "linear-gradient(135deg,#00C896,#0099FF)", color: "#fff", fontWeight: 900, fontSize: "1rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", marginBottom: 10 }}>
-          Sou o responsável — assinar →
-        </button>
-        <button onClick={() => navigate("/")} style={{ width: "100%", padding: 12, borderRadius: 14, border: "2px solid #1A3347", background: "transparent", color: "#A8C5C3", fontWeight: 800, cursor: "pointer", fontFamily: "'Nunito', sans-serif" }}>
-          Voltar ao início
-        </button>
-      </div>
-    </div>
+        <div style={{ display: "grid", gap: "0.65rem" }}>
+          {erro && (
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              style={{
+                minHeight: 54,
+                padding: "0.8rem 1rem",
+                border: "none",
+                borderRadius: 999,
+                background: "var(--accent)",
+                color: "#fff",
+                fontWeight: 900,
+                cursor: "pointer",
+              }}
+            >
+              Tentar de novo
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => navigate("/login")}
+            style={{
+              minHeight: 54,
+              padding: "0.8rem 1rem",
+              borderRadius: 999,
+              border: "2px solid var(--accent)",
+              background: "transparent",
+              color: "var(--accent)",
+              fontWeight: 900,
+              cursor: "pointer",
+            }}
+          >
+            Sou o responsável
+          </button>
+          <button
+            type="button"
+            onClick={trocarUsuario}
+            style={{
+              minHeight: 52,
+              padding: "0.75rem 1rem",
+              borderRadius: 999,
+              border: "1.5px solid var(--borda)",
+              background: "transparent",
+              color: "var(--text-secundario)",
+              fontWeight: 900,
+              cursor: "pointer",
+            }}
+          >
+            Sair / trocar de usuário
+          </button>
+        </div>
+      </section>
+    </main>
   );
 }
 
@@ -92,9 +172,11 @@ export default function App() {
   const navigate = useNavigate();
 
   const [viaLanding, setViaLanding] = useState(false);
-  // Portão de plano das rotas da criança: null = ainda não sabe (não
-  // bloqueia), true = expirado confirmado (bloqueia missão/mapa/conquistas).
+  // Portão de plano das rotas da criança: null = conferindo (nada da
+  // criança abre por trás), true = expirado confirmado, false = ativo,
+  // "erro" = não deu para conferir (tela clara, sem liberar conteúdo).
   const [planoExpirado, setPlanoExpirado] = useState(null);
+  const codigoPlanoRef = useRef(null);
   const [paisUser, setPaisUser] = useState(null);
   const [authChecked, setAuthChecked] = useState(false);
 
@@ -106,24 +188,44 @@ export default function App() {
   // para pegar mudança feita pelo pai sem precisar reabrir o app.
   useEffect(() => {
     const codigo = localStorage.getItem("eduplay_codigo_acesso");
-    if (!playerName || !codigo) return;
+    if (!codigo) {
+      codigoPlanoRef.current = null;
+      setPlanoExpirado(playerName ? "erro" : false);
+      return;
+    }
+    // Código novo neste aparelho: volta a conferir antes de abrir rota
+    // da criança. Na troca de rota com o mesmo código, mantém o estado
+    // já confirmado para não piscar a tela de conferência.
+    if (codigoPlanoRef.current !== codigo) {
+      codigoPlanoRef.current = codigo;
+      setPlanoExpirado(null);
+    }
     let cancelado = false;
-    import("./services/db")
-      .then(({ getCrianca }) => getCrianca(codigo))
-      .then((crianca) => {
-        if (cancelado || !crianca) return;
-        timer.aplicarConfig({
-          ativo: crianca.bloqueioTempoAtivo === true,
-          limiteMin: crianca.tempoEstudoMin || 0,
-          codigo,
-        });
-        lock.configurarPin(crianca.pinParentalHash || "", codigo, crianca.pinDefinido === true);
-      })
-      .catch(() => {});
+    if (playerName) {
+      import("./services/db")
+        .then(({ getCrianca }) => getCrianca(codigo))
+        .then((crianca) => {
+          if (cancelado || !crianca) return;
+          timer.aplicarConfig({
+            ativo: crianca.bloqueioTempoAtivo === true,
+            limiteMin: crianca.tempoEstudoMin || 0,
+            codigo,
+          });
+          lock.configurarPin(crianca.pinParentalHash || "", codigo, crianca.pinDefinido === true);
+        })
+        .catch(() => {});
+    }
     import("./services/db")
       .then(({ verificarTrial }) => verificarTrial(codigo))
       .then((trial) => { if (!cancelado) setPlanoExpirado(trial.ativo !== true); })
-      .catch(() => { /* falha de rede não tranca a criança; o servidor continua barrando a IA */ });
+      .catch(() => {
+        // Sem confirmação, não abre missão antiga/trilha/mapa por URL
+        // direta. Se este código já tinha sido confirmado nesta sessão,
+        // uma falha passageira na troca de rota não derruba a criança.
+        if (!cancelado) {
+          setPlanoExpirado((anterior) => (anterior === null ? "erro" : anterior));
+        }
+      });
     return () => { cancelado = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playerName, pathname]);
@@ -231,7 +333,11 @@ export default function App() {
   }
 
   // ── 3. Demo ──
-  if (isRotaDemo) {
+  // Visitante sem código usa a amostra normalmente. Criança expirada
+  // salva neste aparelho não usa a demonstração para contornar o plano:
+  // ela cai no portão mais abaixo.
+  const codigoParaDemo = localStorage.getItem("eduplay_codigo_acesso") || "";
+  if (isRotaDemo && !playerName && !codigoParaDemo) {
     return (
       <Suspense fallback={PageLoader}>
         <DemoPage />
@@ -289,6 +395,44 @@ export default function App() {
     );
   }
 
+  // ── 6.4. Portão total do plano expirado ──
+  // Com código de criança salvo, home, missão, mapa/trilha, conquistas,
+  // demonstração e qualquer rota desconhecida ficam atrás da mesma tela.
+  // Só continuam livres as páginas legais, login/painel do responsável,
+  // admin e o link da criança (que faz a própria conferência). O admin
+  // logado continua podendo inspecionar o aplicativo.
+  const codigoSalvo = localStorage.getItem("eduplay_codigo_acesso") || "";
+  const rotaLivreDoPortao =
+    isRotaPublica || isRotaLogin || isRotaPais || isRotaAdmin || isRotaAgente;
+  const ehAdminLogado = authChecked && paisUser?.email === ADMIN_EMAIL;
+  const protegerRotaCrianca =
+    Boolean(playerName || codigoSalvo) && !rotaLivreDoPortao && !ehAdminLogado;
+  if (protegerRotaCrianca && planoExpirado === true) {
+    return (
+      <PlanoExpiradoCrianca
+        navigate={navigate}
+        nome={playerName}
+        codigo={codigoSalvo}
+      />
+    );
+  }
+  if (protegerRotaCrianca && planoExpirado === null) {
+    return <VerificacaoPlano navigate={navigate} />;
+  }
+  if (protegerRotaCrianca && planoExpirado === "erro") {
+    return <VerificacaoPlano erro navigate={navigate} />;
+  }
+
+  // Demonstração com código salvo só chega aqui se o plano estiver
+  // ativo; expirado/conferindo/erro já foram barrados pelo portão.
+  if (isRotaDemo) {
+    return (
+      <Suspense fallback={PageLoader}>
+        <DemoPage />
+      </Suspense>
+    );
+  }
+
   // ── 6.5. Responsável logado acessando "/" → manda direto pro painel ──
   if (authChecked && paisUser && !playerName) {
     return <Navigate to="/pais" replace />;
@@ -316,14 +460,10 @@ export default function App() {
     return <LockScreen timer={timer} lock={lock} />;
 
   // ── 9. App da criança ──
-  // Portão de plano: expirado confirmado bloqueia missão/mapa/conquistas
-  // (a Home já mandava para a tela de bloqueio; a URL direta furava).
+  // O portão de plano já foi aplicado acima para todas as rotas.
   // Descanso: sexta 18h até segunda 6h e feriado nacional a criança
   // não entra (painel do responsável, demo e admin não são travados).
-  const ehAdminLogado = authChecked && paisUser?.email === ADMIN_EMAIL;
   if (descanso.bloqueado && !ehAdminLogado) return <DescansoCrianca navigate={navigate} />;
-  const rotaBloqueada = planoExpirado === true && pathname !== "/";
-  if (rotaBloqueada) return <PlanoExpirado navigate={navigate} />;
   return (
     <Suspense fallback={PageLoader}>
       <Routes>
