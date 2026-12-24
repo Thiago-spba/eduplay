@@ -64,10 +64,14 @@ function PlanoExpirado({ navigate }) {
     <div style={{ minHeight: "100dvh", display: "flex", alignItems: "center", justifyContent: "center", padding: 20, fontFamily: "'Nunito', sans-serif", background: "#0F1923" }}>
       <div style={{ maxWidth: 420, textAlign: "center", background: "#1A2B3C", borderRadius: 20, padding: "28px 22px", border: "2px solid #1A3347" }}>
         <div style={{ fontSize: "2.6rem", marginBottom: 10 }}>⏸️</div>
-        <h1 style={{ color: "#E8F4F8", fontSize: "1.25rem", margin: "0 0 10px" }}>As missões estão pausadas</h1>
-        <p style={{ color: "#A8C5C3", lineHeight: 1.55, margin: "0 0 18px", fontSize: "0.95rem" }}>
-          O período gratuito de 5 dias úteis terminou. Para continuar com as
-          missões completas, o responsável pode assinar o plano família ({tabelaPrecosTexto()}) no painel dos pais.
+        <h1 style={{ color: "#E8F4F8", fontSize: "1.25rem", margin: "0 0 10px", lineHeight: 1.35 }}>Plano expirado — missões novas bloqueadas</h1>
+        <p style={{ color: "#A8C5C3", lineHeight: 1.55, margin: "0 0 10px", fontSize: "0.95rem" }}>
+          O período gratuito ou o plano terminou. Para voltar a receber
+          missões novas, o responsável pode assinar o plano família ({tabelaPrecosTexto()}) no painel dos pais.
+        </p>
+        <p style={{ color: "#A8C5C3", lineHeight: 1.55, margin: "0 0 18px", fontSize: "0.9rem" }}>
+          🔑 A chave de entrada da criança pode continuar válida, mas ela
+          só abre o aplicativo — quem libera missões novas é o plano.
         </p>
         <button onClick={() => navigate("/login")} style={{ width: "100%", padding: 14, borderRadius: 14, border: "none", background: "linear-gradient(135deg,#00C896,#0099FF)", color: "#fff", fontWeight: 900, fontSize: "1rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", marginBottom: 10 }}>
           Sou o responsável — assinar →

@@ -58,6 +58,7 @@ const PERGUNTAS = [
   ["Funciona no celular?", "Sim. Funciona no navegador de qualquer celular, tablet ou computador, e pode ser instalado como aplicativo — sem loja."],
   ["Tenho mais de um filho. E agora?", `O plano é da família: ${tabelaPrecosTexto()}. No cadastro você escolhe quantos filhos e cada um recebe o próprio link, num painel só.`],
   ["Como cancelo?", "Quando quiser, sem fidelidade e sem multa, pelo Mercado Pago ou pelo e-mail contato@olloapp.com.br. Cancelando o cartão, não há nova cobrança e o acesso continua até o fim do período já pago — depois disso, bloqueia. No Pix não há renovação automática: o acesso vale pelo período pago (30 dias no mensal) e você renova se quiser."],
+  ["Renovei a chave de entrada por 180 dias. Já está liberado para estudar?", "Não. A chave de entrada é só o código/link que abre o aplicativo, por segurança — ela não libera missões. Quem libera missões novas é o plano: o período grátis de 5 dias úteis ou a assinatura. Sem plano ativo, as missões novas ficam bloqueadas até assinar, mesmo com a chave válida."],
   ["Como funciona a garantia?", "Se seu filho fizer as 3 missões diárias em todos os dias úteis dos primeiros 30 dias após o primeiro pagamento e você não notar evolução, peça o reembolso em até 7 dias após o fim desse período: devolvemos o valor pago em até 10 dias úteis, pelo mesmo meio de pagamento. Condições completas nos Termos de Uso."],
 ];
 

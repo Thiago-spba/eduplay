@@ -12,6 +12,7 @@ import { functions } from "../services/firebaseFunctions";
 import { pinValido } from "../utils/pinParental";
 import { precoFamilia, precoTexto, rotuloFilhos, rotuloAdicionarFilhos, tabelaPrecosTexto, textoPorDia } from "../utils/precos";
 import { comprimirFoto, validarArquivoFoto, mensagemErroFoto } from "../utils/fotoUpload";
+import { textoChaveEntrada, textoPlano } from "../utils/textoAcesso";
 import { auth } from "../services/auth";
 import {
   getResponsavel,
@@ -4503,7 +4504,7 @@ export default function PaisPage({ userPai, timer }) {
                     lineHeight: 1.4,
                   }}
                 >
-                  O período gratuito de {filho?.nome?.split(" ")[0]} terminou.
+                  Plano expirado: o período gratuito de {filho?.nome?.split(" ")[0]} terminou.
                 </p>
                 <p
                   style={{
@@ -4930,6 +4931,69 @@ export default function PaisPage({ userPai, timer }) {
                   ⚠️ {msgAcesso}
                 </p>
               )}
+              {/* Chave de entrada ≠ plano: as duas linhas juntas, sempre,
+                  para ninguém achar que renovar a chave libera missões. */}
+              {(() => {
+                const chave = textoChaveEntrada(
+                  acessoRenovado
+                    ? new Date(Date.now() + 180 * 24 * 60 * 60 * 1000)
+                    : filho?.acessoLiberado?.expiraEm,
+                );
+                const plano = textoPlano({
+                  planoAtivo: planoAtivoCliente(filho),
+                  diasTrial,
+                });
+                const linha = (info, destaque) => (
+                  <div style={{ boxSizing: "border-box", minWidth: 0 }}>
+                    <p style={{ margin: 0, fontSize: "0.85rem", fontWeight: 900, lineHeight: 1.45, color: destaque ? (e ? "#FCA5A5" : "#991B1B") : c.texto, overflowWrap: "break-word" }}>
+                      {info.titulo}
+                    </p>
+                    <p style={{ margin: "2px 0 0", fontSize: "0.8rem", fontWeight: 600, lineHeight: 1.5, color: c.textoSub, overflowWrap: "break-word" }}>
+                      {info.detalhe}
+                    </p>
+                  </div>
+                );
+                return (
+                  <div
+                    style={{
+                      marginTop: 12,
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 10,
+                      background: e ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.04)",
+                      border: `1.5px solid ${plano.bloqueado ? (e ? "#7F1D1D" : "#FECACA") : c.borda}`,
+                      borderRadius: 12,
+                      padding: "12px 14px",
+                      boxSizing: "border-box",
+                    }}
+                  >
+                    {linha(chave, chave.vencida)}
+                    {linha(plano, plano.bloqueado)}
+                    {plano.bloqueado && (
+                      <button
+                        onClick={() => setSecao("assinar")}
+                        style={{
+                          width: "100%",
+                          minHeight: 44,
+                          padding: "10px",
+                          borderRadius: 10,
+                          border: "none",
+                          background: c.accent,
+                          color: "#04382C",
+                          fontWeight: 900,
+                          fontSize: "0.85rem",
+                          lineHeight: 1.3,
+                          whiteSpace: "normal",
+                          cursor: "pointer",
+                          fontFamily: "'Nunito', sans-serif",
+                        }}
+                      >
+                        Assinar e liberar as missões
+                      </button>
+                    )}
+                  </div>
+                );
+              })()}
               <button
                 onClick={async () => {
                   try {
@@ -4938,11 +5002,12 @@ export default function PaisPage({ userPai, timer }) {
                     setMsgAcesso("");
                   } catch {
                     setAcessoRenovado(false);
-                    setMsgAcesso("Não consegui renovar o acesso agora. Confira a conexão e tente de novo.");
+                    setMsgAcesso("Não consegui renovar a chave de entrada agora. Confira a conexão e tente de novo.");
                   }
                 }}
                 style={{
                   width: "100%",
+                  minHeight: 44,
                   marginTop: 8,
                   padding: "10px",
                   borderRadius: 10,
@@ -4951,11 +5016,15 @@ export default function PaisPage({ userPai, timer }) {
                   color: c.textoSub,
                   fontWeight: 800,
                   fontSize: "0.82rem",
+                  lineHeight: 1.35,
+                  whiteSpace: "normal",
                   cursor: "pointer",
                   fontFamily: "'Nunito', sans-serif",
                 }}
               >
-                {acessoRenovado ? "Acesso renovado por 180 dias ✓" : "Renovar acesso da criança (180 dias)"}
+                {acessoRenovado
+                  ? `🔑 Chave de entrada renovada ✓ válida até ${new Date(Date.now() + 180 * 24 * 60 * 60 * 1000).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}`
+                  : "🔑 Renovar chave de entrada da criança (180 dias)"}
               </button>
             </div>
 
