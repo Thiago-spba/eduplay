@@ -5,6 +5,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { resumirAprendizado } from "./resumoAprendizado.js";
 import { CURRICULO_PREVIA, assuntosDaSerie } from "./curriculoPrevia.js";
+import {
+  ROTULOS_PAGINAS_EXPIRADO,
+  TOTAL_PAGINAS_EXPIRADO,
+  limitarPagina,
+  paginaAposDeslize,
+} from "./paginasExpirado.js";
 
 const raiz = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ler = (p) => fs.readFileSync(path.join(raiz, p), "utf8");
@@ -145,4 +151,70 @@ test("link da criança usa a mesma tela de plano expirado", () => {
   assert.ok(agente.includes("<PlanoExpiradoCrianca"));
   assert.ok(agente.includes("codigo={codigo}"));
   assert.ok(!agente.includes("function TrialExpirado"));
+});
+
+test("páginas tipo stories: deslize curto não troca, deslize firme troca", () => {
+  assert.equal(TOTAL_PAGINAS_EXPIRADO, 4);
+  assert.equal(ROTULOS_PAGINAS_EXPIRADO.length, 4);
+
+  // Deslize curto: assenta de volta na mesma página.
+  assert.equal(paginaAposDeslize(1, -30), 1);
+  assert.equal(paginaAposDeslize(1, 30), 1);
+  assert.equal(paginaAposDeslize(1, 0), 1);
+  assert.equal(paginaAposDeslize(1, Number.NaN), 1);
+
+  // Dedo para a esquerda avança; para a direita volta.
+  assert.equal(paginaAposDeslize(0, -120), 1);
+  assert.equal(paginaAposDeslize(2, 120), 1);
+
+  // Bordas: não passa da primeira nem da última.
+  assert.equal(paginaAposDeslize(0, 200), 0);
+  assert.equal(paginaAposDeslize(3, -200), 3);
+  assert.equal(limitarPagina(-5), 0);
+  assert.equal(limitarPagina(99), 3);
+  assert.equal(limitarPagina("x"), 0);
+});
+
+test("tela expirada é página única em 4 páginas, sem rolagem longa", () => {
+  const tela = ler("components/PlanoExpiradoCrianca.jsx");
+  for (const trecho of [
+    // Uma tela só, páginas curtas deslizando.
+    "height: 100dvh",
+    "overflow: hidden",
+    "touchAction: \"pan-y\"",
+    "onTouchStart={aoTocar}",
+    "onTouchMove={aoMoverToque}",
+    "onTouchEnd={aoSoltarToque}",
+    "paginaAposDeslize(pagina, inicio.dx)",
+    "translateX(calc(",
+    // Barrinha tocável + Anterior/Próxima + teclado.
+    "Ir para a página",
+    "Anterior",
+    "Próxima",
+    "Rever",
+    "ArrowRight",
+    "ArrowLeft",
+    // Assinar sempre visível no rodapé fixo.
+    "Rodapé fixo: navegar + assinar sempre visível",
+    // Página fora da vista não recebe foco nem leitura duplicada.
+    "elemento.inert = indice !== pagina",
+    "aria-hidden={indice !== pagina}",
+    // Números reais contando ao abrir a página 2.
+    "function NumeroAnimado",
+    "requestAnimationFrame",
+    "ativo={pagina === 1}",
+    // Desenho aprovado, página a página.
+    "Deslize para ver o que já aprendeu",
+    "A jornada ainda está esperando para começar",
+    "Vídeos do tema e plano da família",
+  ]) {
+    assert.ok(tela.includes(trecho), `faltou: ${trecho}`);
+  }
+
+  // Fonte no máximo não corta: cada página rola por dentro.
+  assert.ok(tela.includes("overflow-y: auto"));
+
+  // Redução de movimento desliga deslize animado e contagem.
+  assert.ok(tela.includes('matchMedia("(prefers-reduced-motion: reduce)")'));
+  assert.ok(tela.includes("arrasto !== null || reduzirMovimento"));
 });
