@@ -640,14 +640,10 @@ export default function DemoPage() {
     }
   };
 
-  // Mesma conta da missão de verdade: quiz (1 ponto por pergunta) +
-  // atividade (máx. 1) + explicação (máx. 1, proporcional à nota 0-10).
+  // Mesma conta da missão de verdade, total 5: Quiz 2 + atividade 1 +
+  // explicação 2 (proporcional à nota 0-10) — ver utils/notaMissao.js.
   const finalizarDemo = (notas, notaExp) => {
-    const base =
-      (notas.quiz ? notas.quiz.a : 0) +
-      (notas.atividade && notas.atividade.t > 0 ? notas.atividade.a / notas.atividade.t : 0);
-    const totalBase = (notas.quiz ? notas.quiz.t : 0) + (notas.atividade ? 1 : 0);
-    setResultado(notaFinalMissao(base, totalBase, notaExp));
+    setResultado(notaFinalMissao({ quiz: notas.quiz, atividade: notas.atividade }, notaExp));
     setEtapa("resultado");
     window.scrollTo({ top: 0 });
   };
@@ -1432,7 +1428,7 @@ export default function DemoPage() {
   // ══ RESULTADO: nota igual à da missão de verdade + vídeos + convite ══
   if (etapa === "resultado" && resultado) {
     const pct = resultado.percentual;
-    const mensagem = mensagemResultado(pct, notaExplique);
+    const mensagem = mensagemResultado(pct, notaExplique, resultado.percentualAtividades);
     const fmt = (n) => String(Math.round(n * 100) / 100).replace(".", ",");
     const detalhe = [
       notasDemo.quiz ? `Quiz: ${notasDemo.quiz.a} de ${notasDemo.quiz.t}` : null,
