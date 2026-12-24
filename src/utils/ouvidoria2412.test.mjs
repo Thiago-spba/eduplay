@@ -39,6 +39,10 @@ test("garantia de 30 dias aparece uma vez só na página do responsável", () =>
   const vendas = ler("components/VendasResponsavel.jsx");
   const blocos = (landing + vendas).match(/<strong>Garantia de 30 dias:<\/strong>/g) || [];
   assert.equal(blocos.length, 1);
+  // Fora do FAQ (que pode responder sobre a garantia), a frase aparece
+  // uma vez só: bloco do plano. Selo/frase solta duplicada não volta.
+  const frases = (landing + vendas).match(/Garantia de 30 dias/g) || [];
+  assert.equal(frases.length, 1);
 });
 
 test("Aa não cobre texto do FAQ nem de cards", () => {
