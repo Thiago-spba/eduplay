@@ -199,11 +199,29 @@ function TrialExpirado({ navigate }) {
               backgroundColor: c.badgeBg,
               color: c.badgeColor,
               border: c.badgeBorder,
-              whiteSpace: "nowrap",
+              whiteSpace: "normal",
+              textAlign: "center",
+              lineHeight: 1.45,
+              boxSizing: "border-box",
+              maxWidth: "100%",
             }}
           >
-            ⏳ PERÍODO GRATUITO ENCERRADO
+            ⏳ PLANO EXPIRADO — MISSÕES NOVAS BLOQUEADAS
           </div>
+          <p
+            style={{
+              margin: "-12px 0 20px",
+              fontSize: "0.85rem",
+              fontWeight: 700,
+              lineHeight: 1.55,
+              color: c.bulletColor,
+              overflowWrap: "break-word",
+            }}
+          >
+            🔑 A chave de entrada pode continuar válida, mas ela só abre o
+            aplicativo — quem libera missões novas é o plano. Peça ao
+            responsável para assinar no painel dos pais.
+          </p>
 
           {/* Mensagem rotativa */}
           <div
