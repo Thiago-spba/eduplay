@@ -21,7 +21,7 @@ import {
 } from "../services/db";
 import { mensagemTudoEmDia } from "../utils/modoMissoes";
 import { AtividadeExtra, Explique, INFO_ATIVIDADE, ComoFazer } from "../components/AtividadesMissao";
-import { notaFinalMissao, mensagemResultado } from "../utils/notaMissao";
+import { notaFinalMissao, pontosBaseMissao, mensagemResultado } from "../utils/notaMissao";
 import VideoAula from "../components/VideoAula";
 import { buscaVideos, linkBuscaVideos } from "../utils/videos";
 import { gerarMissaoIA } from "../services/ia";
@@ -162,14 +162,11 @@ const NOTA_MINIMA = 60;
 
 // ── Soma as notas das atividades (quiz + forca) para a nota final da missão ──
 // Antes, a nota final era a da ÚLTIMA atividade concluída (ex.: quiz 1/3 e forca 1/1 mostrava 100%).
-// O quiz vale 1 ponto por pergunta; a 3ª atividade (forca, Ordem certa etc.) vale no máximo 1 ponto,
-// proporcional ao acerto. Antes a Ordem certa valia 4 e a criança passava dos 60% errando o quiz.
+// Pesos aprovados: Quiz 2 + 3ª atividade 1 (+ explicação 2 na nota final),
+// cada parte proporcional aos acertos — ver utils/notaMissao.js.
 function somarNotas(notas) {
-  const quiz = notas?.quiz;
-  const ativ = notas?.forca;
-  const a = (quiz ? quiz.a : 0) + (ativ && ativ.t > 0 ? ativ.a / ativ.t : 0);
-  const t = (quiz ? quiz.t : 0) + (ativ && ativ.t > 0 ? 1 : 0);
-  return [Math.round(a * 100) / 100, t];
+  const base = pontosBaseMissao({ quiz: notas?.quiz, atividade: notas?.forca });
+  return [base.acertos, base.total];
 }
 
 // ── Etapas salvas no documento da missão (etapasFeitas + notasEtapas) ──
@@ -950,7 +947,7 @@ export default function SubjectPage() {
   const tentativasRef = useRef(0);
   const notaPrimeiraRef = useRef(null);
   const [usarReserva, setUsarReserva] = useState(false);
-  const [notaParaConcluir, setNotaParaConcluir] = useState(null); // {a, t} aguardando o "explique"
+  const [notaParaConcluir, setNotaParaConcluir] = useState(null); // {quiz, forca} aguardando o "explique"
   const [xpGanho, setXpGanho] = useState(null); // XP mostrado na tela de resultado
 
   // Checklist: leitura + quiz + forca (o slot "forca" também abriga a atividade variada)
@@ -1082,7 +1079,7 @@ export default function SubjectPage() {
     if (t === 0 || pct >= NOTA_MINIMA) {
       // Guarda a tentativa: se a criança fechar no "Explique", o painel continua certo
       persistirEtapas({ leitura: true, quiz: true, forca: true }, notasAtuais);
-      setNotaParaConcluir({ a, t });
+      setNotaParaConcluir({ quiz: notasAtuais.quiz, forca: notasAtuais.forca });
       setAviso(null);
       setAtividade("explique");
       return;
@@ -1117,11 +1114,14 @@ export default function SubjectPage() {
     return r.data?.ok ? { nota: r.data.nota, comentario: r.data.comentario, versaoMelhorada: r.data.versaoMelhorada || "" } : null;
   };
 
-  const concluir = async (acertosBase, totalBase, explicacao = null) => {
-    // Nota final: quiz + atividade + explicação (máx. 1 ponto, proporcional
-    // à nota 0–10). Sem avaliação da IA (falha de rede), a explicação não
+  const concluir = async (partes, explicacao = null) => {
+    // Nota final total 5: Quiz 2 + atividade 1 + explicação 2 (proporcional
+    // à nota 0-10). Sem avaliação da IA (falha de rede), a explicação não
     // conta nem a favor nem contra — ver utils/notaMissao.js.
-    const notaFinal = notaFinalMissao(acertosBase, totalBase, explicacao?.nota ?? null);
+    const notaFinal = notaFinalMissao(
+      { quiz: partes?.quiz, atividade: partes?.forca || partes?.atividade },
+      explicacao?.nota ?? null
+    );
     const { acertos, total, percentual } = notaFinal;
     // Dados para o painel dos pais e XP bônus
     const tentativas = Math.max(1, tentativasRef.current);
@@ -1130,7 +1130,7 @@ export default function SubjectPage() {
     setXpGanho({ base: 10, primeira: tentativas === 1 ? 5 : 0, explicacao: explicacao?.nota >= 7 ? 5 : 0 });
     const missaoFeita = moduloSelecionado;
     setMissaoConcluida(missaoFeita);
-    setResultado({ acertos, total, detalhe: { quiz: notas.quiz, forca: notas.forca, tipo: tipoAtividade, label: infoAtividade.label, explicacao: explicacao?.nota ?? null } });
+    setResultado({ acertos, total, percentualAtividades: notaFinal.percentualAtividades, detalhe: { quiz: notas.quiz, forca: notas.forca, tipo: tipoAtividade, label: infoAtividade.label, explicacao: explicacao?.nota ?? null } });
     setAtividade(null);
     setArquivoAberto(false);
     setArquivoSecreto(null);
@@ -1257,9 +1257,10 @@ export default function SubjectPage() {
   if (resultado) {
     const pct = resultado.total > 0 ? Math.round((resultado.acertos / resultado.total) * 100) : 0;
     const det = resultado.detalhe;
-    // Mensagem proporcional ao demonstrado: explicação fraca gera ressalva,
-    // nunca "ótima compreensão" (ver utils/notaMissao.js)
-    const msgNota = mensagemResultado(pct, det?.explicacao ?? null);
+    // Mensagem proporcional ao demonstrado em cada parte: nunca elogia
+    // atividade zerada nem dá parabéns completo por explicação fraca
+    // (ver utils/notaMissao.js)
+    const msgNota = mensagemResultado(pct, det?.explicacao ?? null, resultado.percentualAtividades);
     const textoExplicacao =
       det && "explicacao" in det
         ? det.explicacao === null
@@ -1534,9 +1535,9 @@ export default function SubjectPage() {
             pergunta={perguntaExplique}
             avaliar={avaliarExplicacaoIA}
             onFinal={(exp) => {
-              const nota = notaParaConcluir || { a: 0, t: 0 };
+              const partes = notaParaConcluir || {};
               setNotaParaConcluir(null);
-              concluir(nota.a, nota.t, exp);
+              concluir(partes, exp);
             }}
             cor={cor}
             c={c}
