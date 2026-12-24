@@ -20,6 +20,7 @@ export const FREQUENCIA_PADRAO = "semanal";
 export function ConfigResumo({ c, uid }) {
   const [freq, setFreq] = useState(null);
   const [salvo, setSalvo] = useState(false);
+  const [erroSalvar, setErroSalvar] = useState("");
 
   useEffect(() => {
     if (!uid) return;
@@ -29,12 +30,17 @@ export function ConfigResumo({ c, uid }) {
   }, [uid]);
 
   const escolher = async (id) => {
+    const anterior = freq;
     setFreq(id);
     setSalvo(false);
+    setErroSalvar("");
     try {
       await setDoc(doc(db, "responsaveis", uid), { resumoFrequencia: id }, { merge: true });
       setSalvo(true);
-    } catch (_) {}
+    } catch (_) {
+      setFreq(anterior);
+      setErroSalvar("Não consegui salvar agora. Confira a conexão e toque de novo.");
+    }
   };
 
   const atual = FREQUENCIAS.find((f) => f.id === freq);
@@ -66,8 +72,13 @@ export function ConfigResumo({ c, uid }) {
         })}
       </div>
       {atual && (
-        <p style={{ fontSize: "0.76rem", color: c.textoSub, margin: "10px 0 0" }}>
+        <p style={{ fontSize: "0.76rem", color: c.textoSub, margin: "10px 0 0", lineHeight: 1.5 }}>
           {salvo ? "✅ Salvo. " : ""}{atual.desc}
+        </p>
+      )}
+      {erroSalvar && (
+        <p role="alert" style={{ fontSize: "0.78rem", color: "#EF4444", fontWeight: 700, margin: "8px 0 0", lineHeight: 1.5 }}>
+          {erroSalvar}
         </p>
       )}
     </div>
@@ -82,44 +93,105 @@ function dataCurta(v) {
 /** Visão: últimos resumos recebidos */
 export function CaixaResumos({ c, uid }) {
   const [itens, setItens] = useState(null);
+  const [freq, setFreq] = useState(null);
+  const [erro, setErro] = useState("");
   const [aberto, setAberto] = useState(0);
+  const [recarregar, setRecarregar] = useState(0);
 
   useEffect(() => {
     if (!uid) return;
-    getDocs(query(collection(db, "resumos", uid, "itens"), orderBy("criadoEm", "desc"), limit(6)))
-      .then((s) => setItens(s.docs.map((d) => ({ id: d.id, ...d.data() }))))
-      .catch(() => setItens([]));
-  }, [uid]);
+    let vivo = true;
+    setErro("");
+    Promise.all([
+      getDocs(query(collection(db, "resumos", uid, "itens"), orderBy("criadoEm", "desc"), limit(8))),
+      getDoc(doc(db, "responsaveis", uid)).catch(() => null),
+    ])
+      .then(([s, resp]) => {
+        if (!vivo) return;
+        setItens(s.docs.map((d) => ({ id: d.id, ...d.data() })));
+        setFreq(resp?.data()?.resumoFrequencia || FREQUENCIA_PADRAO);
+      })
+      .catch(() => { if (vivo) { setItens([]); setErro("Não consegui carregar seus resumos agora."); } });
+    return () => { vivo = false; };
+  }, [uid, recarregar]);
 
-  if (!itens) return null;
+  const quandoChega = {
+    diario: "chega todo dia útil às 20h",
+    semanal: "chega toda sexta-feira às 20h, com a semana de segunda a sexta",
+    mensal: "chega no último dia do mês às 20h",
+  }[freq];
+
   return (
-    <div style={{ background: c.card, border: `1.5px solid ${c.borda}`, borderRadius: 16, padding: "14px 16px" }}>
-      <p style={{ margin: "0 0 10px", fontSize: "0.75rem", fontWeight: 800, color: c.textoSub, textTransform: "uppercase", letterSpacing: 1 }}>
+    <div style={{ background: c.card, border: `1.5px solid ${c.borda}`, borderRadius: 16, padding: "14px 16px", boxSizing: "border-box" }}>
+      <p style={{ margin: "0 0 6px", fontSize: "0.75rem", fontWeight: 800, color: c.textoSub, textTransform: "uppercase", letterSpacing: 1 }}>
         📬 Seus resumos
       </p>
-      {itens.length === 0 && (
-        <p style={{ margin: 0, fontSize: "0.8rem", color: c.textoSub, lineHeight: 1.5 }}>
-          O primeiro resumo chega no horário escolhido em Config (padrão: toda sexta às 20h).
+      {freq === "desligado" ? (
+        <p style={{ margin: "0 0 10px", fontSize: "0.82rem", color: c.textoSub, lineHeight: 1.55 }}>
+          Os resumos estão <strong style={{ color: c.texto }}>desligados</strong> para a sua conta, por isso não chega resumo novo.
+          Para voltar a receber, escolha Diário, Semanal ou Mensal em Config → “Resumo para você”.
+        </p>
+      ) : quandoChega && (
+        <p style={{ margin: "0 0 10px", fontSize: "0.82rem", color: c.textoSub, lineHeight: 1.55 }}>
+          Seu resumo {quandoChega}. Toque num resumo para ver o conteúdo dele.
         </p>
       )}
-      {itens.map((r, i) => (
-        <div key={r.id} style={{ borderTop: i ? `1px solid ${c.borda}` : "none", padding: "8px 0" }}>
-          <button
-            onClick={() => setAberto(aberto === i ? -1 : i)}
-            style={{ all: "unset", cursor: "pointer", display: "flex", justifyContent: "space-between", width: "100%", gap: 8 }}
-          >
-            <span style={{ fontSize: "0.85rem", fontWeight: 800, color: c.texto }}>{r.titulo}</span>
-            <span style={{ fontSize: "0.72rem", color: c.textoSub, flexShrink: 0 }}>{dataCurta(r.criadoEm)} {aberto === i ? "▾" : "▸"}</span>
+      {itens === null && !erro && (
+        <p style={{ margin: 0, fontSize: "0.82rem", color: c.textoSub, lineHeight: 1.5 }}>Carregando seus resumos...</p>
+      )}
+      {erro && (
+        <div>
+          <p role="alert" style={{ margin: "0 0 10px", fontSize: "0.82rem", color: "#EF4444", fontWeight: 700, lineHeight: 1.5 }}>{erro}</p>
+          <button onClick={() => { setItens(null); setRecarregar((v) => v + 1); }}
+            style={{ width: "100%", padding: "11px", borderRadius: 12, border: `2px solid ${c.borda}`, background: "transparent", color: c.texto, fontWeight: 800, fontSize: "0.85rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", boxSizing: "border-box" }}>
+            Tentar de novo
           </button>
-          {aberto === i && (
-            <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 4 }}>
-              {(r.linhas || []).map((l, k) => (
-                <p key={k} style={{ margin: 0, fontSize: "0.8rem", color: c.texto, lineHeight: 1.5 }}>{l}</p>
-              ))}
-            </div>
-          )}
         </div>
-      ))}
+      )}
+      {itens !== null && !erro && itens.length === 0 && (
+        <p style={{ margin: 0, fontSize: "0.82rem", color: c.textoSub, lineHeight: 1.55 }}>
+          Nenhum resumo gerado ainda. O primeiro {quandoChega || "chega no horário escolhido em Config"} — mesmo que não haja missão feita, ele mostra isso.
+        </p>
+      )}
+      {(itens || []).map((r, i) => {
+        const linhas = Array.isArray(r.linhas) ? r.linhas.filter((l) => typeof l === "string" && l.trim()) : [];
+        const estaAberto = aberto === i;
+        return (
+          <div key={r.id} style={{ borderTop: i ? `1px solid ${c.borda}` : "none" }}>
+            <button
+              onClick={() => setAberto(estaAberto ? -1 : i)}
+              aria-expanded={estaAberto}
+              style={{
+                all: "unset", cursor: "pointer", display: "flex", justifyContent: "space-between",
+                alignItems: "center", width: "100%", gap: 8, padding: "12px 0",
+                boxSizing: "border-box", minHeight: 48,
+              }}
+            >
+              <span style={{ fontSize: "0.88rem", fontWeight: 800, color: c.texto, lineHeight: 1.45, overflowWrap: "anywhere" }}>
+                {r.titulo || "Resumo"}
+                <span style={{ display: "block", fontSize: "0.74rem", fontWeight: 700, color: c.textoSub }}>
+                  {estaAberto ? "Toque para esconder" : "Toque para ver o conteúdo"}
+                </span>
+              </span>
+              <span style={{ fontSize: "0.78rem", fontWeight: 800, color: c.textoSub, flexShrink: 0 }}>
+                {dataCurta(r.criadoEm)} {estaAberto ? "▾" : "▸"}
+              </span>
+            </button>
+            {estaAberto && (
+              <div style={{ padding: "0 0 12px", display: "flex", flexDirection: "column", gap: 6 }}>
+                {linhas.length > 0 ? linhas.map((l, k) => (
+                  <p key={k} style={{ margin: 0, fontSize: "0.85rem", color: c.texto, lineHeight: 1.55, overflowWrap: "anywhere" }}>{l}</p>
+                )) : (
+                  <p style={{ margin: 0, fontSize: "0.84rem", color: c.textoSub, lineHeight: 1.55 }}>
+                    Este resumo antigo foi guardado sem o texto do conteúdo, então não há o que mostrar dele.
+                    Os resumos novos já vêm com o conteúdo completo aqui.
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }
