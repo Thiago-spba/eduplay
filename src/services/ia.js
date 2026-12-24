@@ -77,7 +77,7 @@ export async function gerarMissaoIA({ disciplina, serie, bimestre, tema, isDemo,
     const codigoDemo = [
       'EMAIL_INVALIDO', 'EMAIL_DESCARTAVEL', 'EMAIL_SEM_MX',
       'EMAIL_SEM_CONSENTIMENTO', 'EMAIL_JA_USADO', 'EMAIL_DNS_INDISPONIVEL',
-      'DEMO_LIMITE_DIARIO', 'DEMO_LIMITE_IP', 'DEMO_GERANDO',
+      'DEMO_LIMITE_DIARIO', 'DEMO_LIMITE_IP', 'DEMO_GERANDO', 'DEMO_QUALIDADE',
     ].find(codigo => String(error?.message || '').includes(codigo));
     if (codigoDemo) throw new Error(codigoDemo);
     if (error?.code === 'already-exists') {

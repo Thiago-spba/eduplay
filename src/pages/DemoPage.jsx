@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTema } from "../context/ThemeContext";
 import { gerarMissaoIA } from "../services/ia";
@@ -243,32 +243,53 @@ function QuizDemo({ perguntas, onConcluir, cor, c, textoFinal = "🏁 Ver Result
 // completa: WhatsApp com a mensagem pronta, compartilhar do aparelho ou
 // copiar. Sem alert(): alguns navegadores embutidos suprimem o diálogo.
 function EnviarResponsavel({ c, mensagem }) {
-  const [copiada, setCopiada] = useState(false);
+  const [retorno, setRetorno] = useState("");
+  const [mostrarTexto, setMostrarTexto] = useState(false);
   const podeCompartilhar = typeof navigator !== "undefined" && typeof navigator.share === "function";
+  const linkWhatsApp = `https://wa.me/?text=${encodeURIComponent(mensagem)}`;
 
   const enviarWhatsApp = () => {
-    window.open(`https://wa.me/?text=${encodeURIComponent(mensagem)}`, "_blank");
+    const janela = window.open(linkWhatsApp, "_blank");
+    if (!janela) {
+      // Navegador embutido/sem compartilhamento: nao fica sem resposta —
+      // mostra o link tocavel e a mensagem para copiar.
+      setMostrarTexto(true);
+      setRetorno("Não consegui abrir o WhatsApp daqui. Toque no link verde abaixo ou copie a mensagem e cole na conversa do seu responsável.");
+    } else {
+      setRetorno("Abrindo o WhatsApp com a mensagem pronta — é só escolher seu responsável e enviar.");
+    }
   };
   const compartilhar = async () => {
     try {
       await navigator.share({ title: "EduPlay", text: mensagem });
-    } catch { /* criança cancelou o compartilhamento */ }
+      setRetorno("Mensagem compartilhada. Se não foi para o seu responsável, use o botão verde ou copie a mensagem.");
+    } catch (err) {
+      if (err?.name === "AbortError") {
+        setRetorno("Compartilhamento cancelado. Você ainda pode enviar pelo WhatsApp ou copiar a mensagem.");
+      } else {
+        setMostrarTexto(true);
+        setRetorno("O compartilhamento deste aparelho não respondeu. Copie a mensagem abaixo ou use o link do WhatsApp.");
+      }
+    }
   };
   const copiarMensagem = async () => {
     try {
-      if (navigator.clipboard) {
+      if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(mensagem);
       } else {
         const el = document.createElement("textarea");
         el.value = mensagem;
         document.body.appendChild(el);
         el.select();
-        document.execCommand("copy");
+        const ok = document.execCommand("copy");
         document.body.removeChild(el);
+        if (!ok) throw new Error("copia recusada");
       }
-      setCopiada(true);
-      setTimeout(() => setCopiada(false), 3000);
-    } catch { /* sem permissão de cópia: WhatsApp/compartilhar continuam */ }
+      setRetorno("✅ Mensagem copiada! Cole na conversa do seu responsável.");
+    } catch {
+      setMostrarTexto(true);
+      setRetorno("Não consegui copiar automaticamente. Toque e segure no texto abaixo para copiar na mão.");
+    }
   };
 
   return (
@@ -325,9 +346,39 @@ function EnviarResponsavel({ c, mensagem }) {
             cursor: "pointer", fontFamily: "'Nunito', sans-serif",
           }}
         >
-          {copiada ? "✅ Mensagem copiada!" : "📋 Copiar mensagem"}
+          📋 Copiar mensagem
         </button>
       </div>
+      {retorno && (
+        <p role="status" aria-live="polite" style={{ fontSize: "0.88rem", color: c.texto, lineHeight: 1.55, margin: "12px 0 0" }}>
+          {retorno}
+        </p>
+      )}
+      {mostrarTexto && (
+        <>
+          <a
+            href={linkWhatsApp}
+            target="_blank"
+            rel="noreferrer"
+            style={{ display: "block", marginTop: 12, color: "#128C4B", fontWeight: 900, fontSize: "0.95rem" }}
+          >
+            Abrir WhatsApp com a mensagem pronta →
+          </a>
+          <textarea
+            readOnly
+            value={mensagem}
+            rows={6}
+            aria-label="Mensagem pronta para o responsável"
+            onFocus={(ev) => ev.target.select()}
+            style={{
+              width: "100%", boxSizing: "border-box", marginTop: 12, padding: "12px",
+              borderRadius: 12, border: `2px solid ${c.borda}`, background: c.card2,
+              color: c.texto, fontSize: "0.9rem", lineHeight: 1.5,
+              fontFamily: "'Nunito', sans-serif",
+            }}
+          />
+        </>
+      )}
     </div>
   );
 }
@@ -546,6 +597,9 @@ export default function DemoPage() {
   const [notaExplique, setNotaExplique] = useState(null);
   const [resultado, setResultado] = useState(null);
   const [avisoDemo, setAvisoDemo] = useState("");
+  const [avisoEmail, setAvisoEmail] = useState("");
+  const avisoDemoRef = useRef(null);
+  const avisoEmailRef = useRef(null);
   const [mostrarEmail, setMostrarEmail] = useState(false);
   const [emailInteressado, setEmailInteressado] = useState("");
   const [consentimentoNovidades, setConsentimentoNovidades] = useState(false);
@@ -580,6 +634,16 @@ export default function DemoPage() {
     verificar();
   }, []);
 
+  // Falha nunca em silencio nem fora da tela: ao voltar ao formulario,
+  // rola ate o aviso (antes ele podia ficar abaixo da dobra e parecia
+  // que nada tinha acontecido).
+  useEffect(() => {
+    if (avisoDemo) avisoDemoRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [avisoDemo]);
+  useEffect(() => {
+    if (avisoEmail) avisoEmailRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [avisoEmail]);
+
   // ── Fazer a mini-missão ──
   // modo "amostra": guardada por série+bimestre+disciplina, sem e-mail.
   // modo "nova_email": gerada na hora só para esta pessoa, 1 por e-mail.
@@ -587,15 +651,16 @@ export default function DemoPage() {
     if (!disciplinaSel) return;
     if (modo === "nova_email") {
       if (!emailInteressado.trim()) {
-        setAvisoDemo("Digite seu e-mail para gerar a mini-missão nova.");
+        setAvisoEmail("Digite seu e-mail para gerar a mini-missão nova.");
         return;
       }
       if (!consentimentoNovidades) {
-        setAvisoDemo("Marque a caixinha de consentimento para continuar.");
+        setAvisoEmail("Marque a caixinha de consentimento, logo abaixo do e-mail, para continuar.");
         return;
       }
     }
     setAvisoDemo("");
+    setAvisoEmail("");
     setEtapa("gerando");
     try {
       const serie = serieSel;
@@ -612,6 +677,9 @@ export default function DemoPage() {
         consentimentoNovidades: modo === "nova_email" ? consentimentoNovidades : false,
       });
 
+      if (!missaoGerada?.titulo || !Array.isArray(missaoGerada?.atividades?.quiz)) {
+        throw new Error("DEMO_QUALIDADE");
+      }
       setDemoInfo({
         disciplina: disc.label,
         assunto: missaoGerada.titulo || disc.label,
@@ -625,18 +693,33 @@ export default function DemoPage() {
     } catch (err) {
       console.error("Erro na demo:", err);
       const codigo = String(err.message || "");
-      const avisos = {
-        EMAIL_INVALIDO: "Esse e-mail não parece válido. Confira e tente de novo.",
+      const avisosEmail = {
+        EMAIL_INVALIDO: "Esse e-mail não parece válido. Confira o endereço digitado acima e tente de novo.",
         EMAIL_DESCARTAVEL: "Use um e-mail de verdade, não um endereço temporário/descartável.",
-        EMAIL_SEM_MX: "Esse domínio não recebe e-mail. Confira o endereço e tente de novo.",
-        EMAIL_SEM_CONSENTIMENTO: "Marque a caixinha de consentimento para continuar.",
-        EMAIL_JA_USADO: "Este e-mail já gerou a mini-missão nova. Você ainda pode fazer a amostra guardada, sem e-mail.",
-        EMAIL_DNS_INDISPONIVEL: "Não consegui conferir esse e-mail agora. Tente novamente em alguns instantes.",
-        DEMO_LIMITE_DIARIO: "Muitas mini-missões novas hoje. A amostra guardada continua disponível; tente a nova amanhã.",
-        DEMO_LIMITE_IP: "Muitas mini-missões novas desta rede hoje. A amostra guardada continua disponível; tente a nova amanhã.",
-        DEMO_GERANDO: "Esta amostra está sendo preparada agora. Aguarde um instante e tente de novo.",
+        EMAIL_SEM_MX: "Esse domínio não recebe e-mail. Confira o endereço acima e tente de novo.",
+        EMAIL_SEM_CONSENTIMENTO: "Marque a caixinha de consentimento, logo abaixo do e-mail, para continuar.",
+        EMAIL_JA_USADO: "Este e-mail já gerou a mini-missão nova (é 1 por e-mail). Você ainda pode fazer a amostra guardada, sem e-mail, no botão acima.",
+        EMAIL_DNS_INDISPONIVEL: "Não consegui conferir esse e-mail agora. Aguarde alguns instantes e toque em gerar de novo — nada foi consumido.",
       };
-      setAvisoDemo(avisos[codigo] || "Não consegui preparar a demonstração agora. Tente novamente em alguns instantes — nada foi consumido.");
+      if (avisosEmail[codigo]) {
+        setMostrarEmail(true);
+        setAvisoEmail(avisosEmail[codigo]);
+      } else if (codigo === "DEMO_LIMITE_IP" || codigo === "DEMO_LIMITE_DIARIO") {
+        // Limite do dia: dizer o que fazer, sem parecer quebrado. Na
+        // amostra, a combinacao ainda nao guardada e que nao pode ser
+        // preparada hoje; as ja guardadas continuam abrindo.
+        setAvisoDemo(modo === "nova_email"
+          ? "O limite de mini-missões novas de hoje acabou nesta rede. Seu e-mail NÃO foi consumido: faça a amostra guardada agora (sem e-mail) ou volte amanhã para gerar a sua."
+          : "Esta combinação ainda não tem amostra guardada e o limite de preparo de hoje nesta rede acabou. Escolha outra disciplina, série ou bimestre para fazer uma amostra já pronta, ou tente esta amanhã.");
+      } else if (codigo === "DEMO_GERANDO") {
+        setAvisoDemo("Esta amostra está sendo preparada agora para todo mundo. Aguarde alguns instantes e toque de novo.");
+      } else if (codigo === "DEMO_QUALIDADE") {
+        setAvisoDemo(modo === "nova_email"
+          ? "A mini-missão gerada não passou no controle de qualidade, então não foi entregue — e seu e-mail não foi consumido. Toque em gerar de novo ou faça a amostra guardada."
+          : "A amostra desta combinação não passou no controle de qualidade e não foi guardada. Toque de novo para tentar outra vez ou escolha outra disciplina, série ou bimestre.");
+      } else {
+        setAvisoDemo("Não consegui preparar a demonstração agora. Confira sua conexão e toque de novo — nada foi consumido. Se continuar, escolha outra disciplina, série ou bimestre.");
+      }
       setEtapa("escolha");
     }
   };
@@ -1024,6 +1107,7 @@ export default function DemoPage() {
 
             {avisoDemo && (
               <p
+                ref={avisoDemoRef}
                 role="alert"
                 style={{
                   background: "#F59E0B14", border: "2px dashed #F59E0B88", borderRadius: 14,
@@ -1095,7 +1179,7 @@ export default function DemoPage() {
                     autoComplete="email"
                     inputMode="email"
                     value={emailInteressado}
-                    onChange={(ev) => setEmailInteressado(ev.target.value)}
+                    onChange={(ev) => { setEmailInteressado(ev.target.value); setAvisoEmail(""); }}
                     placeholder="responsavel@exemplo.com.br"
                     style={{
                       width: "100%", minHeight: 52, boxSizing: "border-box",
@@ -1105,11 +1189,24 @@ export default function DemoPage() {
                       outline: "none", marginBottom: 12,
                     }}
                   />
+                  {avisoEmail && (
+                    <p
+                      ref={avisoEmailRef}
+                      role="alert"
+                      style={{
+                        background: "#F59E0B14", border: "2px dashed #F59E0B88", borderRadius: 14,
+                        padding: "12px 14px", color: c.texto, fontSize: "0.88rem",
+                        lineHeight: 1.55, margin: "0 0 12px",
+                      }}
+                    >
+                      {avisoEmail}
+                    </p>
+                  )}
                   <label style={{ display: "flex", gap: 10, alignItems: "flex-start", cursor: "pointer", marginBottom: 14 }}>
                     <input
                       type="checkbox"
                       checked={consentimentoNovidades}
-                      onChange={(ev) => setConsentimentoNovidades(ev.target.checked)}
+                      onChange={(ev) => { setConsentimentoNovidades(ev.target.checked); setAvisoEmail(""); }}
                       style={{ width: 22, height: 22, flexShrink: 0, marginTop: 1, accentColor: "#00D4AA" }}
                     />
                     <span style={{ fontSize: "0.85rem", color: c.texto, lineHeight: 1.55 }}>
