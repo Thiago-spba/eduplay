@@ -64,6 +64,8 @@ test("nenhum preço do plano escrito na mão fora de precos.js", () => {
     /R\$\s?(20|35|50|180|315|450)\b/, // valores da tabela
     />\s*(20|35|50)\s*</, // número grande solto no card de preço
     /19,90|24,90|99,90/, // preços antigos
+    /R\$\s?(30|200)\b/, // preços antigos da vistoria 24/12 (família 2-3 / ano)
+    /2 a 3 (crianças|filhos)/, // faixa antiga de preço família
   ];
   const ofensores = [];
   for (const caminho of arquivos(SRC)) {

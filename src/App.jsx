@@ -12,6 +12,7 @@ import { useTimer } from "./hooks/useTimer";
 import { useParentLock } from "./hooks/useParentLock";
 import { estadoDescanso } from "./utils/datas";
 import { podeTerSessaoResponsavel } from "./utils/sessaoResponsavel";
+import { mostrarConviteDemo } from "./utils/mostrarDemo";
 import PlanoExpiradoCrianca from "./components/PlanoExpiradoCrianca";
 
 // ── Estáticos — carregam sempre no boot (sem Firebase) ──
@@ -235,6 +236,12 @@ export default function App() {
   const isRotaPais = pathname === "/pais";
   const isRotaAdmin = pathname === "/admin";
   const isRotaAgente = pathname.startsWith("/agente/");
+  // Pagante/trial ativo não vê convite de demonstração (mostrarDemo.js)
+  const mostrarDemo = mostrarConviteDemo({
+    codigoSalvo: localStorage.getItem("eduplay_codigo_acesso") || "",
+    planoExpirado,
+    responsavelLogado: Boolean(paisUser),
+  });
 
   // ── Auth sob demanda ──
   // O Firebase Auth só é baixado quando a rota exige (/login, /pais, /admin)
@@ -337,6 +344,10 @@ export default function App() {
   // salva neste aparelho não usa a demonstração para contornar o plano:
   // ela cai no portão mais abaixo.
   const codigoParaDemo = localStorage.getItem("eduplay_codigo_acesso") || "";
+  // Quem já tem acesso ativo não usa a demonstração nem por URL direta.
+  if (isRotaDemo && codigoParaDemo && planoExpirado === false) {
+    return <Navigate to="/" replace />;
+  }
   if (isRotaDemo && !playerName && !codigoParaDemo) {
     return (
       <Suspense fallback={PageLoader}>
@@ -423,8 +434,9 @@ export default function App() {
     return <VerificacaoPlano erro navigate={navigate} />;
   }
 
-  // Demonstração com código salvo só chega aqui se o plano estiver
-  // ativo; expirado/conferindo/erro já foram barrados pelo portão.
+  // Demonstração com código salvo e plano expirado: o portão acima já
+  // barra criança salva; ativo foi redirecionado antes. Sobra o caso
+  // sem criança neste aparelho, que usa a amostra normalmente.
   if (isRotaDemo) {
     return (
       <Suspense fallback={PageLoader}>
@@ -445,12 +457,13 @@ export default function App() {
         <LandingPage
           onComecar={() => setViaLanding(true)}
           onResponsavel={() => navigate("/login")}
+          mostrarDemo={mostrarDemo}
         />
       );
     }
     return (
       <Suspense fallback={PageLoader}>
-        <CodigoPage onRegister={saveName} onVoltar={() => setViaLanding(false)} />
+        <CodigoPage onRegister={saveName} onVoltar={() => setViaLanding(false)} mostrarDemo={mostrarDemo} />
       </Suspense>
     );
   }

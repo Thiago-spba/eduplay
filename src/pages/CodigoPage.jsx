@@ -175,7 +175,7 @@ function PlantaCodigo() {
   );
 }
 
-export default function CodigoPage() {
+export default function CodigoPage({ mostrarDemo = true }) {
   const navigate = useNavigate();
   const { tema, alternarTema } = useTema();
   const e = tema === "escuro";
@@ -425,6 +425,7 @@ export default function CodigoPage() {
           </button>
         </div>
 
+        {mostrarDemo && (
         <div
           style={{
             display: "flex",
@@ -441,7 +442,9 @@ export default function CodigoPage() {
           </span>
           <div style={{ flex: 1, height: 1, background: c.borda }} />
         </div>
+        )}
 
+        {mostrarDemo && (
         <div
           style={{
             width: "100%",
@@ -502,6 +505,7 @@ export default function CodigoPage() {
             Sem cadastro · Sem cartão · Sem compromisso
           </p>
         </div>
+        )}
       </div>
 
       <style>{`

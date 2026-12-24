@@ -19,7 +19,7 @@ const FRASES = {
     "Currículo Paulista. Em casa.",
     "Acompanhe cada passo em tempo real.",
     "Diversão que virou aprendizado.",
-    "Garantia de 30 dias, com condições claras.",
+    "Resumo claro para a família, toda semana.",
     "A escola continua em casa.",
   ],
 };
@@ -392,7 +392,7 @@ function CardBeneficios({ tema }) {
 /* ═══════════════════════════════════════════════════════════════
    LANDING PAGE
    ═══════════════════════════════════════════════════════════════ */
-export default function LandingPage({ onComecar, onResponsavel }) {
+export default function LandingPage({ onComecar, onResponsavel, mostrarDemo = true }) {
   const { tema, alternarTema } = useTema();
   const navigate = useNavigate();
   const [publico, setPublico] = useState("estudante");
@@ -622,9 +622,9 @@ export default function LandingPage({ onComecar, onResponsavel }) {
             )}
           </button>
 
-          {/* Amostra grátis visível para qualquer visitante (antes só
-              aparecia dentro das seções de venda do responsável, abaixo
-              da rolagem — quem chegava não encontrava). */}
+          {/* Amostra grátis para visitante/conta sem plano. Pagante e
+              trial ativo não veem convite de teste (mostrarDemo.js). */}
+          {mostrarDemo && (
           <button
             onClick={() => navigate("/demo")}
             style={{
@@ -646,6 +646,7 @@ export default function LandingPage({ onComecar, onResponsavel }) {
               Escolha série, bimestre e disciplina · depois, 5 dias úteis grátis · a partir de {precoTexto(1)}
             </span>
           </button>
+          )}
 
           <p
             style={{
@@ -660,7 +661,7 @@ export default function LandingPage({ onComecar, onResponsavel }) {
 
           {/* Seções de venda para o responsável */}
           {publico === "responsavel" && (
-            <VendasResponsavel tema={tema} onComecar={handleAcaoBotao} onDemo={() => navigate("/demo")} />
+            <VendasResponsavel tema={tema} onComecar={handleAcaoBotao} onDemo={mostrarDemo ? () => navigate("/demo") : null} />
           )}
         </div>
       </div>
