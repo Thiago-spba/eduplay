@@ -10,6 +10,7 @@ import {
 import { useTema } from "../context/ThemeContext";
 import DescansoCrianca from "../components/DescansoCrianca";
 import { estadoDescanso } from "../utils/datas";
+import { precoTexto } from "../utils/precos";
 
 const MSGS = [
   {
@@ -45,7 +46,7 @@ const MSGS = [
     accent: "É sobre não parar quando está difícil.",
   },
   {
-    main: "Menos que R$1 por dia",
+    main: `A partir de ${precoTexto(1)}`,
     accent: "separa você das suas missões.",
   },
   {
@@ -348,8 +349,8 @@ function TrialExpirado({ navigate }) {
             {[
               "🎯 Missões alinhadas ao Currículo Paulista e BNCC",
               "🏫 Preparação desde o básico para Etec, Fatec e colégios federais",
-              "📊 Acompanhamento diário com relatório mensal",
-              "💡 Menos que R$1 por dia — menos que uma pizza por mês",
+              "📊 Painel para o responsável acompanhar notas e evolução",
+              `💡 Plano família a partir de ${precoTexto(1)} — menos que uma pizza por mês`,
             ].map((b, i) => (
               <p
                 key={i}
@@ -415,7 +416,7 @@ Meu acesso ao EduPlay pausou.
 
 Eu estava estudando todo dia — História, Matemática, Português, Ciências...
 
-São só R$20 por mês para 1 filho, menos que R$1 por dia. Bem menos que cursinho.
+O plano família começa em ${precoTexto(1)} para 1 filho. Bem menos que cursinho.
 
 Você pode reativar aqui 👇
 https://eduplay.olloapp.com.br/pais`;

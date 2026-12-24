@@ -10,6 +10,7 @@ import VideoAula from "../components/VideoAula";
 import { notaFinalMissao, mensagemResultado } from "../utils/notaMissao";
 import { buscaVideos, linkBuscaVideos } from "../utils/videos";
 import { mensagemParaResponsavel } from "../utils/compartilharDemo";
+import { precoTexto } from "../utils/precos";
 import { httpsCallable } from "firebase/functions";
 import { functions } from "../services/firebaseFunctions";
 
@@ -445,7 +446,7 @@ function TelaConversao({ c, e, alternarTema, demoInfo, resultadoInfo, navigate }
                 margin: "0 0 4px",
               }}
             >
-              Depois, <strong style={{ color: c.texto }}>a partir de R$ 20,00/mês</strong>
+              Depois, <strong style={{ color: c.texto }}>a partir de {precoTexto(1)}</strong>
             </p>
             <p
               style={{
@@ -1602,7 +1603,7 @@ export default function DemoPage() {
               Isso foi só a amostra. 🎓
             </p>
             <p style={{ fontSize: "0.88rem", color: c.textoSub, margin: "0 0 14px", lineHeight: 1.55 }}>
-              Com cadastro, são <strong style={{ color: c.texto }}>5 dias úteis grátis</strong> de missões completas — depois, a partir de R$ 20,00/mês (plano família). Na versão completa tem ainda:
+              Com cadastro, são <strong style={{ color: c.texto }}>5 dias úteis grátis</strong> de missões completas — depois, a partir de {precoTexto(1)} (plano família: 2 filhos {precoTexto(2)}, 3 filhos {precoTexto(3)}). Na versão completa tem ainda:
             </p>
             {VERSAO_COMPLETA.map((item) => (
               <p key={item} style={{ fontSize: "0.88rem", color: c.texto, margin: "0 0 8px", lineHeight: 1.45 }}>
@@ -1626,7 +1627,7 @@ export default function DemoPage() {
                 marginTop: 8,
               }}
             >
-              Começar os 5 dias grátis →
+              Começar os 5 dias úteis grátis →
             </button>
           </div>
 

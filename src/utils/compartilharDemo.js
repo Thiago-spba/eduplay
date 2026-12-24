@@ -6,6 +6,8 @@
 // itens que o validador automático de coerência sinaliza — nunca prometer
 // revisão humana de todas as missões.
 
+import { precoTexto } from "./precos.js";
+
 export const LINK_EDUPLAY = "https://eduplay.olloapp.com.br";
 
 export function mensagemParaResponsavel({
@@ -38,7 +40,7 @@ export function mensagemParaResponsavel({
     "",
     "As missões passam por uma revisão automática de coerência, e a revisão pedagógica de professores e pedagogos é focada nos itens que essa revisão sinaliza.",
     "",
-    "São 5 dias úteis grátis para testar, depois R$ 20,00/mês. Você pode liberar para mim aqui:",
+    `São 5 dias úteis grátis para testar, depois a partir de ${precoTexto(1)} no plano família (2 filhos ${precoTexto(2)}, 3 filhos ${precoTexto(3)}). Você pode liberar para mim aqui:`,
     LINK_EDUPLAY,
   ].join("\n");
 }

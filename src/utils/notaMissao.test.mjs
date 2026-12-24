@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert";
-import { pontosExplicacao, pontosBaseMissao, notaFinalMissao, mensagemResultado } from "./notaMissao.js";
+import { pontosExplicacao, pontosBaseMissao, notaFinalMissao, mensagemResultado, tituloExplicacao } from "./notaMissao.js";
 import { periodoPremio, metaPremioAtingida } from "./premiacao.js";
 
 // ── Nota 0–5: Quiz 2 + atividade 1 + explicação 2 (proposta aprovada) ──
@@ -150,4 +150,12 @@ test("premiação quinzenal e bimestral: chaves e fim útil", () => {
 test("premiação: período antigo fora da graça não dispara atrasado", () => {
   // semana de 21/12 toda feita, mas só abriu em 11/01: graça vencida
   assert.equal(metaPremioAtingida("Semanal", "2027-01-11", missoesSemana("2026-12-25")), null);
+});
+
+test("tituloExplicacao: elogio só com nota que sustenta o elogio", () => {
+  assert.match(tituloExplicacao(9), /Mandou muito bem/);
+  assert.match(tituloExplicacao(6), /Boa explicação/);
+  assert.doesNotMatch(tituloExplicacao(5), /Boa|muito bem/);
+  assert.match(tituloExplicacao(5), /uma parte/);
+  assert.match(tituloExplicacao(2), /explicar melhor/);
 });

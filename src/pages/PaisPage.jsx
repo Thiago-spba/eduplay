@@ -10,7 +10,8 @@ import AvatarCrianca, { AVATARES_SVG } from "../components/AvatarCrianca";
 import { ConfigResumo, CaixaResumos } from "../components/ResumoPais";
 import { functions } from "../services/firebaseFunctions";
 import { pinValido } from "../utils/pinParental";
-import { precoFamilia, rotuloFilhos } from "../utils/precos";
+import { precoFamilia, precoTexto, rotuloFilhos, rotuloAdicionarFilhos, tabelaPrecosTexto, textoPorDia } from "../utils/precos";
+import { comprimirFoto, validarArquivoFoto, mensagemErroFoto } from "../utils/fotoUpload";
 import { auth } from "../services/auth";
 import {
   getResponsavel,
@@ -38,27 +39,10 @@ import {
   inicioSemanaSP,
 } from "../services/db";
 
-// Foto da criança: recorta quadrada e comprime no navegador (256x256,
-// JPEG) antes de subir — arquivo final de poucos KB, leve para abrir.
-async function comprimirFotoCrianca(file) {
-  const bitmap = await createImageBitmap(file);
-  const lado = Math.min(bitmap.width, bitmap.height);
-  const canvas = document.createElement("canvas");
-  canvas.width = 256;
-  canvas.height = 256;
-  const ctx = canvas.getContext("2d");
-  ctx.drawImage(bitmap, (bitmap.width - lado) / 2, (bitmap.height - lado) / 2, lado, lado, 0, 0, 256, 256);
-  bitmap.close?.();
-  return new Promise((resolve, reject) =>
-    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("compressao"))), "image/jpeg", 0.82),
-  );
-}
-
 const MAX_MISSOES_DIA_DEFAULT = 3;
 const VERSAO_TERMOS = "1.0";
-// Depoimentos desligados (auditoria out/2026): os textos atuais não são de famílias reais
-// com autorização por escrito. Religar (true) só com depoimentos verdadeiros do piloto.
-const MOSTRAR_DEPOIMENTOS = false;
+// Sem depoimentos no código: só entram depoimentos reais do piloto,
+// com autorização por escrito da família.
 // Desde out/2026 a 3ª atividade vale até 1 ponto proporcional, então a nota pode ter decimais (ex.: 3,75)
 const fmtPontos = (n) => String(Math.round((Number(n) || 0) * 100) / 100).replace(".", ",");
 
@@ -741,12 +725,14 @@ function CardCategoriaEscolas({ categoria, serie, c, e }) {
                 </p>
                 <span
                   style={{
-                    fontSize: "0.62rem",
+                    fontSize: "0.72rem",
                     fontWeight: 800,
                     padding: "3px 8px",
                     borderRadius: 6,
-                    flexShrink: 0,
-                    whiteSpace: "nowrap",
+                    flexShrink: 1,
+                    minWidth: 0,
+                    textAlign: "center",
+                    lineHeight: 1.3,
                     color:
                       escola.custo === "Gratuito"
                         ? "#00D4AA"
@@ -803,576 +789,6 @@ function CardCategoriaEscolas({ categoria, serie, c, e }) {
           </p>
         </div>
       )}
-    </div>
-  );
-}
-
-// ── Card Assinatura ──
-// ── Card Assinatura ──
-function CardAssinatura({ c, e, filho, functions, userPai }) {
-  const [carregando, setCarregando] = useState(false);
-  const [erro, setErro] = useState("");
-  const [emailAlternativo, setEmailAlternativo] = useState("");
-  const [usarEmailAlternativo, setUsarEmailAlternativo] = useState(false);
-  const [metodoPag, setMetodoPag] = useState("credito");
-  const [pixData, setPixData] = useState(null);
-  const [pixCopiado, setPixCopiado] = useState(false);
-  const [depoimentoAtivo, setDepoimentoAtivo] = useState(0);
-
-  const DEPOIMENTOS = [
-    {
-      nome: "Camila Ferreira Santos",
-      texto:
-        "Meu filho ficava o dia todo no celular jogando. Agora ele ainda joga, mas tem o tempo dele de estudo pelo celular também. Pelo menos o celular tá servindo pra algo a mais.",
-    },
-    {
-      nome: "Rosana Oliveira Martins",
-      texto:
-        "Minha filha chegava da escola e jogava o caderno no canto. Hoje ela abre o app sozinha antes de eu pedir. Ainda não acredito que foi tão rápido.",
-    },
-    {
-      nome: "Patrícia Lima Souza",
-      texto:
-        "Sempre briguei com meu filho por causa do celular. Agora uso o próprio celular pra ele estudar. Ele não percebe que tá aprendendo, acha que tá só jogando.",
-    },
-    {
-      nome: "Marcos Andrade Costa",
-      texto:
-        "Meu filho me falou que as missões parecem um jogo. Pra mim tanto faz, o que importa é que ele para de reclamar quando chega a hora de estudar.",
-    },
-  ];
-
-  const emailFinal =
-    usarEmailAlternativo && emailAlternativo.trim()
-      ? emailAlternativo.trim()
-      : userPai?.email || auth.currentUser?.email || "";
-
-  const assinar = async () => {
-    if (!filho?.id) return;
-    if (!emailFinal) {
-      setErro("Informe um email para continuar.");
-      return;
-    }
-    setCarregando(true);
-    setErro("");
-    try {
-      if (metodoPag === "pix") {
-        const criarPix = httpsCallable(functions, "criarPagamentoPix");
-        const res = await criarPix({
-          codigoAcesso: filho.id,
-          emailResponsavel: emailFinal,
-          nomeResponsavel: userPai?.displayName || "Responsavel",
-        });
-        if (res.data?.qrCode) {
-          setPixData(res.data);
-        } else {
-          setErro("Nao foi possivel gerar o PIX. Tente novamente.");
-        }
-      } else {
-        const criarAssinatura = httpsCallable(functions, "criarAssinatura");
-        const res = await criarAssinatura({
-          codigoAcesso: filho.id,
-          emailResponsavel: emailFinal,
-          nomeResponsavel: userPai?.displayName || "Responsavel",
-        });
-        if (res.data?.checkoutUrl) {
-          window.open(res.data.checkoutUrl, "_blank");
-        } else {
-          setErro("Nao foi possivel gerar o link. Tente novamente.");
-        }
-      }
-    } catch (err) {
-      setErro("Erro ao conectar. Tente novamente.");
-    } finally {
-      setCarregando(false);
-    }
-  };
-
-  const dep = DEPOIMENTOS[depoimentoAtivo];
-  const verde = e ? "#00e0b3" : "#0F6E56";
-  const verdeBg = e ? "rgba(0,224,179,0.08)" : "rgba(15,110,86,0.06)";
-
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-      {/* Hero emocional */}
-      <div
-        style={{
-          background: e
-            ? "linear-gradient(135deg, #0D1F2D, #0A2E1F)"
-            : "linear-gradient(135deg, #E8FFF5, #F0FFF8)",
-          border: `2px solid ${e ? "rgba(0,196,122,0.3)" : "rgba(15,110,86,0.2)"}`,
-          borderRadius: 20,
-          padding: "24px 20px",
-          textAlign: "center",
-        }}
-      >
-        <div style={{ fontSize: "2.5rem", marginBottom: 8 }}>🚀</div>
-        <p
-          style={{
-            fontSize: "0.72rem",
-            fontWeight: 800,
-            color: verde,
-            textTransform: "uppercase",
-            letterSpacing: 1,
-            margin: "0 0 6px",
-          }}
-        >
-          Plano Mensal
-        </p>
-        <div
-          style={{
-            display: "flex",
-            alignItems: "baseline",
-            justifyContent: "center",
-            gap: 4,
-            marginBottom: 6,
-          }}
-        >
-          <span style={{ fontSize: "1rem", fontWeight: 700, color: verde }}>
-            R$
-          </span>
-          <span
-            style={{
-              fontSize: "3.5rem",
-              fontWeight: 900,
-              color: verde,
-              lineHeight: 1,
-            }}
-          >
-            20
-          </span>
-          <span style={{ fontSize: "1rem", fontWeight: 700, color: verde }}>
-            /mês
-          </span>
-        </div>
-        <p
-          style={{ fontSize: "0.75rem", color: c.textoSub, margin: "0 0 16px" }}
-        >
-          Menos que R$1 por dia • Cancele quando quiser
-        </p>
-        <p
-          style={{
-            fontSize: "0.95rem",
-            fontWeight: 800,
-            color: c.texto,
-            margin: "0 0 4px",
-            lineHeight: 1.5,
-          }}
-        >
-          O futuro do seu filho começa nas escolhas de hoje.
-        </p>
-        <p
-          style={{
-            fontSize: "0.82rem",
-            color: c.textoSub,
-            margin: 0,
-            lineHeight: 1.6,
-          }}
-        >
-          Cada missão concluída é um passo real em direção à ETEC, ao IFSP e às
-          melhores escolas de SP.
-        </p>
-      </div>
-
-      {/* Beneficios */}
-      <div
-        style={{
-          background: c.card,
-          border: `1.5px solid ${c.borda}`,
-          borderRadius: 16,
-          padding: "16px",
-        }}
-      >
-        <p
-          style={{
-            fontSize: "0.72rem",
-            fontWeight: 800,
-            color: c.textoSub,
-            textTransform: "uppercase",
-            letterSpacing: 1,
-            margin: "0 0 12px",
-          }}
-        >
-          O que está incluído
-        </p>
-        {[
-          {
-            icone: "🎯",
-            titulo: "Missões pelo Currículo Paulista e BNCC",
-            sub: "Conteúdo alinhado ao que a escola cobra",
-          },
-          {
-            icone: "🏫",
-            titulo: "Preparação para ETEC, IFSP e colégios federais",
-            sub: "Desde o 6º ano, no ritmo certo",
-          },
-          {
-            icone: "📊",
-            titulo: "Relatório completo de progresso",
-            sub: "Você acompanha tudo que seu filho aprende",
-          },
-          {
-            icone: "💡",
-            titulo: "Orientação Familiar com IA",
-            sub: "Apoio para conversar com seu filho sobre escola — não substitui profissional de saúde",
-          },
-          {
-            icone: "🔄",
-            titulo: "Missões únicas, nunca repetidas",
-            sub: "A IA cria atividades diferentes a cada vez",
-          },
-        ].map((b, i) => (
-          <div
-            key={i}
-            style={{
-              display: "flex",
-              alignItems: "flex-start",
-              gap: 12,
-              marginBottom: i < 4 ? 12 : 0,
-            }}
-          >
-            <div
-              style={{
-                width: 36,
-                height: 36,
-                borderRadius: 10,
-                background: `${verde}15`,
-                border: `1.5px solid ${verde}30`,
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                fontSize: "1.1rem",
-                flexShrink: 0,
-              }}
-            >
-              {b.icone}
-            </div>
-            <div>
-              <p
-                style={{
-                  fontSize: "0.85rem",
-                  fontWeight: 800,
-                  color: c.texto,
-                  margin: "0 0 2px",
-                }}
-              >
-                {b.titulo}
-              </p>
-              <p style={{ fontSize: "0.72rem", color: c.textoSub, margin: 0 }}>
-                {b.sub}
-              </p>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {/* Depoimentos (desligados — ver MOSTRAR_DEPOIMENTOS) */}
-      {MOSTRAR_DEPOIMENTOS && (
-      <div
-        style={{
-          background: c.card,
-          border: `1.5px solid ${c.borda}`,
-          borderRadius: 16,
-          padding: "16px",
-        }}
-      >
-        <p
-          style={{
-            fontSize: "0.72rem",
-            fontWeight: 800,
-            color: c.textoSub,
-            textTransform: "uppercase",
-            letterSpacing: 1,
-            margin: "0 0 12px",
-          }}
-        >
-          O que os pais dizem
-        </p>
-        <div
-          style={{
-            background: verdeBg,
-            border: `1.5px solid ${verde}22`,
-            borderRadius: 12,
-            padding: "14px 16px",
-            marginBottom: 12,
-          }}
-        >
-          <p
-            style={{
-              fontSize: "0.85rem",
-              color: c.texto,
-              margin: "0 0 10px",
-              lineHeight: 1.6,
-              fontStyle: "italic",
-            }}
-          >
-            "{dep.texto}"
-          </p>
-          <p
-            style={{
-              fontSize: "0.75rem",
-              fontWeight: 800,
-              color: verde,
-              margin: 0,
-            }}
-          >
-            — {dep.nome}
-          </p>
-        </div>
-        <div style={{ display: "flex", gap: 6, justifyContent: "center" }}>
-          {DEPOIMENTOS.map((_, i) => (
-            <button
-              key={i}
-              onClick={() => setDepoimentoAtivo(i)}
-              style={{
-                width: 8,
-                height: 8,
-                borderRadius: "50%",
-                border: "none",
-                cursor: "pointer",
-                background: i === depoimentoAtivo ? verde : c.borda,
-                transform: i === depoimentoAtivo ? "scale(1.4)" : "scale(1)",
-                transition: "all 0.3s",
-              }}
-            />
-          ))}
-        </div>
-      </div>
-      )}
-
-      {/* Email */}
-      <div
-        style={{
-          background: c.card,
-          border: `1.5px solid ${c.borda}`,
-          borderRadius: 16,
-          padding: "16px",
-        }}
-      >
-        <p
-          style={{
-            fontSize: "0.72rem",
-            fontWeight: 800,
-            color: c.textoSub,
-            textTransform: "uppercase",
-            letterSpacing: 1,
-            margin: "0 0 8px",
-          }}
-        >
-          Email para o Mercado Pago
-        </p>
-        <div
-          style={{
-            background: e ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.04)",
-            borderRadius: 10,
-            padding: "10px 14px",
-            border: `1.5px solid ${c.borda}`,
-            fontSize: "0.85rem",
-            color: c.textoSub,
-            marginBottom: 8,
-          }}
-        >
-          {userPai?.email || "—"}
-        </div>
-        <button
-          onClick={() => setUsarEmailAlternativo(!usarEmailAlternativo)}
-          style={{
-            background: "none",
-            border: "none",
-            color: verde,
-            fontSize: "0.78rem",
-            fontWeight: 700,
-            cursor: "pointer",
-            padding: 0,
-            fontFamily: "'Nunito', sans-serif",
-          }}
-        >
-          {usarEmailAlternativo ? "▲ Usar meu email" : "▼ Usar outro email"}
-        </button>
-        {usarEmailAlternativo && (
-          <input
-            type="email"
-            placeholder="outro@email.com"
-            value={emailAlternativo}
-            onChange={(ev) => setEmailAlternativo(ev.target.value)}
-            style={{
-              width: "100%",
-              marginTop: 8,
-              padding: "10px 14px",
-              borderRadius: 10,
-              border: `1.5px solid ${c.borda}`,
-              background: e ? "rgba(255,255,255,0.06)" : "#fff",
-              color: c.texto,
-              fontSize: "0.85rem",
-              fontFamily: "'Nunito', sans-serif",
-              boxSizing: "border-box",
-              outline: "none",
-            }}
-          />
-        )}
-      </div>
-
-      {/* Metodo de pagamento */}
-      <div style={{ display: "flex", gap: 8 }}>
-        {[
-          { id: "credito", label: "💳 Cartão de crédito" },
-          { id: "pix", label: "⚡ PIX" },
-        ].map((m) => (
-          <button
-            key={m.id}
-            onClick={() => {
-              setMetodoPag(m.id);
-              setPixData(null);
-              setErro("");
-            }}
-            style={{
-              flex: 1,
-              padding: "10px 6px",
-              borderRadius: 12,
-              border: `2px solid ${metodoPag === m.id ? verde : c.borda}`,
-              background: metodoPag === m.id ? `${verde}15` : "transparent",
-              color: metodoPag === m.id ? verde : c.textoSub,
-              fontWeight: 800,
-              fontSize: "0.8rem",
-              cursor: "pointer",
-              fontFamily: "'Nunito', sans-serif",
-            }}
-          >
-            {m.label}
-          </button>
-        ))}
-      </div>
-
-      {/* PIX QR */}
-      {pixData && (
-        <div
-          style={{
-            background: e ? "rgba(0,212,170,0.08)" : "rgba(0,212,170,0.06)",
-            border: "2px solid #00D4AA44",
-            borderRadius: 16,
-            padding: "16px",
-            textAlign: "center",
-          }}
-        >
-          <p
-            style={{
-              fontSize: "0.8rem",
-              fontWeight: 800,
-              color: "#00D4AA",
-              margin: "0 0 10px",
-              textTransform: "uppercase",
-              letterSpacing: 1,
-            }}
-          >
-            ⚡ PIX gerado — pague agora
-          </p>
-          {pixData.qrCodeBase64 && (
-            <img
-              src={`data:image/png;base64,${pixData.qrCodeBase64}`}
-              alt="QR Code PIX"
-              style={{
-                width: 180,
-                height: 180,
-                borderRadius: 12,
-                marginBottom: 10,
-              }}
-            />
-          )}
-          <p
-            style={{
-              fontSize: "0.72rem",
-              color: c.textoSub,
-              margin: "0 0 10px",
-            }}
-          >
-            Válido por 30 minutos. Acesso liberado automaticamente após
-            pagamento.
-            <p
-              style={{
-                fontSize: "0.72rem",
-                color: "#F59E0B",
-                fontWeight: 700,
-                margin: "4px 0 10px",
-                lineHeight: 1.5,
-              }}
-            >
-              {periodo === "anual" ? "⚠️ PIX anual garante 365 dias de acesso." : "⚠️ PIX mensal garante 30 dias de acesso. Renove manualmente todo mês."}
-            </p>
-          </p>
-          <button
-            onClick={() => {
-              navigator.clipboard.writeText(pixData.qrCode);
-            }}
-            style={{
-              width: "100%",
-              padding: "11px",
-              borderRadius: 12,
-              border: "2px solid #00D4AA44",
-              background: "transparent",
-              color: "#00D4AA",
-              fontWeight: 800,
-              fontSize: "0.85rem",
-              cursor: "pointer",
-              fontFamily: "'Nunito', sans-serif",
-            }}
-          >
-            📋 Copiar código PIX
-          </button>
-        </div>
-      )}
-
-      {erro && (
-        <div
-          style={{
-            background: "#EF444415",
-            border: "1.5px solid #EF444430",
-            borderRadius: 10,
-            padding: "10px 14px",
-            fontSize: "0.8rem",
-            color: "#EF4444",
-            fontWeight: 700,
-          }}
-        >
-          ⚠️ {erro}
-        </div>
-      )}
-
-      {/* Botao CTA */}
-      <button
-        onClick={assinar}
-        disabled={carregando || !!pixData}
-        style={{
-          width: "100%",
-          padding: "16px",
-          borderRadius: 30,
-          border: "none",
-          fontSize: "1rem",
-          fontWeight: 900,
-          cursor: carregando ? "not-allowed" : "pointer",
-          background: carregando ? c.borda : e ? "#00c47a" : "#0F6E56",
-          color: "#fff",
-          boxShadow: carregando ? "none" : "0 4px 24px rgba(0,196,122,0.35)",
-          fontFamily: "'Nunito', sans-serif",
-          letterSpacing: 0.5,
-        }}
-      >
-        {carregando
-          ? "Aguarde..."
-          : metodoPag === "pix"
-            ? "⚡ Gerar QR Code PIX — R$20"
-            : "🚀 Garantir acesso agora — R$20/mês"}
-      </button>
-
-      <p
-        style={{
-          fontSize: "0.7rem",
-          color: c.textoSub,
-          textAlign: "center",
-          margin: 0,
-        }}
-      >
-        🔒 Pagamento seguro via Mercado Pago • Cancele quando quiser
-      </p>
     </div>
   );
 }
@@ -3291,7 +2707,7 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
         </div>
       </div>
 
-      {/* Seletor período: mensal R$ 20 ou anual R$ 180 */}
+      {/* Seletor período: mensal ou anual, preço da família */}
       <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
         {[
           { id: "mensal", label: `Mensal · R$ ${precoFamilia(qtdFilhos, "mensal")}` },
@@ -3383,30 +2799,54 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
           )}
           <p
             style={{
-              fontSize: "0.7rem",
+              fontSize: "0.78rem",
               color: c.textoSub,
-              margin: "0 0 10px",
+              margin: "0 0 6px",
+              lineHeight: 1.5,
             }}
           >
             Válido por 30 minutos. Acesso liberado automaticamente após
             pagamento.
+          </p>
+          <p
+            style={{
+              fontSize: "0.78rem",
+              color: "#B45309",
+              fontWeight: 700,
+              margin: "0 0 10px",
+              lineHeight: 1.5,
+            }}
+          >
+            {periodo === "anual" ? "⚠️ PIX anual garante 365 dias de acesso, sem renovação automática." : "⚠️ PIX mensal garante 30 dias de acesso. Renove manualmente todo mês."}
+          </p>
+          {pixData.qrCode && (
             <p
               style={{
-                fontSize: "0.72rem",
-                color: "#F59E0B",
-                fontWeight: 700,
-                margin: "4px 0 10px",
-                lineHeight: 1.5,
+                fontSize: "0.68rem",
+                color: c.textoSub,
+                fontFamily: "monospace",
+                wordBreak: "break-all",
+                userSelect: "all",
+                background: c.card,
+                border: `1px solid ${c.borda}`,
+                borderRadius: 8,
+                padding: "8px",
+                margin: "0 0 10px",
+                lineHeight: 1.4,
               }}
             >
-              ⚠️ PIX garante 30 dias de acesso. Renove manualmente todo mês.
+              {pixData.qrCode}
             </p>
-          </p>
+          )}
           <button
-            onClick={() => {
-              navigator.clipboard.writeText(pixData.qrCode);
-              setPixCopiado(true);
-              setTimeout(() => setPixCopiado(false), 2500);
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(pixData.qrCode);
+                setPixCopiado(true);
+                setTimeout(() => setPixCopiado(false), 2500);
+              } catch {
+                setErro("Não consegui copiar o código PIX automaticamente. Segure o dedo sobre o código e copie manualmente, ou pague pelo QR Code.");
+              }
             }}
             style={{
               width: "100%",
@@ -3505,94 +2945,6 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
   );
 }
 
-function DepoimentoCard({ d, i, c, e }) {
-  const [aberto, setAberto] = useState(false);
-  return (
-    <div style={{ marginBottom: i < 3 ? 10 : 0 }}>
-      <button
-        onClick={() => setAberto(!aberto)}
-        style={{
-          width: "100%",
-          background: e ? "rgba(255,255,255,0.04)" : "#F8FBFF",
-          border: `1.5px solid ${aberto ? "#5DCAA5" : c.borda}`,
-          borderRadius: aberto ? "12px 12px 0 0" : 12,
-          padding: "12px 16px",
-          cursor: "pointer",
-          textAlign: "left",
-          fontFamily: "'Nunito', sans-serif",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 10,
-          transition: "all 0.2s",
-        }}
-      >
-        <div>
-          <p
-            style={{
-              fontSize: "0.85rem",
-              fontWeight: 800,
-              color: "#0F6E56",
-              margin: 0,
-            }}
-          >
-            {d.nome}
-          </p>
-          <p
-            style={{
-              fontSize: "0.72rem",
-              color: c.textoSub,
-              margin: "2px 0 0",
-            }}
-          >
-            {d.detalhe}
-          </p>
-        </div>
-        <span
-          style={{
-            fontSize: "0.8rem",
-            color: c.textoSub,
-            transition: "transform 0.3s",
-            display: "inline-block",
-            transform: aberto ? "rotate(180deg)" : "rotate(0deg)",
-          }}
-        >
-          ▼
-        </span>
-      </button>
-      {aberto && (
-        <div
-          style={{
-            background: e ? "rgba(0,212,170,0.06)" : "#F0FFF8",
-            border: "1.5px solid #5DCAA5",
-            borderTop: "none",
-            borderRadius: "0 0 12px 12px",
-            padding: "14px 16px",
-            animation: "fadeIn 0.2s ease",
-          }}
-        >
-          <p
-            style={{
-              fontSize: "0.85rem",
-              color: e ? "#E8F4F8" : "#1A2B3C",
-              lineHeight: 1.6,
-              margin: "0 0 8px",
-              fontStyle: "italic",
-            }}
-          >
-            "{d.txt}"
-          </p>
-          <span
-            style={{ fontSize: "0.72rem", color: "#0F6E56", fontWeight: 700 }}
-          >
-            — {d.nome}, {d.detalhe}
-          </span>
-        </div>
-      )}
-    </div>
-  );
-}
-
 export default function PaisPage({ userPai, timer }) {
   const navigate = useNavigate();
   // Ao abrir o painel: trial do responsável sincronizado/espelhado e PIN
@@ -3624,12 +2976,12 @@ export default function PaisPage({ userPai, timer }) {
     },
     {
       t: "Uma vaga na ETEC custa zero reais. ",
-      accent: "O preparo custa R$20/mês.",
+      accent: `O preparo custa ${precoTexto(filhos.length || 1)} para ${rotuloFilhos(filhos.length || 1)}.`,
       end: "",
     },
     {
       t: "Enquanto outros pais pagam R$400 em cursinho, ",
-      accent: "você investe menos de R$1 por dia.",
+      accent: `você investe ${textoPorDia(filhos.length || 1)}.`,
       end: "",
     },
     {
@@ -3671,6 +3023,7 @@ export default function PaisPage({ userPai, timer }) {
   const [erroFilho, setErroFilho] = useState("");
   const [codigoCopiado, setCodigoCopiado] = useState(false);
   const [linkCopiado, setLinkCopiado] = useState(false);
+  const [msgAcesso, setMsgAcesso] = useState("");
   const [acessoRenovado, setAcessoRenovado] = useState(false);
   const [avatarFilho, setAvatarFilho] = useState("🧑‍🚀");
   const [mostrarAvatares, setMostrarAvatares] = useState(false);
@@ -3699,6 +3052,9 @@ export default function PaisPage({ userPai, timer }) {
   const [premio, setPremio] = useState("");
   const [premioImagemUrl, setPremioImagemUrl] = useState(null);
   const [premioEditando, setPremioEditando] = useState(false);
+  const [msgPremio, setMsgPremio] = useState("");
+  const [confirmarExcluirPremio, setConfirmarExcluirPremio] = useState(false);
+  const [msgConfig, setMsgConfig] = useState("");
   const [uploadingFoto, setUploadingFoto] = useState(false);
   const [mostrarPreviewPremio, setMostrarPreviewPremio] = useState(false);
   const [perguntasIA, setPerguntasIA] = useState([]);
@@ -4221,17 +3577,40 @@ export default function PaisPage({ userPai, timer }) {
     return base + "-" + id;
   };
 
-  const copiarLink = () => {
-    navigator.clipboard.writeText(
+  const copiarTexto = async (texto) => {
+    try {
+      await navigator.clipboard.writeText(texto);
+      return true;
+    } catch {
+      // Navegador embutido/sem permissão: tenta o caminho antigo.
+      try {
+        const area = document.createElement("textarea");
+        area.value = texto;
+        area.style.position = "fixed";
+        area.style.opacity = "0";
+        document.body.appendChild(area);
+        area.select();
+        const ok = document.execCommand("copy");
+        area.remove();
+        return ok;
+      } catch {
+        return false;
+      }
+    }
+  };
+  const copiarLink = async () => {
+    const ok = await copiarTexto(
       `https://eduplay.olloapp.com.br/agente/${gerarSlug(filho?.nome, filho?.id)}`,
     );
-    setLinkCopiado(true);
-    setTimeout(() => setLinkCopiado(false), 2500);
+    setLinkCopiado(ok);
+    setMsgAcesso(ok ? "" : "Não consegui copiar automaticamente. Segure o dedo sobre o link acima e copie manualmente, ou envie pelo WhatsApp.");
+    if (ok) setTimeout(() => setLinkCopiado(false), 2500);
   };
-  const copiarCodigo = () => {
-    navigator.clipboard.writeText(filho?.id || "");
-    setCodigoCopiado(true);
-    setTimeout(() => setCodigoCopiado(false), 2500);
+  const copiarCodigo = async () => {
+    const ok = await copiarTexto(filho?.id || "");
+    setCodigoCopiado(ok);
+    setMsgAcesso(ok ? "" : "Não consegui copiar automaticamente. Anote o código da tela ou envie pelo WhatsApp.");
+    if (ok) setTimeout(() => setCodigoCopiado(false), 2500);
   };
   const compartilharWhatsApp = () => {
     const link = `https://eduplay.olloapp.com.br/agente/${gerarSlug(filho?.nome, filho?.id)}`;
@@ -4729,9 +4108,8 @@ export default function PaisPage({ userPai, timer }) {
               {filhos.length ? "Adicionar filho" : "Cadastre seus filhos"}
             </h1>
             <p style={{ fontSize: "0.85rem", color: c.textoSub, margin: 0, lineHeight: 1.5 }}>
-              Cada filho recebe um link exclusivo. Plano família: 1 filho
-              R$ 20/mês, 2 filhos R$ 35/mês, 3 filhos R$ 50/mês — com
-              5 dias úteis grátis para conhecer.
+              Cada filho recebe um link exclusivo. Plano família:{" "}
+              {tabelaPrecosTexto()} — com 5 dias úteis grátis para conhecer.
             </p>
           </div>
           <div
@@ -4745,7 +4123,7 @@ export default function PaisPage({ userPai, timer }) {
             <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
               <div>
                 <label style={{ fontSize: "0.8rem", fontWeight: 800, color: c.textoSub, textTransform: "uppercase", letterSpacing: 1, display: "block", marginBottom: 8 }}>
-                  Quantos filhos vão usar?
+                  {filhos.length ? "Quantos filhos adicionar?" : "Quantos filhos vão usar?"}
                 </label>
                 <div style={{ display: "flex", gap: 8 }}>
                   {Array.from({ length: Math.max(1, 3 - filhos.length) }, (_, i) => i + 1).map((n) => (
@@ -4754,7 +4132,7 @@ export default function PaisPage({ userPai, timer }) {
                       onClick={() => setFilhosCadastro((prev) =>
                         Array.from({ length: n }, (_, i) => prev[i] || { nome: "", serie: "6ano" }))}
                       style={{
-                        flex: 1, padding: "10px 6px", borderRadius: 12, boxSizing: "border-box",
+                        flex: 1, minWidth: 0, minHeight: 52, padding: "10px 6px", borderRadius: 12, boxSizing: "border-box", overflowWrap: "anywhere",
                         border: `2px solid ${filhosCadastro.length === n ? c.accent : c.borda}`,
                         background: filhosCadastro.length === n ? `${c.accent}15` : "transparent",
                         color: filhosCadastro.length === n ? c.accent : c.textoSub,
@@ -4762,10 +4140,7 @@ export default function PaisPage({ userPai, timer }) {
                         fontFamily: "'Nunito', sans-serif", lineHeight: 1.35,
                       }}
                     >
-                      {n} {n === 1 ? "filho" : "filhos"}
-                      <span style={{ display: "block", fontSize: "0.72rem", fontWeight: 700 }}>
-                        R$ {precoFamilia(filhos.length + n)}/mês
-                      </span>
+                      {rotuloAdicionarFilhos(filhos.length, n)}
                     </button>
                   ))}
                 </div>
@@ -5077,8 +4452,8 @@ export default function PaisPage({ userPai, timer }) {
                     lineHeight: 1.5,
                   }}
                 >
-                  O hábito que vocês construíram juntos pode continuar — por
-                  menos de R$1 por dia.
+                  O hábito que vocês construíram juntos pode continuar — por{" "}
+                  {textoPorDia(filhos.length || 1)} no plano família.
                 </p>
               </div>
             </div>
@@ -5550,13 +4925,20 @@ export default function PaisPage({ userPai, timer }) {
                   WhatsApp
                 </button>
               </div>
+              {msgAcesso && (
+                <p style={{ margin: "10px 0 0", fontSize: "0.82rem", fontWeight: 700, color: c.texto, lineHeight: 1.5 }}>
+                  ⚠️ {msgAcesso}
+                </p>
+              )}
               <button
                 onClick={async () => {
                   try {
                     await renovarAcessoLiberado(filho.id, userPai.uid);
                     setAcessoRenovado(true);
+                    setMsgAcesso("");
                   } catch {
                     setAcessoRenovado(false);
+                    setMsgAcesso("Não consegui renovar o acesso agora. Confira a conexão e tente de novo.");
                   }
                 }}
                 style={{
@@ -5628,7 +5010,7 @@ export default function PaisPage({ userPai, timer }) {
                     flexShrink: 0,
                   }}
                 >
-                  Enviar link
+                  {linkCopiado ? "Link copiado!" : "Copiar link"}
                 </button>
               </div>
             )}
@@ -5735,25 +5117,35 @@ export default function PaisPage({ userPai, timer }) {
                             const file = ev.target.files?.[0];
                             ev.target.value = "";
                             if (!file || !filho?.id) return;
-                            if (!file.type.startsWith("image/") || file.size > 10 * 1024 * 1024) {
-                              setMsgFotoFilho("Escolha uma imagem de até 10 MB.");
+                            const problema = validarArquivoFoto(file);
+                            if (problema) {
+                              setMsgFotoFilho(problema);
                               return;
                             }
                             setEnviandoFotoFilho(true);
                             setMsgFotoFilho("");
+                            let etapa = "ler";
                             try {
-                              const blob = await comprimirFotoCrianca(file);
-                              const { storage, db } = await import("../services/firebaseDb");
-                              const { ref, uploadBytes, getDownloadURL } = await import("firebase/storage");
+                              const blob = await comprimirFoto(file, { lado: 256, quadrada: true });
+                              etapa = "enviar";
+                              const { storage } = await import("../services/firebaseStorage");
+                              const { db } = await import("../services/firebaseDb");
+                              const { ref, uploadBytes, getDownloadURL, deleteObject } = await import("firebase/storage");
                               const { doc, setDoc } = await import("firebase/firestore");
                               const storageRef = ref(storage, `avatares/${userPai.uid}_${Date.now()}`);
                               await uploadBytes(storageRef, blob, { contentType: "image/jpeg" });
                               const url = await getDownloadURL(storageRef);
+                              etapa = "salvar";
+                              const fotoAnterior = fotoFilhoUrl;
                               await setDoc(doc(db, "criancas", filho.id), { fotoUrl: url }, { merge: true });
                               setFotoFilhoUrl(url);
                               setMsgFotoFilho("Foto salva! Ela aparece na tela da criança.");
-                            } catch (_) {
-                              setMsgFotoFilho("Não consegui enviar a foto. Tente outra imagem.");
+                              if (fotoAnterior && fotoAnterior !== url) {
+                                deleteObject(ref(storage, fotoAnterior)).catch(() => {});
+                              }
+                            } catch (err) {
+                              console.error("[foto-crianca]", etapa, err?.code || err?.message);
+                              setMsgFotoFilho(mensagemErroFoto(err, etapa));
                             }
                             setEnviandoFotoFilho(false);
                           }}
@@ -5774,15 +5166,16 @@ export default function PaisPage({ userPai, timer }) {
                               onClick={async () => {
                                 setEnviandoFotoFilho(true);
                                 try {
-                                  const { storage, db } = await import("../services/firebaseDb");
+                                  const { storage } = await import("../services/firebaseStorage");
+                                  const { db } = await import("../services/firebaseDb");
                                   const { ref, deleteObject } = await import("firebase/storage");
                                   const { doc, setDoc } = await import("firebase/firestore");
                                   await setDoc(doc(db, "criancas", filho.id), { fotoUrl: null }, { merge: true });
                                   await deleteObject(ref(storage, fotoFilhoUrl)).catch(() => {});
                                   setFotoFilhoUrl(null);
                                   setMsgFotoFilho("Foto removida.");
-                                } catch (_) {
-                                  setMsgFotoFilho("Não consegui remover a foto.");
+                                } catch (err) {
+                                  setMsgFotoFilho(mensagemErroFoto(err, "salvar").replace("A foto subiu, mas não consegui salvar no perfil.", "Não consegui remover a foto do perfil."));
                                 }
                                 setEnviandoFotoFilho(false);
                               }}
@@ -5800,22 +5193,28 @@ export default function PaisPage({ userPai, timer }) {
                         </p>
                       </div>
                       {AVATARES_SVG.map((av) => (
-                        <div
+                        <button
+                          type="button"
                           key={av.id}
                           title={av.nome}
                           aria-label={`Avatar ${av.nome}`}
                           onClick={async () => {
-                            setAvatarFilho(av.id);
-                            setMostrarAvatares(false);
                             try {
                               const { db } = await import("../services/firebaseDb");
                               const { doc, setDoc } = await import("firebase/firestore");
                               await setDoc(doc(db, "criancas", filho.id), { avatar: av.id, fotoUrl: null }, { merge: true });
+                              setAvatarFilho(av.id);
                               setFotoFilhoUrl(null);
-                            } catch (_) {}
+                              setMsgFotoFilho("");
+                              setMostrarAvatares(false);
+                            } catch (err) {
+                              setMsgFotoFilho("Não consegui salvar o avatar. Confira a conexão e toque de novo.");
+                            }
                           }}
                           style={{
                             cursor: "pointer",
+                            minWidth: 44,
+                            minHeight: 44,
                             padding: 3,
                             borderRadius: 10,
                             background: avatarFilho === av.id && !fotoFilhoUrl ? `${c.accent}22` : "transparent",
@@ -5825,32 +5224,27 @@ export default function PaisPage({ userPai, timer }) {
                           }}
                         >
                           <AvatarCrianca avatar={av.id} tamanho={42} borda="transparent" />
-                        </div>
+                        </button>
                       ))}
                       {[
-                        "🧑‍🚀",
+                        // Sem repetir os ilustrados acima (astronauta, raposa,
+                        // robô, dragão, panda e estrela já estão em SVG).
                         "🦸",
                         "🧙",
-                        "🐉",
-                        "🦊",
-                        "🐼",
-                        "🤖",
                         "👨‍💻",
                         "🧒",
                         "👧",
                         "🦁",
                         "🐯",
                         "🦋",
-                        "🌟",
                         "⚡",
                         "🔥",
                       ].map((em) => (
-                        <div
+                        <button
+                          type="button"
                           key={em}
+                          aria-label={`Avatar ${em}`}
                           onClick={async () => {
-                            setAvatarFilho(em);
-                            setFotoFilhoUrl(null);
-                            setMostrarAvatares(false);
                             try {
                               const { db } =
                                 await import("../services/firebaseDb");
@@ -5861,12 +5255,21 @@ export default function PaisPage({ userPai, timer }) {
                                 { avatar: em, fotoUrl: null },
                                 { merge: true },
                               );
-                            } catch (_) {}
+                              setAvatarFilho(em);
+                              setFotoFilhoUrl(null);
+                              setMsgFotoFilho("");
+                              setMostrarAvatares(false);
+                            } catch (err) {
+                              setMsgFotoFilho("Não consegui salvar o avatar. Confira a conexão e toque de novo.");
+                            }
                           }}
                           style={{
                             fontSize: "1.5rem",
                             textAlign: "center",
                             cursor: "pointer",
+                            minWidth: 44,
+                            minHeight: 44,
+                            background: "transparent",
                             padding: 4,
                             borderRadius: 8,
                             background:
@@ -5880,7 +5283,7 @@ export default function PaisPage({ userPai, timer }) {
                           }}
                         >
                           {em}
-                        </div>
+                        </button>
                       ))}
                     </div>
                   )}
@@ -6304,13 +5707,15 @@ export default function PaisPage({ userPai, timer }) {
                             <span style={{ fontSize: "1.2rem" }}>
                               {d?.icone || "📚"}
                             </span>
-                            <div style={{ flex: 1 }}>
+                            <div style={{ flex: 1, minWidth: 0 }}>
                               <p
                                 style={{
                                   fontSize: "0.85rem",
                                   fontWeight: 800,
                                   color: c.texto,
                                   margin: 0,
+                                  overflowWrap: "anywhere",
+                                  lineHeight: 1.35,
                                 }}
                               >
                                 {m.titulo || d?.label}
@@ -6335,7 +5740,11 @@ export default function PaisPage({ userPai, timer }) {
                                 background: atraso > 0 ? `${corAtraso}15` : "transparent",
                                 padding: "3px 8px",
                                 borderRadius: 6,
-                                whiteSpace: "nowrap",
+                                flexShrink: 1,
+                                minWidth: 0,
+                                maxWidth: "42%",
+                                textAlign: "center",
+                                lineHeight: 1.3,
                               }}
                             >
                               {textoAtraso}
@@ -7816,7 +7225,7 @@ export default function PaisPage({ userPai, timer }) {
                   margin: "0 0 8px",
                 }}
               >
-                PLANO MENSAL
+                PLANO FAMÍLIA MENSAL · {rotuloFilhos(filhos.length || 1)}
               </p>
               <div
                 style={{
@@ -7844,7 +7253,7 @@ export default function PaisPage({ userPai, timer }) {
                     lineHeight: 1,
                   }}
                 >
-                  20
+                  {precoFamilia(filhos.length || 1)}
                 </span>
                 <span
                   style={{
@@ -7863,7 +7272,7 @@ export default function PaisPage({ userPai, timer }) {
                   margin: "6px 0 12px",
                 }}
               >
-                Menos que R$1 por dia
+                {textoPorDia(filhos.length || 1)} · anual {precoTexto(filhos.length || 1, "anual")}
               </p>
               <div
                 style={{
@@ -7931,7 +7340,7 @@ export default function PaisPage({ userPai, timer }) {
                 {
                   icone: "🏆",
                   titulo: "Preparação para ETEC, IFSP e colégios federais",
-                  sub: "Uma vaga na ETEC custa zero reais. O preparo custa R$20/mês.",
+                  sub: `Uma vaga na ETEC custa zero reais. O preparo custa ${precoTexto(filhos.length || 1)} para ${rotuloFilhos(filhos.length || 1)}.`,
                 },
                 {
                   icone: "📊",
@@ -8020,71 +7429,12 @@ export default function PaisPage({ userPai, timer }) {
                 <strong style={{ color: "#0F6E56" }}>
                   R$400/mês em cursinho
                 </strong>
-                , você investe menos de R$1 por dia.
+                , você investe {textoPorDia(filhos.length || 1)}.
               </p>
             </div>
 
-            {/* Depoimentos expansiveis (desligados — ver MOSTRAR_DEPOIMENTOS) */}
-            {MOSTRAR_DEPOIMENTOS && (
-            <div
-              style={{
-                background: c.card,
-                border: `0.5px solid ${c.borda}`,
-                borderRadius: 16,
-                padding: 20,
-              }}
-            >
-              <p
-                style={{
-                  fontSize: "0.72rem",
-                  color: c.textoSub,
-                  letterSpacing: 1,
-                  margin: "0 0 14px",
-                  textTransform: "uppercase",
-                }}
-              >
-                O que os pais dizem
-              </p>
-              {[
-                {
-                  txt: "Meu filho nao percebe que esta aprendendo. Acha que esta so jogando. Pra mim tanto faz — o que importa e que ele para de reclamar quando chega a hora de estudar.",
-                  nome: "Marcos Andrade",
-                  detalhe: "Pai de aluno do 7º ano",
-                },
-                {
-                  txt: "Minha filha chegava da escola e jogava o caderno no canto. Hoje ela abre o app sozinha antes de eu pedir. Ainda nao acredito que foi tao rapido.",
-                  nome: "Rosana Oliveira",
-                  detalhe: "Mae de aluna do 6º ano",
-                },
-                {
-                  txt: "Menos que uma pizza por mes. E o impacto e de professor particular, todos os dias.",
-                  nome: "Patricia Lima",
-                  detalhe: "Mae de aluno do 8º ano",
-                },
-                {
-                  txt: "Meu filho me falou que as missoes parecem um jogo. Pra mim tanto faz, o que importa e que ele para de reclamar quando chega a hora de estudar.",
-                  nome: "Camila Ferreira",
-                  detalhe: "Mae de aluno do 6º ano",
-                },
-              ].map((d, i) => (
-                <DepoimentoCard key={i} d={d} i={i} c={c} e={e} />
-              ))}
-            </div>
-            )}
-
-            {/* Botoes de pagamento */}
             <button
-              onClick={() => {
-                const fn = httpsCallable(functions, "criarAssinatura");
-                fn({
-                  codigoAcesso: filho?.id,
-                  emailResponsavel: userPai?.email,
-                  nomeResponsavel: userPai?.displayName || "Responsavel",
-                }).then((r) => {
-                  if (r.data?.checkoutUrl)
-                    window.open(r.data.checkoutUrl, "_blank");
-                });
-              }}
+              onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
               style={{
                 width: "100%",
                 padding: 16,
@@ -8097,19 +7447,22 @@ export default function PaisPage({ userPai, timer }) {
                 cursor: "pointer",
                 fontFamily: "'Nunito', sans-serif",
                 letterSpacing: 0.5,
+                boxSizing: "border-box",
               }}
             >
-              🚀 Garantir acesso agora — R${precoFamilia(filhos.length || 1)}/mês
+              🚀 Assinar no cartão ou Pix — ver opções acima ↑
             </button>
             <p
               style={{
-                fontSize: "0.7rem",
+                fontSize: "0.78rem",
                 color: c.textoSub,
                 textAlign: "center",
                 margin: 0,
+                lineHeight: 1.5,
               }}
             >
-              🔒 Pagamento seguro via Mercado Pago • Cancele quando quiser
+              🔒 Pagamento seguro via Mercado Pago • Cancele quando quiser •
+              plano família {precoTexto(filhos.length || 1)} para {rotuloFilhos(filhos.length || 1)}
             </p>
 
             {/* Contato */}
@@ -8130,7 +7483,7 @@ export default function PaisPage({ userPai, timer }) {
               >
                 Dúvidas, sugestões ou precisa de ajuda?
                 <br />
-                Nossa equipe responde em até 24h.
+                Responderemos assim que possível.
               </p>
               <a
                 href="mailto:contato@olloapp.com.br?subject=Dúvida%20EduPlay&body=Olá%2C%20tenho%20uma%20dúvida%20sobre%20o%20EduPlay%3A%0A%0A"
@@ -8165,6 +7518,11 @@ export default function PaisPage({ userPai, timer }) {
               animation: "fadeIn 0.3s ease",
             }}
           >
+            {msgConfig && (
+              <p style={{ margin: 0, fontSize: "0.85rem", fontWeight: 700, color: c.texto, background: "#F59E0B18", border: "1.5px solid #F59E0B88", borderRadius: 12, padding: "10px 12px", lineHeight: 1.5 }}>
+                ⚠️ {msgConfig}
+              </p>
+            )}
             <div
               style={{
                 background: c.card,
@@ -8288,12 +7646,17 @@ export default function PaisPage({ userPai, timer }) {
                   <div style={{ display: "flex", gap: 8 }}>
                     <button
                       onClick={async () => {
-                        const novo = Math.max(30, config.tempoEstudo - 15);
+                        const anterior = config.tempoEstudo;
+                        const novo = Math.max(30, anterior - 15);
                         setConfig((p) => ({ ...p, tempoEstudo: novo }));
                         try {
                           if (filho?.id)
                             await atualizarCrianca(filho.id, { tempoEstudoMin: novo });
-                        } catch (_) {}
+                          setMsgConfig("");
+                        } catch (_) {
+                          setConfig((p) => ({ ...p, tempoEstudo: anterior }));
+                          setMsgConfig("Não consegui salvar o tempo de estudo. Confira a conexão e tente de novo.");
+                        }
                       }}
                       style={{
                         width: 32,
@@ -8313,12 +7676,17 @@ export default function PaisPage({ userPai, timer }) {
                     </button>
                     <button
                       onClick={async () => {
-                        const novo = Math.min(120, config.tempoEstudo + 15);
+                        const anterior = config.tempoEstudo;
+                        const novo = Math.min(120, anterior + 15);
                         setConfig((p) => ({ ...p, tempoEstudo: novo }));
                         try {
                           if (filho?.id)
                             await atualizarCrianca(filho.id, { tempoEstudoMin: novo });
-                        } catch (_) {}
+                          setMsgConfig("");
+                        } catch (_) {
+                          setConfig((p) => ({ ...p, tempoEstudo: anterior }));
+                          setMsgConfig("Não consegui salvar o tempo de estudo. Confira a conexão e tente de novo.");
+                        }
                       }}
                       style={{
                         width: 32,
@@ -8431,12 +7799,17 @@ export default function PaisPage({ userPai, timer }) {
                   <div style={{ display: "flex", gap: 8 }}>
                     <button
                       onClick={async () => {
-                        const novo = Math.max(3, limiteMissoes - 1);
+                        const anterior = limiteMissoes;
+                        const novo = Math.max(3, anterior - 1);
                         setLimiteMissoes(novo);
                         try {
                           if (filho?.id)
                             await atualizarCrianca(filho.id, { limiteMissoes: novo });
-                        } catch (_) {}
+                          setMsgConfig("");
+                        } catch (_) {
+                          setLimiteMissoes(anterior);
+                          setMsgConfig("Não consegui salvar o limite de missões. Confira a conexão e tente de novo.");
+                        }
                       }}
                       style={{
                         width: 32,
@@ -8456,12 +7829,17 @@ export default function PaisPage({ userPai, timer }) {
                     </button>
                     <button
                       onClick={async () => {
-                        const novo = Math.min(7, limiteMissoes + 1);
+                        const anterior = limiteMissoes;
+                        const novo = Math.min(7, anterior + 1);
                         setLimiteMissoes(novo);
                         try {
                           if (filho?.id)
                             await atualizarCrianca(filho.id, { limiteMissoes: novo });
-                        } catch (_) {}
+                          setMsgConfig("");
+                        } catch (_) {
+                          setLimiteMissoes(anterior);
+                          setMsgConfig("Não consegui salvar o limite de missões. Confira a conexão e tente de novo.");
+                        }
                       }}
                       style={{
                         width: 32,
@@ -8803,7 +8181,11 @@ export default function PaisPage({ userPai, timer }) {
                       await atualizarCrianca(filho.id, {
                         missoesPausadas: novo,
                       });
-                    } catch (_) {}
+                      setMsgConfig("");
+                    } catch (_) {
+                      setFilho((prev) => ({ ...prev, missoesPausadas: !novo }));
+                      setMsgConfig("Não consegui salvar a pausa das missões. Confira a conexão e tente de novo.");
+                    }
                   }}
                   style={{
                     width: 50,
@@ -8863,7 +8245,10 @@ export default function PaisPage({ userPai, timer }) {
                           await atualizarCrianca(filho.id, {
                             pausaMotivo: op.id,
                           });
-                        } catch (_) {}
+                          setMsgConfig("");
+                        } catch (_) {
+                          setMsgConfig("Não consegui salvar o motivo da pausa. Confira a conexão e tente de novo.");
+                        }
                       }}
                       style={{
                         flex: 1,
@@ -9064,7 +8449,7 @@ export default function PaisPage({ userPai, timer }) {
                       const { doc, setDoc } =
                         await import("firebase/firestore");
                       if (!userPai?.uid) {
-                        alert("Erro de autenticação.");
+                        setMsgPremio("Sua sessão expirou. Saia da conta, entre de novo e tente salvar outra vez.");
                         return;
                       }
                       await setDoc(
@@ -9094,9 +8479,9 @@ export default function PaisPage({ userPai, timer }) {
                         }
                       }
                       setPremioEditando(false);
-                      alert("Prêmio e regras salvos com sucesso!");
+                      setMsgPremio("Prêmio e regras salvos com sucesso!");
                     } catch (err) {
-                      alert("Erro ao salvar.");
+                      setMsgPremio("Não consegui salvar o prêmio. Confira a conexão e tente de novo.");
                     }
                   }}
                   style={{
@@ -9117,6 +8502,12 @@ export default function PaisPage({ userPai, timer }) {
                 </button>
               )}
             </div>
+
+            {msgPremio && (
+              <p style={{ margin: "0 0 12px", fontSize: "0.82rem", fontWeight: 700, color: c.texto, background: c.card2, border: `1.5px solid ${c.borda}`, borderRadius: 12, padding: "10px 12px", lineHeight: 1.5 }}>
+                {msgPremio}
+              </p>
+            )}
 
             {/* Card visualizacao premio salvo */}
             {premio.length > 0 && !premioEditando && (
@@ -9217,10 +8608,17 @@ export default function PaisPage({ userPai, timer }) {
                     </button>
                     <button
                       onClick={async () => {
-                        if (!confirm("Excluir o prêmio salvo?")) return;
+                        if (!confirmarExcluirPremio) {
+                          setConfirmarExcluirPremio(true);
+                          setMsgPremio("Toque em Excluir de novo para confirmar a exclusão do prêmio salvo.");
+                          return;
+                        }
+                        setConfirmarExcluirPremio(false);
                         try {
-                          const { db, storage } =
+                          const { db } =
                             await import("../services/firebaseDb");
+                          const { storage } =
+                            await import("../services/firebaseStorage");
                           const { doc, setDoc } =
                             await import("firebase/firestore");
                           const { ref, deleteObject } =
@@ -9247,8 +8645,9 @@ export default function PaisPage({ userPai, timer }) {
                           setPremio("");
                           setPremioImagemUrl(null);
                           setPremioEditando(false);
+                          setMsgPremio("Prêmio excluído.");
                         } catch (err) {
-                          alert("Erro ao excluir o prêmio.");
+                          setMsgPremio("Não consegui excluir o prêmio. Confira a conexão e tente de novo.");
                         }
                       }}
                       style={{
@@ -9343,23 +8742,35 @@ export default function PaisPage({ userPai, timer }) {
                         id="fotoPremioInput"
                         style={{ display: "none" }}
                         onChange={async (ev) => {
-                          const file = ev.target.files[0];
+                          const file = ev.target.files?.[0];
+                          ev.target.value = "";
                           if (!file) return;
+                          const problema = validarArquivoFoto(file);
+                          if (problema) {
+                            setMsgPremio(problema);
+                            return;
+                          }
                           setUploadingFoto(true);
+                          setMsgPremio("");
+                          let etapa = "ler";
                           try {
+                            const blob = await comprimirFoto(file, { lado: 1024, quadrada: false });
+                            etapa = "enviar";
                             const { storage } =
-                              await import("../services/firebaseDb");
+                              await import("../services/firebaseStorage");
                             const { ref, uploadBytes, getDownloadURL } =
                               await import("firebase/storage");
                             const storageRef = ref(
                               storage,
                               `premios/${userPai.uid}_${Date.now()}`,
                             );
-                            await uploadBytes(storageRef, file);
+                            await uploadBytes(storageRef, blob, { contentType: "image/jpeg" });
                             const url = await getDownloadURL(storageRef);
                             setPremioImagemUrl(url);
+                            setMsgPremio("Foto do prêmio enviada! Toque em Salvar Regras do Prêmio para guardar.");
                           } catch (err) {
-                            alert("Erro ao enviar imagem.");
+                            console.error("[foto-premio]", etapa, err?.code || err?.message);
+                            setMsgPremio(mensagemErroFoto(err, etapa));
                           }
                           setUploadingFoto(false);
                         }}
@@ -9382,6 +8793,11 @@ export default function PaisPage({ userPai, timer }) {
                       >
                         {uploadingFoto ? "Enviando..." : "Escolher Foto"}
                       </button>
+                      {msgPremio && (
+                        <p style={{ margin: "10px 0 0", fontSize: "0.8rem", fontWeight: 700, color: c.texto, lineHeight: 1.5 }}>
+                          {msgPremio}
+                        </p>
+                      )}
                     </>
                   )}
                 </div>
