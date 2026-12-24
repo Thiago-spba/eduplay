@@ -41,6 +41,6 @@ jobs:
       - name: Publicar na ordem segura
         run: |
           npx -y firebase-tools@13 deploy --only firestore:rules,storage --project eduplay-saber --non-interactive
-          npx -y firebase-tools@13 deploy --only functions --project eduplay-saber --non-interactive
+          npx -y firebase-tools@13 deploy --only functions --project eduplay-saber --non-interactive --force
           npx -y firebase-tools@13 target:apply hosting eduplay eduplay-saber --project eduplay-saber
           npx -y firebase-tools@13 deploy --only hosting:eduplay --project eduplay-saber --non-interactive
