@@ -16,8 +16,8 @@ test("controle de letra: contêiner nunca intercepta toque, só o botão", () =>
   const fonte = ler("components/ControleFonte.jsx");
   // Contêiner sempre pointerEvents none (toque fora do botão passa).
   assert.ok(fonte.includes('pointerEvents: "none"'));
-  // Botões só recebem toque quando visíveis (rolando = invisível).
-  const botoes = fonte.match(/pointerEvents: rolando \? "none" : "auto"/g) || [];
+  // Botões só recebem toque quando visíveis (escondido = sem toque).
+  const botoes = fonte.match(/pointerEvents: visivel \? "auto" : "none"/g) || [];
   assert.equal(botoes.length, 2); // Aa recolhido + A−/A+ expandido
   // Tamanho fixo em px: não cresce junto com a fonte da página.
   assert.ok(!/fontSize: "[0-9.]+rem"/.test(fonte));
@@ -43,4 +43,31 @@ test("rodapé fixo da página inicial encolhe dentro da tela", () => {
   const rodape = landing.slice(landing.indexOf("Acesso rápido fixo"));
   assert.ok(rodape.includes("minWidth: 0"));
   assert.ok(landing.includes("calc(96px + env(safe-area-inset-bottom))"));
+});
+
+test("ao rolar some por completo; só volta sem botão embaixo", () => {
+  const fonte = ler("components/ControleFonte.jsx");
+  // Escondido: invisível, fora da tela à esquerda, sem transição
+  // (nada de voltar translúcido sobre o canto do botão de ação).
+  assert.ok(fonte.includes('opacity: visivel ? (aberto ? 1 : 0.45) : 0'));
+  assert.ok(fonte.includes('visibility: visivel ? "visible" : "hidden"'));
+  assert.ok(fonte.includes('"translateX(calc(-100% - 20px))"'));
+  assert.ok(fonte.includes('transition: visivel ?'));
+  assert.ok(fonte.includes(': "none"'));
+  // Some no gesto e na rolagem, inclusive de container interno.
+  for (const evento of ['"scroll"', '"touchmove"', '"wheel"']) {
+    assert.ok(fonte.includes(`addEventListener(${evento}, esconder`), evento);
+  }
+  assert.ok(fonte.includes("capture: true"));
+  // Volta só depois que a rolagem para e sem botão embaixo,
+  // conferindo já a largura expandida (A-/A+).
+  assert.ok(fonte.includes("setTimeout(conferirVisibilidade, 700)"));
+  assert.ok(fonte.includes("algumSobreposto(retangulo, retangulos)"));
+  assert.ok(fonte.includes("Math.max(el.offsetWidth, 94)"));
+  assert.ok(fonte.includes(
+    "'button, a, input, select, textarea, [role=\"button\"]'",
+  ));
+  // Escondido sai da tabulação e da leitura de tela.
+  assert.ok(fonte.includes("aria-hidden={!visivel}"));
+  assert.ok(fonte.includes("tabIndex={visivel ? 0 : -1}"));
 });

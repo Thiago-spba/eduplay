@@ -64,6 +64,8 @@ test("codigo invalido nao culpa a conexao; exemplo nao corta", () => {
 test("botao Aa: recolhe em 6s e some ao rolar qualquer container", () => {
   const fonte = ler("components/ControleFonte.jsx");
   assert.ok(fonte.includes("TEMPO_ABERTO_MS = 6000"));
-  assert.ok(fonte.includes('document.addEventListener("scroll", aoRolar, { passive: true, capture: true })'));
-  assert.ok(fonte.includes('visibility: rolando ? "hidden" : "visible"'));
+  assert.ok(fonte.includes('document.addEventListener("scroll", esconder, { passive: true, capture: true })'));
+  // Some por completo ao rolar e so volta sem botao embaixo dele.
+  assert.ok(fonte.includes('visibility: visivel ? "visible" : "hidden"'));
+  assert.ok(fonte.includes("algumSobreposto(retangulo, retangulos)"));
 });

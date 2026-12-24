@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { algumSobreposto } from "../utils/sobreposicao";
 
 // Tamanho de letra ajustável (A- / A+), guardado no aparelho.
 // A base padrão é 18px: as telas usam rem, então tudo cresce junto.
@@ -7,13 +8,23 @@ import { useEffect, useRef, useState } from "react";
 //
 // Discreto no celular: recolhido é só um botão redondo "Aa",
 // semitransparente no canto esquerdo. Ao tocar, expande para A−/A+
-// e se recolhe sozinho após alguns segundos. Enquanto a tela rola,
-// ele some (não fica sobrescrito sobre o texto) e volta quando a
-// rolagem para. Fica à esquerda, acima da barra inferior da criança
-// (o assistente flutuante fica à direita) — não cobre nenhum dos dois.
+// e se recolhe sozinho após alguns segundos. Fica à esquerda, acima
+// da barra inferior da criança (o assistente flutuante fica à
+// direita) — não cobre nenhum dos dois.
+//
+// Visibilidade (reteste em produção: ele voltava translúcido sobre
+// o canto dos botões de ação — "Li, começar!", "Próxima", "Concluir",
+// "Enviar para meu responsável"):
+// - Ao rolar (ou começar o gesto), some POR COMPLETO na hora, sem
+//   transição: invisível, fora da tela à esquerda, sem ocupar o canto.
+// - Só volta quando a rolagem para E nenhum botão/link/campo da tela
+//   estiver embaixo dele (conferindo já a largura expandida A−/A+).
+//   Se houver botão embaixo, continua escondido até a tela mudar.
+// - A conferência se repete de tempos em tempos, porque o conteúdo
+//   muda sem rolar (troca de etapa da missão, troca de tela).
 //
 // Toque: o contêiner NUNCA intercepta toque (pointerEvents "none");
-// só o botão visível recebe (e nem ele, enquanto rolando/invisível).
+// só o botão visível recebe (e nem ele, enquanto escondido).
 // Assim, mesmo sobreposto a um botão de navegação, o toque fora do
 // círculo/pílula passa direto. O tamanho é fixo em px — não cresce
 // junto com a fonte da página, senão com 22px ele avançaria sobre a
@@ -42,9 +53,15 @@ function aplicar(px) {
 export default function ControleFonte() {
   const [px, setPx] = useState(FONTE_PADRAO);
   const [aberto, setAberto] = useState(false);
-  const [rolando, setRolando] = useState(false);
+  // Começa escondido: só aparece depois da primeira conferência de
+  // que nenhum botão está embaixo dele (evita piscar sobre um botão).
+  const [visivel, setVisivel] = useState(false);
   const timerFechar = useRef(null);
   const timerRolagem = useRef(null);
+  const containerRef = useRef(null);
+  const abertoRef = useRef(false);
+  abertoRef.current = aberto;
+  const ultimaRolagemRef = useRef(0);
 
   useEffect(() => {
     const salvo = fonteSalva();
@@ -52,25 +69,86 @@ export default function ControleFonte() {
     document.documentElement.style.fontSize = `${salvo}px`;
   }, []);
 
-  // Some enquanto rola; volta um instante depois que a rolagem para.
-  // Rolar também recolhe o controle expandido.
+  // Retângulo que o controle ocuparia visível, já na largura
+  // expandida (A−/A+): ele só aparece se nem expandido cobrir botão.
+  const retanguloDoControle = useCallback(() => {
+    const el = containerRef.current;
+    if (!el) return null;
+    const estilo = getComputedStyle(el);
+    const esquerda = parseFloat(estilo.left) || 10;
+    const baixo = parseFloat(estilo.bottom) || 88;
+    const largura = Math.max(el.offsetWidth, 94); // expandido
+    const altura = el.offsetHeight || 47;
+    return {
+      left: esquerda,
+      right: esquerda + largura,
+      top: window.innerHeight - baixo - altura,
+      bottom: window.innerHeight - baixo,
+    };
+  }, []);
+
+  // Mostra só se nenhum botão/link/campo visível estiver embaixo.
+  // Expandido (a pessoa está ajustando), não some por conferência —
+  // só a rolagem esconde.
+  const conferirVisibilidade = useCallback(() => {
+    if (abertoRef.current) return;
+    // No meio da rolagem não volta: só 700ms depois que ela para
+    // (a reconferência periódica não pode reexibir rolando).
+    if (Date.now() - ultimaRolagemRef.current < 700) return;
+    const retangulo = retanguloDoControle();
+    if (!retangulo) return;
+    const alvos = document.querySelectorAll(
+      'button, a, input, select, textarea, [role="button"]',
+    );
+    const retangulos = [];
+    alvos.forEach((alvo) => {
+      if (containerRef.current && containerRef.current.contains(alvo)) return;
+      const r = alvo.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) retangulos.push(r);
+    });
+    setVisivel(!algumSobreposto(retangulo, retangulos));
+  }, [retanguloDoControle]);
+
+  // Ao rolar (ou começar o gesto), some por completo na hora e
+  // recolhe. Quando a rolagem para, volta só se estiver livre.
   useEffect(() => {
-    const aoRolar = () => {
-      setRolando(true);
+    const esconder = () => {
+      ultimaRolagemRef.current = Date.now();
+      setVisivel(false);
       setAberto(false);
+      // Foco não fica preso num elemento escondido.
+      if (
+        containerRef.current &&
+        document.activeElement &&
+        containerRef.current.contains(document.activeElement)
+      ) {
+        document.activeElement.blur();
+      }
       if (timerRolagem.current) clearTimeout(timerRolagem.current);
-      timerRolagem.current = setTimeout(() => setRolando(false), 700);
+      timerRolagem.current = setTimeout(conferirVisibilidade, 700);
     };
     // Captura no documento: pega tambem a rolagem de containers internos
-    // (overflow auto), que nao chega ao listener da janela — era por isso
-    // que ele continuava visivel cobrindo texto ao rolar em varias telas.
-    document.addEventListener("scroll", aoRolar, { passive: true, capture: true });
+    // (overflow auto), que nao chega ao listener da janela.
+    document.addEventListener("scroll", esconder, { passive: true, capture: true });
+    // O gesto começa antes do primeiro evento de rolagem: esconde já.
+    document.addEventListener("touchmove", esconder, { passive: true, capture: true });
+    document.addEventListener("wheel", esconder, { passive: true, capture: true });
+    window.addEventListener("resize", esconder);
+    // Primeira conferência e reconferências: o conteúdo muda sem
+    // rolar (etapa da missão, troca de tela, fonte maior).
+    const primeira = setTimeout(conferirVisibilidade, 300);
+    const intervalo = setInterval(conferirVisibilidade, 900);
     return () => {
-      document.removeEventListener("scroll", aoRolar, { capture: true });
+      document.removeEventListener("scroll", esconder, { capture: true });
+      document.removeEventListener("touchmove", esconder, { capture: true });
+      document.removeEventListener("wheel", esconder, { capture: true });
+      window.removeEventListener("resize", esconder);
+      clearTimeout(primeira);
+      clearInterval(intervalo);
       if (timerRolagem.current) clearTimeout(timerRolagem.current);
       if (timerFechar.current) clearTimeout(timerFechar.current);
     };
-  }, []);
+  }, [conferirVisibilidade]);
 
   const agendarFechar = () => {
     if (timerFechar.current) clearTimeout(timerFechar.current);
@@ -89,6 +167,7 @@ export default function ControleFonte() {
       type="button"
       aria-label={delta < 0 ? "Diminuir tamanho da letra" : "Aumentar tamanho da letra"}
       disabled={desabilitado}
+      tabIndex={visivel ? 0 : -1}
       onClick={() => mudar(delta)}
       style={{
         // Fixo em px: não cresce com a fonte da página.
@@ -105,8 +184,8 @@ export default function ControleFonte() {
         lineHeight: 1.2,
         cursor: desabilitado ? "default" : "pointer",
         opacity: desabilitado ? 0.35 : 1,
-        // Só o botão recebe toque; invisível (rolando), nem ele.
-        pointerEvents: rolando ? "none" : "auto",
+        // Só o botão recebe toque; escondido, nem ele.
+        pointerEvents: visivel ? "auto" : "none",
         touchAction: "manipulation",
       }}
     >
@@ -116,8 +195,10 @@ export default function ControleFonte() {
 
   return (
     <div
+      ref={containerRef}
       role="group"
       aria-label="Tamanho da letra"
+      aria-hidden={!visivel}
       style={{
         position: "fixed",
         left: "calc(10px + env(safe-area-inset-left))",
@@ -133,15 +214,18 @@ export default function ControleFonte() {
         borderRadius: 999,
         boxShadow: "var(--sombra-forte)",
         overflow: "hidden",
-        // Recolhido: discreto. Rolando: some de vez.
-        opacity: rolando ? 0 : aberto ? 1 : 0.45,
-        visibility: rolando ? "hidden" : "visible",
-        transform: rolando ? "translateX(-8px)" : "none",
+        // Recolhido: discreto. Escondido: some por completo, fora
+        // da tela à esquerda, sem ocupar o canto nem ficar translúcido.
+        opacity: visivel ? (aberto ? 1 : 0.45) : 0,
+        visibility: visivel ? "visible" : "hidden",
+        transform: visivel ? "none" : "translateX(calc(-100% - 20px))",
         // O contêiner nunca intercepta toque — só o botão dentro dele
         // (pointerEvents "auto" no botão). Fora do botão, o toque
         // passa para o que estiver embaixo, inclusive navegação.
         pointerEvents: "none",
-        transition: "opacity 0.25s ease, transform 0.25s ease",
+        // Esconder é imediato (sem transição, nada de translúcido
+        // sobre o botão); voltar é suave.
+        transition: visivel ? "opacity 0.25s ease, transform 0.25s ease" : "none",
       }}
     >
       {aberto ? (
@@ -158,6 +242,7 @@ export default function ControleFonte() {
           type="button"
           aria-label="Ajustar tamanho da letra"
           aria-expanded={false}
+          tabIndex={visivel ? 0 : -1}
           onClick={() => {
             setAberto(true);
             agendarFechar();
@@ -176,8 +261,8 @@ export default function ControleFonte() {
             fontSize: 15,
             lineHeight: 1,
             cursor: "pointer",
-            // Só o botão recebe toque; invisível (rolando), nem ele.
-            pointerEvents: rolando ? "none" : "auto",
+            // Só o botão recebe toque; escondido, nem ele.
+            pointerEvents: visivel ? "auto" : "none",
             touchAction: "manipulation",
           }}
         >
