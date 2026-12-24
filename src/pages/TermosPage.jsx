@@ -372,7 +372,7 @@ export default function TermosPage() {
             <strong style={{ color: cor.titulo }}>
               revis&#227;o e curadoria t&#233;cnica
             </strong>{" "}
-            por professores e pedagogos, com foco nos itens sinalizados
+            por professores especialistas e pedagogos, com foco nos itens sinalizados
             pela valida&#231;&#227;o autom&#225;tica de coer&#234;ncia, nas
             disciplinas de{" "}
             <strong style={{ color: cor.titulo }}>

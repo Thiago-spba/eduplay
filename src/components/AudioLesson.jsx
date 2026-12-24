@@ -1,7 +1,5 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import { getFunctions, httpsCallable } from "firebase/functions";
-import { collection, query, where, getDocs } from "firebase/firestore";
-import { db } from "../services/firebaseDb";
 
 function dividirEmPalavras(texto) {
   return texto?.trim().split(/\s+/) || [];
@@ -234,207 +232,6 @@ function Controles({
 }
 
 // ══════════════════════════════════════════════════
-// PLAYER PODCAST REAL
-// ══════════════════════════════════════════════════
-function PlayerPodcast({ podcast, c, audioAtivo, setAudioAtivo }) {
-  const [tocando, setTocando] = useState(false);
-  const [progresso, setProgresso] = useState(0);
-  const [tempo, setTempo] = useState("0:00");
-  const [duracao, setDuracao] = useState("--:--");
-  const audioRef = useRef(null);
-
-  const fmt = (s) => {
-    if (!s || isNaN(s)) return "0:00";
-    return `${Math.floor(s / 60)}:${Math.floor(s % 60)
-      .toString()
-      .padStart(2, "0")}`;
-  };
-
-  useEffect(() => {
-    const audio = new Audio(podcast.url);
-    audioRef.current = audio;
-    audio.onloadedmetadata = () => setDuracao(fmt(audio.duration));
-    audio.ontimeupdate = () => {
-      setProgresso(
-        audio.duration ? (audio.currentTime / audio.duration) * 100 : 0,
-      );
-      setTempo(fmt(audio.currentTime));
-    };
-    audio.onended = () => {
-      setTocando(false);
-      setProgresso(0);
-      setTempo("0:00");
-    };
-    return () => {
-      audio.pause();
-      audio.src = "";
-    };
-  }, [podcast.url]);
-
-  const toggle = () => {
-    if (!audioRef.current) return;
-    if (tocando) {
-      audioRef.current.pause();
-      setTocando(false);
-      setAudioAtivo("podcast-pausado");
-    } else {
-      if (audioAtivo === "tts-tocando") return;
-      setAudioAtivo("podcast-tocando");
-      audioRef.current.play();
-      setTocando(true);
-    }
-  };
-  const seek = (ev) => {
-    if (!audioRef.current?.duration) return;
-    const r = ev.currentTarget.getBoundingClientRect();
-    audioRef.current.currentTime =
-      ((ev.clientX - r.left) / r.width) * audioRef.current.duration;
-  };
-  const skip = (s) => {
-    if (audioRef.current)
-      audioRef.current.currentTime = Math.max(
-        0,
-        Math.min(
-          audioRef.current.duration || 0,
-          audioRef.current.currentTime + s,
-        ),
-      );
-  };
-
-  return (
-    <div
-      style={{
-        background: c.card,
-        borderRadius: 14,
-        padding: "14px",
-        border: `1.5px solid ${c.borda}`,
-        display: "flex",
-        flexDirection: "column",
-        gap: 10,
-      }}
-    >
-      <div>
-        <p
-          style={{
-            fontFamily: "'Fredoka', sans-serif",
-            fontSize: "clamp(0.88rem, 2vw, 1rem)",
-            color: c.texto,
-            margin: "0 0 2px",
-            fontWeight: 700,
-          }}
-        >
-          {podcast.titulo}
-        </p>
-        <p
-          style={{
-            fontSize: "clamp(0.68rem, 1.8vw, 0.75rem)",
-            color: c.textoSub,
-            margin: 0,
-          }}
-        >
-          {typeof podcast.descricao==="object"?(podcast.descricao.descricao||podcast.descricao.nome||""):(podcast.descricao||"")}
-        </p>
-      </div>
-      <div
-        onClick={seek}
-        style={{
-          height: 6,
-          background: c.borda,
-          borderRadius: 3,
-          overflow: "hidden",
-          cursor: "pointer",
-        }}
-      >
-        <div
-          style={{
-            height: "100%",
-            width: `${progresso}%`,
-            background: "linear-gradient(90deg, #00D4AA, #0099FF)",
-            borderRadius: 3,
-            transition: "width 0.2s",
-          }}
-        />
-      </div>
-      <div style={{ display: "flex", justifyContent: "space-between" }}>
-        <span style={{ fontSize: "0.7rem", color: c.textoSub }}>{tempo}</span>
-        <span style={{ fontSize: "0.7rem", color: c.textoSub }}>{duracao}</span>
-      </div>
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "center",
-          alignItems: "center",
-          gap: 12,
-        }}
-      >
-        <button
-          onClick={() => skip(-10)}
-          style={{
-            width: 38,
-            height: 38,
-            borderRadius: "50%",
-            cursor: "pointer",
-            background: "transparent",
-            border: `1.5px solid ${c.borda}`,
-            color: c.textoSub,
-            fontSize: "0.68rem",
-            fontWeight: 700,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            fontFamily: "'Nunito', sans-serif",
-          }}
-        >
-          -10s
-        </button>
-        <button
-          onClick={toggle}
-          style={{
-            width: 56,
-            height: 56,
-            borderRadius: "50%",
-            border: "none",
-            cursor: "pointer",
-            background: "linear-gradient(135deg, #00D4AA, #0099FF)",
-            color: "#fff",
-            fontSize: "1.5rem",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            boxShadow: "0 4px 16px rgba(0,212,170,0.4)",
-            transition: "all 0.2s",
-          }}
-          onMouseDown={(e) => (e.currentTarget.style.transform = "scale(0.95)")}
-          onMouseUp={(e) => (e.currentTarget.style.transform = "scale(1)")}
-        >
-          {tocando ? "⏸" : "▶"}
-        </button>
-        <button
-          onClick={() => skip(10)}
-          style={{
-            width: 38,
-            height: 38,
-            borderRadius: "50%",
-            cursor: "pointer",
-            background: "transparent",
-            border: `1.5px solid ${c.borda}`,
-            color: c.textoSub,
-            fontSize: "0.68rem",
-            fontWeight: 700,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            fontFamily: "'Nunito', sans-serif",
-          }}
-        >
-          +10s
-        </button>
-      </div>
-    </div>
-  );
-}
-
-// ══════════════════════════════════════════════════
 // MODO OUVIR — TTS sincronizado por palavra
 // ══════════════════════════════════════════════════
 function ModoOuvir({ texto, c, velIdx, setVelIdx, audioAtivo, setAudioAtivo }) {
@@ -553,7 +350,6 @@ function ModoOuvir({ texto, c, velIdx, setVelIdx, audioAtivo, setAudioAtivo }) {
   );
 
   const play = useCallback(() => {
-    if (audioAtivo === "podcast-tocando") return; // bloqueia só se podcast TOCANDO
     setAudioAtivo("tts-tocando");
     if (concluido) {
       setConcluido(false);
@@ -747,7 +543,6 @@ function ModoLer({ texto, c, velIdx, setVelIdx, audioAtivo, setAudioAtivo }) {
   );
 
   const play = useCallback(() => {
-    if (audioAtivo === "podcast-tocando") return;
     setAudioAtivo("tts-tocando");
     if (concluido) {
       setConcluido(false);
@@ -901,9 +696,7 @@ export default function AudioLesson({
   const [aba, setAba] = useState("resumo");
   const [modo, setModo] = useState("ouvir");
   const [velIdx, setVelIdx] = useState(1);
-  const [audioAtivo, setAudioAtivo] = useState(null); // "tts" | "podcast" | null
-  const [podcast, setPodcast] = useState(null);
-  const [buscando, setBuscando] = useState(true);
+  const [audioAtivo, setAudioAtivo] = useState(null);
   const [abasVistas, setAbasVistas] = useState(() => new Set(["resumo"]));
   const [passouTempoMinimo, setPassouTempoMinimo] = useState(false);
   const [iniciouAudio, setIniciouAudio] = useState(false);
@@ -948,34 +741,6 @@ export default function AudioLesson({
     (!precisaResumo || abasVistas.has("resumo")) &&
     (!precisaTopicos || abasVistas.has("topicos"));
   const leituraCompleta = passouTempoMinimo && (leuTexto || iniciouAudio);
-
-  useEffect(() => {
-    const buscar = async () => {
-      if (!missao?.disciplina) {
-        setBuscando(false);
-        return;
-      }
-      try {
-        const serie =
-          missao.serie || localStorage.getItem("eduplay_serie") || "6ano";
-        const bimestre = missao.bimestre || "1bimestre";
-        const q = query(
-          collection(db, "podcasts"),
-          where("disciplina", "==", missao.disciplina),
-          where("serie", "==", serie),
-          where("bimestre", "==", bimestre),
-        );
-        const snap = await getDocs(q);
-        if (!snap.empty)
-          setPodcast({ id: snap.docs[0].id, ...snap.docs[0].data() });
-      } catch (err) {
-        console.error("Erro ao buscar podcast:", err);
-      } finally {
-        setBuscando(false);
-      }
-    };
-    buscar();
-  }, [missao]);
 
   const ABAS = [
     { id: "resumo", icone: "📖", label: "Resumo" },
@@ -1362,7 +1127,7 @@ export default function AudioLesson({
               </div>
             </div>
 
-            {/* Player TTS ou Leitura — aparece imediatamente, sem esperar podcast */}
+            {/* Player TTS ou Leitura */}
             {roteiro ? (
               modo === "ouvir" ? (
                 <ModoOuvir
@@ -1401,39 +1166,9 @@ export default function AudioLesson({
               </div>
             )}
 
-            {/* Podcast real — ABAIXO do texto */}
-            {!buscando && podcast && (
-              <div>
-                <p
-                  style={{
-                    fontSize: "clamp(0.62rem, 1.5vw, 0.7rem)",
-                    fontWeight: 800,
-                    color: "#3B82F6",
-                    textTransform: "uppercase",
-                    letterSpacing: 1,
-                    margin: "4px 0 8px",
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 6,
-                  }}
-                >
-                  🎧 Podcast do Especialista
-                </p>
-                <PlayerPodcast
-                  podcast={podcast}
-                  c={c}
-                  audioAtivo={audioAtivo}
-                  setAudioAtivo={setAudioAtivo}
-                />
-              </div>
-            )}
-
-            {/* Ondas sonoras centralizadas no lugar do podcast */}
-            {!buscando && !podcast && (
-              <div style={{ display: "flex", justifyContent: "center", padding: "16px 0" }}>
-                <OndasSonoras />
-              </div>
-            )}
+            <div style={{ display: "flex", justifyContent: "center", padding: "16px 0" }}>
+              <OndasSonoras />
+            </div>
           </div>
         )}
       </div>

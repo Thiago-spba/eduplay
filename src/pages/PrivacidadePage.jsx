@@ -213,7 +213,7 @@ export default function PrivacidadePage() {
           <P>
             O EduPlay &#233; uma plataforma educacional gamificada do Instituto
             do Saber. As miss&#245;es s&#227;o elaboradas e revisadas por
-            professores e pedagogos, nas disciplinas de{" "}
+            professores especialistas e pedagogos, nas disciplinas de{" "}
             <strong style={{ color: cor.titulo }}>
               Hist&#243;ria, Geografia, Matem&#225;tica, Ci&#234;ncias e
               L&#237;ngua Portuguesa

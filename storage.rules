@@ -6,21 +6,12 @@ rules_version = '2';
 //    passa por estas rules; a leitura via SDK fica só para autenticados.
 //  - avatares/{uid}_{timestamp}: foto da criança enviada pelo responsável
 //    (comprimida no navegador, 256x256 JPEG); criança vê pela download URL.
-//  - podcasts/{disciplina}_{serie}_{bimestre}_{timestamp}.mp3: áudio
-//    enviado/apagado só pelo admin (AdminPage); leitura autenticada
-//    (AudioLesson toca pela download URL salva no Firestore).
 // Todo o resto é negado. Aplicar é passo de deploy (firebase deploy
 // --only storage), junto com o cors.json no bucket (gsutil cors set).
 service firebase.storage {
   match /b/{bucket}/o {
     function autenticado() {
       return request.auth != null;
-    }
-    function ehAdmin() {
-      return autenticado() && 'email' in request.auth.token &&
-        request.auth.token.email == "thiago.rpba@gmail.com" &&
-        'email_verified' in request.auth.token &&
-        request.auth.token.email_verified == true;
     }
     function naoAnonimo() {
       return autenticado() &&
@@ -51,14 +42,6 @@ service firebase.storage {
         request.resource.contentType.matches('image/(jpeg|png|webp)');
       allow delete: if naoAnonimo() &&
         arquivo.matches('^' + request.auth.uid + '_[0-9]+$');
-    }
-
-    match /podcasts/{arquivo} {
-      allow read: if autenticado();
-      allow create, update: if ehAdmin() &&
-        request.resource.size <= 30 * 1024 * 1024 &&
-        request.resource.contentType.matches('audio/.*');
-      allow delete: if ehAdmin();
     }
 
     match /{allPaths=**} {

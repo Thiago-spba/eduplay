@@ -1311,42 +1311,6 @@ exports.gerarAudioAssistente = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secre
 )
 
 // ═══════════════════════════════════════════════════════════════════════
-// gerarMetadadosPodcast
-// ═══════════════════════════════════════════════════════════════════════
-exports.gerarMetadadosPodcast = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [ANTHROPIC_KEY], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
-  async (request) => {
-    if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
-
-    // Só o admin publica podcast: função de IA paga não fica aberta a
-    // qualquer conta (antes bastava login anônimo).
-    if (ehAnonimo(request) || request.auth.token.email !== 'thiago.rpba@gmail.com' || request.auth.token.email_verified !== true) {
-      throw new HttpsError('permission-denied', 'Acesso restrito ao administrador.')
-    }
-    await consumirRateLimit('gerarMetadadosPodcast', request.auth.uid, 15)
-
-    const { disciplina, bimestre, serie } = request.data || {}
-    if (!DISCIPLINAS_PERMITIDAS.includes(disciplina) || !BIMESTRES_PERMITIDOS.includes(bimestre) || !SERIES_PERMITIDAS.includes(serie)) {
-      throw new HttpsError('invalid-argument', 'Dados inválidos.')
-    }
-    await consumirTetoGlobal('iaGeral', TETO_IA_GERAL_DIA)
-    const curriculoEspecifico = CURRICULO[disciplina]?.[serie]?.[bimestre] || ''
-    const nomeDisc = NOMES.disciplina[disciplina] || disciplina
-    const nomeSerie = NOMES.serie[serie] || serie
-    const nomeBim = NOMES.bimestre[bimestre] || bimestre
-    const client = new Anthropic({ apiKey: ANTHROPIC_KEY.value() })
-    
-    // 🛠️ MODELO ATUALIZADO
-    const msg = await client.messages.create({
-      model: 'claude-haiku-4-5-20251001', max_tokens: 300,
-      messages: [{ role: 'user', content: `Crie um título e descrição curta para um podcast educacional.\nDisciplina: ${nomeDisc} | Série: ${nomeSerie} | ${nomeBim}\nConteúdo: ${curriculoEspecifico}\n\nRetorne APENAS este JSON sem markdown:\n{"titulo":"título criativo e investigativo (max 60 chars)","descricao":"descrição envolvente para crianças de 11-13 anos (max 120 chars)"}` }]
-    })
-    const text = msg.content[0].text
-    const json = JSON.parse(text.substring(text.indexOf('{'), text.lastIndexOf('}') + 1))
-    return { titulo: json.titulo, descricao: json.descricao }
-  }
-)
-
-// ═══════════════════════════════════════════════════════════════════════
 // perguntarAssistente — Assistente de dúvidas pedagógico
 // ═══════════════════════════════════════════════════════════════════════
 exports.perguntarAssistente = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [ANTHROPIC_KEY], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
