@@ -3458,7 +3458,8 @@ export default function PaisPage({ userPai, timer }) {
     try {
       await httpsCallable(functions, "solicitarDiagnostico")({ codigoAcesso: filho.id });
       setFilho((f) => ({ ...f, diagnostico: { ...(f.diagnostico || {}), status: "pendente" } }));
-      setDiagMsg(`Avaliação pedida: ${filho.nome?.split(" ")[0] || "seu filho"} faz na tela inicial dele, no próximo dia de aula.`);
+      // Sem mensagem de sucesso aqui: o texto de estado do card já
+      // diz que foi pedida (era a frase duplicada do print).
     } catch (err) {
       setDiagMsg("Não foi possível pedir a avaliação agora. Tente de novo em instantes.");
     } finally {
@@ -3477,7 +3478,8 @@ export default function PaisPage({ userPai, timer }) {
         diagnostico: { ...(f.diagnostico || {}), revisaoAceita: true, revisaoDataPrevista: res.data?.dataPrevista },
         revisaoAgendada: { status: "agendada", dataPrevista: res.data?.dataPrevista, disciplinas: f.diagnostico?.dificuldades || [] },
       }));
-      setDiagMsg(`Revisão agendada para segunda-feira${dataBR ? ` (${dataBR})` : ""}, junto das missões.`);
+      // Idem: o card já mostra "Revisão agendada..."; não duplicar.
+      void dataBR;
     } catch (err) {
       setDiagMsg("Não foi possível agendar a revisão agora. Tente de novo em instantes.");
     } finally {
@@ -6475,9 +6477,23 @@ export default function PaisPage({ userPai, timer }) {
                 </button>
               </>
             ) : filho?.diagnostico?.status === "pendente" || filho?.diagnostico?.status === "em_andamento" ? (
-              <p style={{ margin: 0, fontSize: "0.85rem", color: c.textoSub, lineHeight: 1.55 }}>
-                ⏳ Avaliação pedida. {filho?.nome?.split(" ")[0] || "Seu filho"} faz na tela inicial dele, no próximo dia de aula — o relatório aparece aqui.
-              </p>
+              <>
+                <p style={{ margin: "0 0 8px", fontSize: "0.85rem", color: c.textoSub, lineHeight: 1.55 }}>
+                  ⏳ Avaliação pedida — nada para tocar aqui. {filho?.nome?.split(" ")[0] || "Seu filho"} abre o aplicativo com o código dele e toca em
+                  <strong style={{ color: c.texto }}> “Começar a avaliação”</strong>, no topo da tela inicial dele.
+                  Fica disponível em dia de aula (segunda a sexta, das 6h às 18h de sexta); no descanso de fim de semana e feriado ela espera.
+                  Quando ele terminar, o relatório aparece aqui.
+                </p>
+                <button onClick={async () => {
+                    const ok = await copiarTexto(`https://eduplay.olloapp.com.br/agente/${gerarSlug(filho?.nome, filho?.id)}`);
+                    setDiagMsg(ok
+                      ? "✅ Link copiado! Envie para ele abrir e tocar em “Começar a avaliação”."
+                      : "Não consegui copiar automaticamente. Use o link da criança na aba de acesso, ou envie pelo WhatsApp.");
+                  }}
+                  style={{ width: "100%", padding: "11px", borderRadius: 12, border: `2px solid ${c.borda}`, background: "transparent", color: c.texto, fontWeight: 800, fontSize: "0.85rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", boxSizing: "border-box" }}>
+                  🔗 Copiar link da tela de {filho?.nome?.split(" ")[0] || "seu filho"}
+                </button>
+              </>
             ) : (
               <button onClick={pedirDiagnostico} disabled={diagCarregando}
                 style={{ width: "100%", padding: "12px", borderRadius: 12, border: "none", background: "#0F6E56", color: "#E1F5EE", fontWeight: 800, fontSize: "0.88rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", boxSizing: "border-box" }}>
@@ -6485,7 +6501,7 @@ export default function PaisPage({ userPai, timer }) {
               </button>
             )}
             {diagMsg && (
-              <p style={{ margin: "10px 0 0", fontSize: "0.82rem", color: c.textoSub, lineHeight: 1.5 }}>{diagMsg}</p>
+              <p role="alert" style={{ margin: "10px 0 0", fontSize: "0.82rem", color: diagMsg.startsWith("✅") ? "#0F6E56" : "#EF4444", fontWeight: 700, lineHeight: 1.5 }}>{diagMsg}</p>
             )}
           </div>
         )}
