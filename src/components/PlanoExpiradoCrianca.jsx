@@ -284,34 +284,12 @@ export default function PlanoExpiradoCrianca({ navigate, nome = "", codigo = "" 
     }
     setEstadoResumo("carregando");
     try {
-      const [{ auth }, { onAuthStateChanged, signInAnonymously }, db] =
-        await Promise.all([
-          import("../services/auth"),
-          import("firebase/auth"),
-          import("../services/db"),
-        ]);
-
-      // Espera a sessão atual antes de criar login anônimo: assim, se o
-      // responsável estiver logado neste aparelho, a sessão dele não é
-      // substituída só para mostrar o resumo da criança.
-      const usuarioAtual = await new Promise((resolve) => {
-        let resolvido = false;
-        const concluir = (usuario) => {
-          if (resolvido) return;
-          resolvido = true;
-          resolve(usuario || null);
-        };
-        const cancelar = onAuthStateChanged(
-          auth,
-          (usuario) => {
-            cancelar();
-            concluir(usuario);
-          },
-          () => concluir(auth.currentUser),
-        );
-        window.setTimeout(() => concluir(auth.currentUser), 2500);
-      });
-      if (!usuarioAtual) await signInAnonymously(auth);
+      const [{ garantirSessaoCrianca }, db] = await Promise.all([
+        import("../services/auth"),
+        import("../services/db"),
+      ]);
+      // Não substitui a sessão do responsável logado neste aparelho.
+      await garantirSessaoCrianca();
 
       const [crianca, missoesPorDisciplina, progresso] = await Promise.all([
         db.getCrianca(codigo),

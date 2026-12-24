@@ -53,3 +53,17 @@ export const logout = () => signOut(auth);
 export const onAuthChange = (cb) => onAuthStateChanged(auth, cb);
 // Login anônimo da criança/demo
 export const loginAnonimo = () => signInAnonymously(auth);
+
+// Garante ALGUMA sessão para as telas da criança/demo SEM derrubar a
+// do responsável: signInAnonymously substitui o usuário atual, então
+// pai que testava como criança no mesmo aparelho perdia o login do
+// painel (ouvidoria 24/12). Espera a sessão salva ser restaurada
+// (authStateReady) antes de decidir — currentUser pode estar null
+// só porque ainda não carregou. Com responsável logado, reaproveita
+// a sessão dele (as funções da criança aceitam qualquer autenticado
+// e conferem o código/plano no servidor).
+export async function garantirSessaoCrianca() {
+  try { await auth.authStateReady(); } catch (_) {}
+  if (auth.currentUser) return auth.currentUser;
+  return (await signInAnonymously(auth)).user;
+}

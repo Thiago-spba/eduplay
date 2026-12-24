@@ -2,8 +2,8 @@ import { useNavigate } from "react-router-dom";
 import { useEffect, useState } from "react";
 import { useTema } from "../context/ThemeContext";
 import BottomNav from "../components/BottomNav";
-import { signInAnonymously, signOut } from "firebase/auth";
-import { auth } from "../services/auth";
+import { signOut } from "firebase/auth";
+import { garantirSessaoCrianca } from "../services/auth";
 import {
   getTodasMissoes,
   getProgresso,
@@ -111,7 +111,7 @@ export default function HomePage({ playerName }) {
     const carregar = async () => {
       try {
         // Garante autenticação anônima antes de qualquer leitura do Firestore
-        await signInAnonymously(auth).catch(() => {});
+        await garantirSessaoCrianca().catch(() => {});
 
         // ── Portao de acesso: trial expirado redireciona para a tela de bloqueio ──
         try {

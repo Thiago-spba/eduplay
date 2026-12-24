@@ -98,7 +98,7 @@ export default function ControleFonte() {
     const retangulo = retanguloDoControle();
     if (!retangulo) return;
     const alvos = document.querySelectorAll(
-      'button, a, input, select, textarea, [role="button"]',
+      'button, a, input, select, textarea, [role="button"], summary',
     );
     const retangulos = [];
     alvos.forEach((alvo) => {
@@ -106,6 +106,28 @@ export default function ControleFonte() {
       const r = alvo.getBoundingClientRect();
       if (r.width > 0 && r.height > 0) retangulos.push(r);
     });
+    // Texto tambem nao pode ficar embaixo (ouvidoria 24/12: cobria o
+    // comeco de "Funciona no celular?" do FAQ, que e <summary> e nao
+    // entrava na lista). Retangulos reais de cada trecho de texto
+    // visivel perto do canto do controle — so os que cruzam a faixa
+    // vertical dele, para nao varrer a pagina inteira a cada vez.
+    if (!algumSobreposto(retangulo, retangulos) && document.body) {
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      let no;
+      while ((no = walker.nextNode())) {
+        if (!no.nodeValue || !no.nodeValue.trim()) continue;
+        const pai = no.parentElement;
+        if (!pai || (containerRef.current && containerRef.current.contains(pai))) continue;
+        range.selectNodeContents(no);
+        for (const r of range.getClientRects()) {
+          if (r.width > 0 && r.height > 0 && r.bottom > retangulo.top && r.top < retangulo.bottom) {
+            retangulos.push(r);
+          }
+        }
+        if (algumSobreposto(retangulo, retangulos)) break;
+      }
+    }
     setVisivel(!algumSobreposto(retangulo, retangulos));
   }, [retanguloDoControle]);
 

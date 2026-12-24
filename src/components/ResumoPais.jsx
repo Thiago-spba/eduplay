@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { doc, getDoc, setDoc, collection, query, orderBy, limit, getDocs } from "firebase/firestore";
 import { db } from "../services/firebaseDb";
+import { proximoResumo } from "../utils/datas";
 
 // ─────────────────────────────────────────────────────────────
 // Resumo para os pais: escolha da frequência (Config) e caixa de resumos (Visão).
@@ -120,6 +121,9 @@ export function CaixaResumos({ c, uid }) {
     semanal: "chega toda sexta-feira às 20h, com a semana de segunda a sexta",
     mensal: "chega no último dia do mês às 20h",
   }[freq];
+  // Data concreta do próximo (ouvidoria 24/12: só "todo dia útil"
+  // não dizia quando). Mesma regra do servidor.
+  const proximo = proximoResumo(freq);
 
   return (
     <div style={{ background: c.card, border: `1.5px solid ${c.borda}`, borderRadius: 16, padding: "14px 16px", boxSizing: "border-box" }}>
@@ -133,7 +137,7 @@ export function CaixaResumos({ c, uid }) {
         </p>
       ) : quandoChega && (
         <p style={{ margin: "0 0 10px", fontSize: "0.82rem", color: c.textoSub, lineHeight: 1.55 }}>
-          Seu resumo {quandoChega}. Toque num resumo para ver o conteúdo dele.
+          Seu resumo {quandoChega}{proximo ? <> — o próximo chega <strong style={{ color: c.texto }}>{proximo.label}</strong></> : ""}. Toque num resumo para ver o conteúdo dele.
         </p>
       )}
       {itens === null && !erro && (
