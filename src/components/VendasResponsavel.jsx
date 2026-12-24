@@ -140,7 +140,7 @@ export default function VendasResponsavel({ tema, onComecar, onDemo }) {
         <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
           <span style={{ fontSize: "2rem" }}>👩‍🏫</span>
           <p style={{ margin: 0, fontSize: "0.82rem", color: p.texto, lineHeight: 1.5 }}>
-            As missões são <strong>elaboradas e revisadas por professores e pedagogos</strong>, com a revisão pedagógica focada nos itens que a validação automática sinaliza.
+            As missões são <strong>elaboradas e revisadas por professores especialistas e pedagogos</strong>, com a revisão pedagógica focada nos itens que a validação automática sinaliza.
           </p>
         </div>
       </Secao>

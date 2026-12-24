@@ -2,7 +2,7 @@
 // grátis (WhatsApp/compartilhar/copiar). Voz da criança, com o resultado
 // dela na mini-missão, o que a versão completa tem, trial, preço e link.
 //
-// Texto honesto: a revisão pedagógica (professores e pedagogos) é focada nos
+// Texto honesto: a revisão pedagógica (professores especialistas e pedagogos) é focada nos
 // itens que o validador automático de coerência sinaliza — nunca prometer
 // revisão humana de todas as missões.
 
@@ -38,7 +38,7 @@ export function mensagemParaResponsavel({
     "",
     "Na versão completa tem missões novas todo dia de aula no conteúdo da minha série, leitura em áudio, assistente para tirar dúvidas, trilha com XP e medalhas, e um painel para você acompanhar minhas notas e evolução.",
     "",
-    "As missões passam por uma revisão automática de coerência, e a revisão pedagógica de professores e pedagogos é focada nos itens que essa revisão sinaliza.",
+    "As missões passam por uma revisão automática de coerência, e a revisão pedagógica de professores especialistas e pedagogos é focada nos itens que essa revisão sinaliza.",
     "",
     `São 5 dias úteis grátis para testar, depois a partir de ${precoTexto(1)} no plano família (2 filhos ${precoTexto(2)}, 3 filhos ${precoTexto(3)}). Você pode liberar para mim aqui:`,
     LINK_EDUPLAY,

@@ -354,12 +354,9 @@ test("bloqueio por tempo: pai configura limite/PIN; criança e estranho não", a
 });
 
 // ── Pós-publicação: admin verificado, conta real, missão allowlist, PIN forte ──
-test("admin sem email_verified não apaga criança nem escreve podcast", async () => {
+test("admin sem email_verified não apaga criança", async () => {
   const adminFalso = env.authenticatedContext("adm1", { email: "thiago.rpba@gmail.com", email_verified: false }).firestore();
   await assertFails(deleteDoc(doc(adminFalso, "criancas/abc123")));
-  await assertFails(setDoc(doc(adminFalso, "podcasts/p1"), { titulo: "x" }));
-  const adminReal = env.authenticatedContext("adm2", { email: "thiago.rpba@gmail.com", email_verified: true }).firestore();
-  await assertSucceeds(setDoc(doc(adminReal, "podcasts/p1"), { titulo: "x" }));
 });
 test("login anônimo não cria responsável nem criança (trial exige conta real)", async () => {
   const anon = env.authenticatedContext("anonNovo", { firebase: { sign_in_provider: "anonymous" } }).firestore();

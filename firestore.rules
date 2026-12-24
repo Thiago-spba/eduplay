@@ -515,10 +515,5 @@ service cloud.firestore {
     // vai espelhado no documento da criança (campo diagnostico).
     match /diagnosticos/{id} { allow read, write: if false; }
 
-    // -- Podcasts -- leitura publica autenticada, escrita so admin --
-    match /podcasts/{podcastId} {
-      allow read:   if autenticado();
-      allow create, update, delete: if ehAdmin();
-    }
   }
 }
