@@ -590,6 +590,10 @@ async function reivindicarAmostraDemo(combinacao) {
     if (Number(dados?.gerandoAte || 0) > Date.now()) return { status: 'gerando' }
     tx.set(ref, {
       ...combinacao,
+      // Amostra guardada que nao passa na validacao atual sai do
+      // documento ao reservar a regeneracao: nunca volta a ser entregue
+      // nem fica ocupando a combinacao se a geracao falhar.
+      missao: admin.firestore.FieldValue.delete(),
       gerandoAte: Date.now() + 3 * 60 * 1000,
       reservaId,
       atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
@@ -731,7 +735,7 @@ async function gerarMissaoDemo({ disciplina, serie, bimestre, temaSanitizado }) 
     modeloExtra: MODELOS_EXTRA[escolherTipoExtra(disciplina)],
   })
   const client = new Anthropic({ apiKey: ANTHROPIC_KEY.value() })
-  for (let tentativa = 1; tentativa <= 2; tentativa++) {
+  for (let tentativa = 1; tentativa <= 3; tentativa++) {
     let candidata
     try {
       const msg = await client.messages.create({
@@ -768,7 +772,7 @@ async function gerarMissaoDemo({ disciplina, serie, bimestre, temaSanitizado }) 
     }
     return candidata
   }
-  throw new HttpsError('internal', 'A demonstração não passou no controle de qualidade. Tente novamente.')
+  throw new HttpsError('internal', 'DEMO_QUALIDADE')
 }
 
 // Trava das funções da amostra (avaliar explicação, vídeos): só quem já

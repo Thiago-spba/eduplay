@@ -227,10 +227,24 @@ export default function CodigoPage() {
       localStorage.setItem("eduplay_codigo_acesso", cod);
       localStorage.setItem("eduplay_player_name", crianca.nome || "Agente");
       navigate("/");
-    } catch {
-      setErro(
-        "Não conseguimos verificar o código agora — pode ser a conexão com a internet. Confira a conexão e tente novamente em alguns instantes. Se o problema continuar, peça ajuda ao seu responsável.",
-      );
+    } catch (err) {
+      // Codigo inexistente (ou chave de entrada vencida) e negado pelas
+      // regras do banco (permission-denied): nao e problema de conexao,
+      // e a mensagem nao pode culpar a internet.
+      const codigoErro = String(err?.code || "");
+      if (codigoErro.includes("permission-denied")) {
+        setErro(
+          "Código não encontrado. Confira se digitou igualzinho ao código que seu responsável enviou. Se estiver igual, a chave de entrada pode ter vencido — peça ao seu responsável para renovar no painel dele.",
+        );
+      } else if (codigoErro.includes("unavailable") || codigoErro.includes("network")) {
+        setErro(
+          "Sem conexão para verificar o código agora. Confira a internet e tente de novo em alguns instantes.",
+        );
+      } else {
+        setErro(
+          "Não conseguimos verificar o código agora. Tente de novo em alguns instantes; se continuar, peça ajuda ao seu responsável.",
+        );
+      }
     } finally {
       setCarregando(false);
     }
@@ -344,7 +358,7 @@ export default function CodigoPage() {
         >
           <input
             type="text"
-            placeholder="Ex: NOME-PALAVRA-XXXXXX"
+            placeholder="NOME-PALAVRA-XXXXXX"
             value={codigo}
             onChange={(ev) => {
               setCodigo(ev.target.value.toUpperCase());
@@ -359,15 +373,18 @@ export default function CodigoPage() {
               border: `2px solid ${erro ? "#EF4444" : c.borda}`,
               background: e ? "#0D1820" : "#F8FFFE",
               color: c.texto,
-              fontSize: "1.1rem",
+              fontSize: "clamp(0.85rem, 4.5vw, 1.05rem)",
               fontFamily: "'Nunito', sans-serif",
               outline: "none",
               boxSizing: "border-box",
-              letterSpacing: "0.1em",
+              letterSpacing: "0.02em",
               textAlign: "center",
               fontWeight: 700,
             }}
           />
+          <p style={{ fontSize: "0.8rem", color: c.textoSub, margin: 0, lineHeight: 1.5, textAlign: "center" }}>
+            Exemplo: <strong>NOME-PALAVRA-XXXXXX</strong> — do jeito que seu responsável enviou.
+          </p>
           {erro && (
             <div
               role="alert"

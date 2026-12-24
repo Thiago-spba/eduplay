@@ -22,7 +22,7 @@ export const FONTE_PADRAO = 18;
 export const FONTE_MIN = 16;
 export const FONTE_MAX = 22;
 const CHAVE = "eduplay_fonte_px";
-const TEMPO_ABERTO_MS = 4000;
+const TEMPO_ABERTO_MS = 6000;
 
 export function fonteSalva() {
   try {
@@ -61,9 +61,12 @@ export default function ControleFonte() {
       if (timerRolagem.current) clearTimeout(timerRolagem.current);
       timerRolagem.current = setTimeout(() => setRolando(false), 700);
     };
-    window.addEventListener("scroll", aoRolar, { passive: true });
+    // Captura no documento: pega tambem a rolagem de containers internos
+    // (overflow auto), que nao chega ao listener da janela — era por isso
+    // que ele continuava visivel cobrindo texto ao rolar em varias telas.
+    document.addEventListener("scroll", aoRolar, { passive: true, capture: true });
     return () => {
-      window.removeEventListener("scroll", aoRolar);
+      document.removeEventListener("scroll", aoRolar, { capture: true });
       if (timerRolagem.current) clearTimeout(timerRolagem.current);
       if (timerFechar.current) clearTimeout(timerFechar.current);
     };
@@ -131,7 +134,8 @@ export default function ControleFonte() {
         boxShadow: "var(--sombra-forte)",
         overflow: "hidden",
         // Recolhido: discreto. Rolando: some de vez.
-        opacity: rolando ? 0 : aberto ? 1 : 0.55,
+        opacity: rolando ? 0 : aberto ? 1 : 0.45,
+        visibility: rolando ? "hidden" : "visible",
         transform: rolando ? "translateX(-8px)" : "none",
         // O contêiner nunca intercepta toque — só o botão dentro dele
         // (pointerEvents "auto" no botão). Fora do botão, o toque
