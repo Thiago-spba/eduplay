@@ -21,6 +21,20 @@ function proporcao(parte) {
   return a / Number(parte.t);
 }
 
+/**
+ * Título intermediário da explicação, coerente com a nota 0–10.
+ * Antes, nota 4 já ganhava "Boa!" e depois a nota final baixa
+ * parecia contradição para a criança e para o responsável.
+ */
+export function tituloExplicacao(nota) {
+  const n = Number(nota);
+  if (!Number.isFinite(n)) return "Explicação registrada";
+  if (n >= 8) return "Mandou muito bem! 🌟";
+  if (n >= 6) return "Boa explicação! 👍";
+  if (n >= NOTA_EXPLICACAO_FRACA) return "Você explicou uma parte do conteúdo 🌱";
+  return "Dá para explicar melhor 💪";
+}
+
 /** Nota 0–10 da explicação -> pontos 0–2 (null se não houve avaliação) */
 export function pontosExplicacao(nota) {
   if (nota === null || nota === undefined || !Number.isFinite(Number(nota))) return null;

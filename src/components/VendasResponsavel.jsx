@@ -4,6 +4,8 @@
 // demonstração grátis, perguntas frequentes e novidades a caminho.
 // ─────────────────────────────────────────────────────────────
 
+import { precoFamilia, precoTexto, tabelaPrecosTexto } from "../utils/precos";
+
 const CONTATO_EMAIL = "contato@olloapp.com.br";
 
 function paleta(tema) {
@@ -54,7 +56,7 @@ const PERGUNTAS = [
   ["Preciso montar as missões?", "Não. O sistema gera as missões automaticamente todo dia útil. Você pode gerar outras quando quiser pelo Painel dos Pais."],
   ["Como sei que meu filho aprendeu de verdade?", "Além do quiz, ele explica com as próprias palavras (escrevendo ou falando) e a IA dá uma nota. No painel você vê o tempo, as tentativas e a explicação dele."],
   ["Funciona no celular?", "Sim. Funciona no navegador de qualquer celular, tablet ou computador, e pode ser instalado como aplicativo — sem loja."],
-  ["Tenho mais de um filho. E agora?", "O plano é da família: 1 filho R$ 20/mês, 2 filhos R$ 35/mês e 3 filhos R$ 50/mês (anual: R$ 180, R$ 315 e R$ 450). No cadastro você escolhe quantos filhos e cada um recebe o próprio link, num painel só."],
+  ["Tenho mais de um filho. E agora?", `O plano é da família: ${tabelaPrecosTexto()}. No cadastro você escolhe quantos filhos e cada um recebe o próprio link, num painel só.`],
   ["Como cancelo?", "Quando quiser, sem fidelidade e sem multa, pelo Mercado Pago ou pelo e-mail contato@olloapp.com.br. Cancelando o cartão, não há nova cobrança e o acesso continua até o fim do período já pago — depois disso, bloqueia. No Pix não há renovação automática: o acesso vale pelo período pago (30 dias no mensal) e você renova se quiser."],
   ["Como funciona a garantia?", "Se seu filho fizer as 3 missões diárias em todos os dias úteis dos primeiros 30 dias após o primeiro pagamento e você não notar evolução, peça o reembolso em até 7 dias após o fim desse período: devolvemos o valor pago em até 10 dias úteis, pelo mesmo meio de pagamento. Condições completas nos Termos de Uso."],
 ];
@@ -62,7 +64,6 @@ const PERGUNTAS = [
 const EM_BREVE = [
   ["📝", "Simulado ETEC e IFSP", "Para quem está no 9º ano: provas no estilo do vestibulinho, rumo ao ensino médio técnico, com nota e evolução mês a mês."],
   ["🎨", "Desenhos interativos", "Figuras, mapas e linhas do tempo que se mexem para explicar o conteúdo."],
-  ["🎬", "Vídeo-aulas dentro do app", "Vídeos selecionados que tocam no próprio EduPlay."],
 ];
 
 export default function VendasResponsavel({ tema, onComecar, onDemo }) {
@@ -116,9 +117,9 @@ export default function VendasResponsavel({ tema, onComecar, onDemo }) {
         <div style={{ textAlign: "center" }}>
           <p style={{ margin: 0, fontSize: "0.8rem", color: p.sub }}>Depois de 5 dias úteis grátis, só</p>
           <p style={{ margin: "2px 0", fontSize: "2.2rem", fontWeight: 900, color: p.texto, fontFamily: "'Fredoka', sans-serif" }}>
-            R$ 20<span style={{ fontSize: "1rem", color: p.sub }}>/mês</span>
+            R$ {precoFamilia(1)}<span style={{ fontSize: "1rem", color: p.sub }}>/mês</span>
           </p>
-          <p style={{ margin: "0 0 10px", fontSize: "0.8rem", color: p.sub, lineHeight: 1.55 }}>Para 1 filho · Cartão ou Pix · Sem fidelidade<br />Plano família: 2 filhos R$ 35/mês · 3 filhos R$ 50/mês<br />Anual: R$ 180 (1 filho) · R$ 315 (2) · R$ 450 (3)</p>
+          <p style={{ margin: "0 0 10px", fontSize: "0.8rem", color: p.sub, lineHeight: 1.55 }}>Para 1 filho · Cartão ou Pix · Sem fidelidade<br />Plano família: 2 filhos {precoTexto(2)} · 3 filhos {precoTexto(3)}<br />Anual: {precoTexto(1, "anual")} (1 filho) · {precoTexto(2, "anual")} (2) · {precoTexto(3, "anual")} (3)</p>
           <div style={{ background: "#FFD70018", border: "1.5px solid #FFD70066", borderRadius: 12, padding: "8px 10px", fontSize: "0.78rem", color: p.texto, lineHeight: 1.5 }}>
             🛡️ <strong>Garantia de 30 dias:</strong> se seu filho fizer as 3
             missões diárias em todos os dias úteis dos primeiros 30 dias após

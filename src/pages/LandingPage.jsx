@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { useTema } from "../context/ThemeContext";
 import FooterEduPlay from "../components/FooterEduPlay";
 import VendasResponsavel from "../components/VendasResponsavel";
+import { precoTexto } from "../utils/precos";
 
 const FRASES = {
   estudante: [
@@ -642,7 +643,7 @@ export default function LandingPage({ onComecar, onResponsavel }) {
           >
             🎁 Testar uma mini-missão grátis — sem cadastro
             <span style={{ display: "block", fontSize: "0.78rem", fontWeight: 700, marginTop: 2 }}>
-              Escolha série, bimestre e disciplina · depois, 5 dias úteis grátis · a partir de R$ 20,00/mês
+              Escolha série, bimestre e disciplina · depois, 5 dias úteis grátis · a partir de {precoTexto(1)}
             </span>
           </button>
 

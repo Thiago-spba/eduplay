@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
 import { useTema } from "../context/ThemeContext";
+import { precoFamilia } from "../utils/precos";
 
 export default function TermosPage() {
   const { tema } = useTema();
@@ -245,9 +246,9 @@ export default function TermosPage() {
         <Section titulo="3. Assinatura e cancelamento">
           <P>
             A assinatura &#233; do plano fam&#237;lia e custa{" "}
-            <strong style={{ color: cor.titulo }}>R$ 20,00 por m&#234;s para 1 filho, R$ 35,00 por m&#234;s para 2 filhos e R$ 50,00 por m&#234;s para 3 filhos</strong>
+            <strong style={{ color: cor.titulo }}>R$ {precoFamilia(1)},00 por m&#234;s para 1 filho, R$ {precoFamilia(2)},00 por m&#234;s para 2 filhos e R$ {precoFamilia(3)},00 por m&#234;s para 3 filhos</strong>
             {" "}no plano mensal, ou{" "}
-            <strong style={{ color: cor.titulo }}>R$ 180,00, R$ 315,00 e R$ 450,00 por ano</strong>
+            <strong style={{ color: cor.titulo }}>R$ {precoFamilia(1, "anual")},00, R$ {precoFamilia(2, "anual")},00 e R$ {precoFamilia(3, "anual")},00 por ano</strong>
             {" "}no plano anual, respectivamente, valores
             exibidos ao respons&#225;vel antes da contrata&#231;&#227;o.
             No cart&#227;o, a assinatura &#233;{" "}
@@ -257,7 +258,7 @@ export default function TermosPage() {
             ao fim de cada per&#237;odo (mensal ou anual); no Pix, cada
             pagamento libera o per&#237;odo contratado (30 dias no mensal,
             365 dias no anual), sem renova&#231;&#227;o autom&#225;tica.
-            . O cancelamento pode ser feito quando o respons&#225;vel
+            O cancelamento pode ser feito quando o respons&#225;vel
             legal quiser, pelo Mercado Pago ou pelo e-mail
             contato@olloapp.com.br, sem fidelidade e sem multa. Ao
             cancelar o cart&#227;o, nenhuma nova cobran&#231;a &#233;

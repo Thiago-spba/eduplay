@@ -46,6 +46,7 @@ export default function OlloAssistant({ missao, c, tema, compacto = false }) {
   const [tocandoAudio, setTocandoAudio] = useState(false);
   const [carregandoAudio, setCarregandoAudio] = useState(false);
   const [iniciandoMic, setIniciandoMic] = useState(false);
+  const [aviso, setAviso] = useState("");
   const [posicao, setPosicao] = useState(compacto ? { bottom: 96, right: 10 } : { bottom: 80, right: 16 });
   const [arrastando, setArrastando] = useState(false);
 
@@ -146,13 +147,14 @@ export default function OlloAssistant({ missao, c, tema, compacto = false }) {
       return;
     }
 
+    setAviso("");
     setIniciandoMic(true); // feedback visual imediato — "conectando microfone..."
 
     // Verificar suporte
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) {
       setIniciandoMic(false);
-      alert("Reconhecimento de voz não suportado. Use o Chrome.");
+      setAviso("Este navegador não reconhece voz. Escreva sua dúvida ou abra no Chrome.");
       return;
     }
 
@@ -163,11 +165,11 @@ export default function OlloAssistant({ missao, c, tema, compacto = false }) {
     } catch (err) {
       setIniciandoMic(false);
       if (err.name === "NotAllowedError") {
-        alert("Permissão de microfone negada. Clique no cadeado na barra de endereço e permita o microfone.");
+        setAviso("Permissão de microfone negada. Permita o microfone nas configurações do navegador ou escreva sua dúvida.");
       } else if (err.name === "NotFoundError") {
-        alert("Nenhum microfone encontrado neste dispositivo.");
+        setAviso("Nenhum microfone encontrado neste aparelho. Escreva sua dúvida.");
       } else {
-        alert("Erro ao acessar microfone: " + err.message);
+        setAviso("Não consegui acessar o microfone. Escreva sua dúvida ou tente de novo.");
       }
       return;
     }
@@ -194,9 +196,9 @@ export default function OlloAssistant({ missao, c, tema, compacto = false }) {
       setOuvindo(false);
       setIniciandoMic(false);
       if (ev.error === "not-allowed") {
-        alert("Permissão de microfone bloqueada. Verifique as configurações do navegador.");
+        setAviso("Permissão de microfone bloqueada. Verifique as configurações do navegador ou escreva sua dúvida.");
       } else if (ev.error === "network") {
-        alert("Erro de rede no reconhecimento de voz. Verifique sua conexão.");
+        setAviso("A conexão falhou no reconhecimento de voz. Confira a internet ou escreva sua dúvida.");
       } else if (ev.error !== "aborted") {
         console.error("[Microfone] Erro:", ev.error);
       }
@@ -239,7 +241,7 @@ export default function OlloAssistant({ missao, c, tema, compacto = false }) {
       audio.play();
       setTocandoAudio(true);
     } catch {
-      /* silencia */
+      setAviso("Não consegui tocar o áudio agora. A resposta escrita está acima.");
     } finally {
       setCarregandoAudio(false);
     }
@@ -248,7 +250,7 @@ export default function OlloAssistant({ missao, c, tema, compacto = false }) {
   const cardBg = e ? "#0D1820" : "#FFFFFF";
   const cardBorda = e ? "#1A3347" : "#E2E8F0";
   const textoColor = e ? "#E8F4F8" : "#1A2B3C";
-  const subColor = e ? "#6B8A9A" : "#7A9AAA";
+  const subColor = e ? "#A8B8C4" : "#52657A";
   const inputBg = e ? "#1A2B3C" : "#F8FBFF";
 
   return (
@@ -299,8 +301,8 @@ export default function OlloAssistant({ missao, c, tema, compacto = false }) {
                 </p>
                 <p
                   style={{
-                    fontSize: "0.68rem",
-                    color: cor,
+                    fontSize: "0.78rem",
+                    color: e ? cor : "#0B6B57",
                     margin: 0,
                     fontWeight: 700,
                     fontStyle: "italic",
@@ -313,8 +315,9 @@ export default function OlloAssistant({ missao, c, tema, compacto = false }) {
             <button
               onClick={() => setAberto(false)}
               style={{
-                width: 30,
-                height: 30,
+                width: 44,
+                height: 44,
+                margin: "-8px -8px -8px 0",
                 borderRadius: "50%",
                 border: "none",
                 background: "#FF6B6B15",
@@ -439,6 +442,12 @@ export default function OlloAssistant({ missao, c, tema, compacto = false }) {
             </div>
           )}
 
+          {aviso && (
+            <p style={{ margin: 0, padding: "10px 14px 0", fontSize: "0.82rem", fontWeight: 700, color: textoColor, lineHeight: 1.5 }}>
+              ⚠️ {aviso}
+            </p>
+          )}
+
           {/* Input */}
           <div
             style={{
@@ -478,8 +487,8 @@ export default function OlloAssistant({ missao, c, tema, compacto = false }) {
               <button
                 onClick={toggleMicrofone}
                 style={{
-                  width: 36,
-                  height: 36,
+                  width: 44,
+                  height: 44,
                   borderRadius: "50%",
                   border: `1.5px solid ${ouvindo ? "#EF4444" : iniciandoMic ? "#F59E0B" : cardBorda}`,
                   background: ouvindo ? "#EF444415" : iniciandoMic ? "#F59E0B15" : "transparent",
@@ -498,8 +507,8 @@ export default function OlloAssistant({ missao, c, tema, compacto = false }) {
                 onClick={enviar}
                 disabled={!pergunta.trim() || carregando}
                 style={{
-                  width: 36,
-                  height: 36,
+                  width: 44,
+                  height: 44,
                   borderRadius: "50%",
                   border: "none",
                   background: pergunta.trim() && !carregando ? cor : `${cor}44`,

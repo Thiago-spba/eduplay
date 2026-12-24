@@ -17,7 +17,7 @@ test("mensagem para o responsável leva resultado, versão completa, trial, pre�
   assert.match(msg, /82%/);
   assert.match(msg, /Quiz: 3 de 3/);
   assert.match(msg, /5 dias úteis grátis/);
-  assert.match(msg, /R\$ 20,00\/mês/);
+  assert.match(msg, /a partir de R\$ 20\/mês no plano família \(2 filhos R\$ 35\/mês, 3 filhos R\$ 50\/mês\)/);
   assert.ok(msg.includes(LINK_EDUPLAY));
   // Voz da criança falando com o responsável, não anúncio para terceiros
   assert.match(msg, /Você pode liberar para mim/);

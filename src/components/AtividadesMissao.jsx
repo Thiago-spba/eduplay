@@ -1,4 +1,5 @@
 import { useState, useRef } from "react";
+import { tituloExplicacao } from "../utils/notaMissao";
 
 // ─────────────────────────────────────────────────────────────
 // Atividades da missão que substituem a forca (quando a missão tem "extra")
@@ -499,11 +500,11 @@ export function Explique({ pergunta, avaliar, onFinal, cor, c }) {
       {avaliacao && (
         <div
           style={{
-            background: fraca ? "#F59E0B18" : "#0F6E5611", border: `2px solid ${fraca ? "#F59E0B" : "#0F6E5644"}`,
+            background: avaliacao.nota >= 6 ? "#0F6E5611" : "#F59E0B18", border: `2px solid ${avaliacao.nota >= 6 ? "#0F6E5644" : "#F59E0B"}`,
             borderRadius: 14, padding: "12px 14px", color: c.texto, fontSize: "0.9rem", lineHeight: 1.6,
           }}
         >
-          <strong>{avaliacao.nota >= 7 ? "Mandou muito bem! 🌟 " : fraca ? "Dá para explicar melhor 💪 " : "Boa! 👍 "}</strong>
+          <strong>{tituloExplicacao(avaliacao.nota)} </strong><span>Nota da explicação: {avaliacao.nota} de 10. </span>
           {avaliacao.comentario}
           {fraca && !podeRefazer && (
             <div style={{ marginTop: 6 }}>
