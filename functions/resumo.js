@@ -65,47 +65,63 @@ function periodosDoResumo(freq, agora = new Date(), { ehFeriado = () => false, d
   return periodos.filter(p => p.fim >= desdeISO)
 }
 
-// Monta as linhas do resumo a partir das missões concluídas e das sessões do período
+// Monta o resumo curto (no máximo 5 linhas) a partir dos dados já
+// calculados no servidor — sem IA, custo de prompt zero. Mantém o que
+// importa para o pai: desempenho, onde precisa de atenção e o
+// próximo passo (pergunta para conversar / combinar horário).
 function montarResumo({ nome, periodo, missoes, sessoes, progresso, nomesDisciplina = {} }) {
   const linhas = []
   const n = missoes.length
   const quando = periodo.tipo === 'diario' ? 'hoje' : periodo.tipo === 'semanal' ? 'nesta semana' : 'neste mês'
   if (n === 0) {
     linhas.push(`📭 ${nome} não concluiu missões ${quando}.`)
-    linhas.push('💬 Que tal combinar um horário fixo de estudo? 15 minutos por dia já fazem diferença.')
+    linhas.push('💬 Próximo passo: combine um horário fixo de estudo — 15 min por dia já fazem diferença.')
     return linhas
   }
-  linhas.push(`✅ ${n} ${n === 1 ? 'missão concluída' : 'missões concluídas'} ${quando}.`)
-  const dias = new Set(missoes.map(m => m.dia)).size
-  if (periodo.tipo !== 'diario') linhas.push(`📅 Estudou em ${dias} ${dias === 1 ? 'dia' : 'dias'}.`)
+  const tempos = sessoes.filter(s => typeof s.tempoSegundos === 'number')
+  const min = tempos.length ? Math.round(tempos.reduce((a, s) => a + s.tempoSegundos, 0) / 60) : null
+  const seq = progresso?.diasSeguidos || 0
+  const cabeca = [`✅ ${n} ${n === 1 ? 'missão concluída' : 'missões concluídas'} ${quando}`]
+  if (periodo.tipo !== 'diario') {
+    const dias = new Set(missoes.map(m => m.dia)).size
+    cabeca.push(`${dias} ${dias === 1 ? 'dia' : 'dias'} de estudo`)
+  }
+  if (min !== null) cabeca.push(`~${min} min`)
+  if (seq >= 2) cabeca.push(`🔥 ${seq} dias seguidos`)
+  linhas.push(cabeca.join(' · ') + '.')
+
   const porDisc = {}
   missoes.forEach(m => { porDisc[m.disciplina] = (porDisc[m.disciplina] || 0) + 1 })
-  linhas.push('📚 ' + Object.entries(porDisc).map(([dsc, q]) => `${nomesDisciplina[dsc] || dsc}: ${q}`).join(' · '))
+  const desempenho = ['📚 ' + Object.entries(porDisc).map(([dsc, q]) => `${nomesDisciplina[dsc] || dsc}: ${q}`).join(' · ')]
+  let media = null
   if (sessoes.length) {
-    const media = Math.round(sessoes.reduce((a, s) => a + (s.percentual || 0), 0) / sessoes.length)
-    linhas.push(`🎯 Média de acertos: ${media}%.`)
+    media = Math.round(sessoes.reduce((a, s) => a + (s.percentual || 0), 0) / sessoes.length)
+    desempenho.push(`🎯 média ${media}%`)
     const comPrimeira = sessoes.filter(s => typeof s.notaPrimeiraTentativa === 'number')
     if (comPrimeira.length) {
       const deCara = comPrimeira.filter(s => s.tentativas === 1).length
-      linhas.push(`🥇 Acertou de primeira em ${deCara} de ${comPrimeira.length}.`)
-    }
-    const tempos = sessoes.filter(s => typeof s.tempoSegundos === 'number')
-    if (tempos.length) {
-      const min = Math.round(tempos.reduce((a, s) => a + s.tempoSegundos, 0) / 60)
-      linhas.push(`⏱ Tempo de estudo: cerca de ${min} min.`)
-      const rapidas = tempos.filter(s => s.tempoSegundos < 180).length
-      if (rapidas) linhas.push(`⚡ ${rapidas} ${rapidas === 1 ? 'missão foi feita' : 'missões foram feitas'} muito rápido — vale conversar sobre o que ele aprendeu.`)
-    }
-    const explicadas = sessoes.filter(s => s.explicacao && typeof s.notaExplicacao === 'number').sort((a, b) => b.notaExplicacao - a.notaExplicacao)
-    if (explicadas.length) {
-      const melhor = explicadas[0]
-      linhas.push(`✍️ Explicação dele ("${melhor.perguntaExplique || melhor.tituloMissao}"): "${String(melhor.explicacao).slice(0, 220)}" — nota ${melhor.notaExplicacao}/10.`)
-      const conversa = sessoes.find(s => s.perguntaExplique)
-      if (conversa) linhas.push(`💬 Para conversar hoje: "${conversa.perguntaExplique}"`)
+      desempenho.push(`🥇 de primeira ${deCara}/${comPrimeira.length}`)
     }
   }
-  const seq = progresso?.diasSeguidos || 0
-  if (seq >= 2) linhas.push(`🔥 Sequência de ${seq} dias de estudo. Elogie a constância!`)
+  linhas.push(desempenho.join(' · ') + '.')
+
+  const rapidas = tempos.filter(s => s.tempoSegundos < 180).length
+  if (rapidas) {
+    linhas.push(`⚠️ Atenção: ${rapidas} ${rapidas === 1 ? 'missão muito rápida' : 'missões muito rápidas'} — converse sobre o que ele aprendeu.`)
+  } else if (media !== null && media < 50) {
+    linhas.push('⚠️ Atenção: média baixa no período — vale revisar junto e elogiar o esforço.')
+  } else if (seq >= 2) {
+    linhas.push('👍 Bom ritmo — elogie a constância.')
+  }
+
+  const explicadas = sessoes.filter(s => s.explicacao && typeof s.notaExplicacao === 'number').sort((a, b) => b.notaExplicacao - a.notaExplicacao)
+  if (explicadas.length) {
+    const melhor = explicadas[0]
+    const texto = String(melhor.explicacao)
+    linhas.push(`✍️ Explicação dele (nota ${melhor.notaExplicacao}/10): "${texto.slice(0, 120)}${texto.length > 120 ? '…' : ''}"`)
+  }
+  const conversa = sessoes.find(s => s.perguntaExplique)
+  if (conversa) linhas.push(`💬 Para conversar: "${String(conversa.perguntaExplique).slice(0, 120)}"`)
   return linhas
 }
 
