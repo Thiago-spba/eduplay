@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { httpsCallable } from "firebase/functions";
 import { functions } from "../services/firebaseFunctions";
+import { estadoDescanso } from "../utils/datas";
 
 const NOMES = {
   matematica: "Matemática", portugues: "Português", ciencias: "Ciências",
@@ -30,7 +31,11 @@ export default function DiagnosticoCrianca({ c, codigoAcesso, onConcluir }) {
       setAtual(0);
       setEtapa("respondendo");
     } catch (err) {
-      setErro("Não foi possível preparar a avaliação agora. Tente de novo em instantes.");
+      setErro(String(err?.message || "").includes("DESCANSO")
+        ? "A avaliação espera o descanso terminar. Volte no próximo dia de aula, a partir das 6h."
+        : String(err?.message || "").includes("ASSINATURA_EXPIRADA")
+          ? "O plano está expirado. Peça ao seu responsável para assinar e liberar a avaliação."
+          : "Não foi possível preparar a avaliação agora. Tente de novo em instantes.");
       setEtapa("erro");
     }
   };
@@ -67,6 +72,21 @@ export default function DiagnosticoCrianca({ c, codigoAcesso, onConcluir }) {
     fontFamily: "'Nunito', sans-serif", boxSizing: "border-box", lineHeight: 1.4,
   };
 
+  const descanso = estadoDescanso();
+  if ((etapa === "convite" || etapa === "erro") && descanso.bloqueado) {
+    return (
+      <div style={caixa}>
+        <p style={{ fontSize: "1.1rem", fontWeight: 800, color: c.texto, margin: "0 0 6px", lineHeight: 1.4 }}>
+          🩺 Avaliação rápida
+        </p>
+        <p style={{ fontSize: "0.9rem", color: c.textoSub, lineHeight: 1.55, margin: 0 }}>
+          Seu responsável pediu uma avaliação curta. Ela espera o descanso
+          terminar: volta {descanso.voltaLabel}, aqui na sua tela inicial.
+          Bom descanso! 💚
+        </p>
+      </div>
+    );
+  }
   if (etapa === "convite" || etapa === "erro") {
     return (
       <div style={caixa}>
