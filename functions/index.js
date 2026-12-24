@@ -17,6 +17,8 @@ const { ehAdminToken, montarItemFila, itemParaTela } = require('./revisao')
 const { exigirAppCheck } = require('./appcheck')
 const { estadoDescanso, ehFeriadoNacionalISO, ehSextaSP, hojeISO_SP, segundaDaSemanaISO, proximaSegundaISO } = require('./calendario')
 const { escolherPontoFraco, temaRevisao, relatorioDiagnostico } = require('./pontosFracos')
+const { periodosDoResumo, montarResumo } = require('./resumo')
+const { montarGabarito } = require('./diagnostico')
 
 const ANTHROPIC_KEY = defineSecret('ANTHROPIC_API_KEY')
 const GOOGLE_TTS_KEY = defineSecret('GOOGLE_TTS_KEY')
@@ -1619,78 +1621,6 @@ exports.registrarXpVideo = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region: '
 // estiver configurado em config/email { resendApiKey, remetente }.
 // ═══════════════════════════════════════════════════════════════════════
 const fmtDataSPServ = (d) => d.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
-const dataBR = (iso) => iso.split('-').reverse().slice(0, 2).join('/')
-
-// Decide se hoje é dia de resumo para a frequência escolhida e qual o período
-function periodoDoResumo(freq, agora = new Date()) {
-  const hoje = fmtDataSPServ(agora)
-  const d = new Date(hoje + 'T12:00:00Z')
-  const diaSemana = d.getUTCDay() // 0 dom ... 6 sab
-  if (freq === 'diario') {
-    if (diaSemana === 0 || diaSemana === 6) return null
-    // Feriado nacional: criança descansa, sem resumo diário.
-    if (ehFeriadoNacionalISO(hoje)) return null
-    return { tipo: 'diario', inicio: hoje, fim: hoje, chave: `d-${hoje}`, titulo: `Resumo do dia ${dataBR(hoje)}` }
-  }
-  if (freq === 'semanal') {
-    if (diaSemana !== 5) return null
-    const seg = new Date(d); seg.setUTCDate(d.getUTCDate() - 4)
-    const inicio = seg.toISOString().slice(0, 10)
-    return { tipo: 'semanal', inicio, fim: hoje, chave: `s-${inicio}`, titulo: `Resumo da semana ${dataBR(inicio)} a ${dataBR(hoje)}` }
-  }
-  if (freq === 'mensal') {
-    const amanha = new Date(d); amanha.setUTCDate(d.getUTCDate() + 1)
-    if (amanha.getUTCMonth() === d.getUTCMonth()) return null
-    const inicio = hoje.slice(0, 8) + '01'
-    const mes = d.toLocaleDateString('pt-BR', { month: 'long', timeZone: 'UTC' })
-    return { tipo: 'mensal', inicio, fim: hoje, chave: `m-${hoje.slice(0, 7)}`, titulo: `Resumo de ${mes}` }
-  }
-  return null
-}
-
-// Monta as linhas do resumo a partir das missões concluídas e das sessões do período
-function montarResumo({ nome, periodo, missoes, sessoes, progresso }) {
-  const linhas = []
-  const n = missoes.length
-  const quando = periodo.tipo === 'diario' ? 'hoje' : periodo.tipo === 'semanal' ? 'nesta semana' : 'neste mês'
-  if (n === 0) {
-    linhas.push(`📭 ${nome} não concluiu missões ${quando}.`)
-    linhas.push('💬 Que tal combinar um horário fixo de estudo? 15 minutos por dia já fazem diferença.')
-    return linhas
-  }
-  linhas.push(`✅ ${n} ${n === 1 ? 'missão concluída' : 'missões concluídas'} ${quando}.`)
-  const dias = new Set(missoes.map(m => m.dia)).size
-  if (periodo.tipo !== 'diario') linhas.push(`📅 Estudou em ${dias} ${dias === 1 ? 'dia' : 'dias'}.`)
-  const porDisc = {}
-  missoes.forEach(m => { porDisc[m.disciplina] = (porDisc[m.disciplina] || 0) + 1 })
-  linhas.push('📚 ' + Object.entries(porDisc).map(([dsc, q]) => `${NOMES.disciplina[dsc] || dsc}: ${q}`).join(' · '))
-  if (sessoes.length) {
-    const media = Math.round(sessoes.reduce((a, s) => a + (s.percentual || 0), 0) / sessoes.length)
-    linhas.push(`🎯 Média de acertos: ${media}%.`)
-    const comPrimeira = sessoes.filter(s => typeof s.notaPrimeiraTentativa === 'number')
-    if (comPrimeira.length) {
-      const deCara = comPrimeira.filter(s => s.tentativas === 1).length
-      linhas.push(`🥇 Acertou de primeira em ${deCara} de ${comPrimeira.length}.`)
-    }
-    const tempos = sessoes.filter(s => typeof s.tempoSegundos === 'number')
-    if (tempos.length) {
-      const min = Math.round(tempos.reduce((a, s) => a + s.tempoSegundos, 0) / 60)
-      linhas.push(`⏱ Tempo de estudo: cerca de ${min} min.`)
-      const rapidas = tempos.filter(s => s.tempoSegundos < 180).length
-      if (rapidas) linhas.push(`⚡ ${rapidas} ${rapidas === 1 ? 'missão foi feita' : 'missões foram feitas'} muito rápido — vale conversar sobre o que ele aprendeu.`)
-    }
-    const explicadas = sessoes.filter(s => s.explicacao && typeof s.notaExplicacao === 'number').sort((a, b) => b.notaExplicacao - a.notaExplicacao)
-    if (explicadas.length) {
-      const melhor = explicadas[0]
-      linhas.push(`✍️ Explicação dele ("${melhor.perguntaExplique || melhor.tituloMissao}"): "${String(melhor.explicacao).slice(0, 220)}" — nota ${melhor.notaExplicacao}/10.`)
-      const conversa = sessoes.find(s => s.perguntaExplique)
-      if (conversa) linhas.push(`💬 Para conversar hoje: "${conversa.perguntaExplique}"`)
-    }
-  }
-  const seq = progresso?.diasSeguidos || 0
-  if (seq >= 2) linhas.push(`🔥 Sequência de ${seq} dias de estudo. Elogie a constância!`)
-  return linhas
-}
 
 function htmlDoResumo(titulo, nome, linhas) {
   const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -1713,45 +1643,63 @@ async function processarResumos(agora = new Date()) {
       const resp = respDoc.data()
       if (resp.status === 'inativo') continue
       const freq = resp.resumoFrequencia || 'semanal'
-      const periodo = periodoDoResumo(freq, agora)
-      if (!periodo) continue
-      if (resp.ultimoResumoChave === periodo.chave) continue
-
+      // Períodos devidos com reposição: se uma sexta 20h falhou, a semana
+      // entra na execução seguinte em vez de se perder para sempre.
       const criancaSnap = await db.collection('criancas').where('parentId', '==', respDoc.id).limit(1).get()
       if (criancaSnap.empty) continue
       const crianca = criancaSnap.docs[0]
+      // Data do cadastro pode estar no responsável ou na criança.
+      const cadastro = resp.criadoEm?.toDate ? resp.criadoEm.toDate()
+        : crianca.data().criadoEm?.toDate ? crianca.data().criadoEm.toDate()
+        : crianca.data().trialInicio?.toDate ? crianca.data().trialInicio.toDate() : null
+      const desde = cadastro ? fmtDataSPServ(cadastro) : null
+      const periodos = periodosDoResumo(freq, agora, { ehFeriado: ehFeriadoNacionalISO, desdeISO: desde })
+      if (!periodos.length) continue
       const nome = (crianca.data().nome || 'Seu filho').split(' ')[0]
 
       // Mesmo formato de consulta da pausa automática (índice já existente); o período é filtrado abaixo
       const missoesSnap = await db.collection('missoes').doc(crianca.id).collection('geradas')
         .where('feita', '==', true).orderBy('feitaEm', 'desc').limit(150).get()
-      const missoes = missoesSnap.docs.map(d => d.data())
+      const todasMissoes = missoesSnap.docs.map(d => d.data())
         .map(m => ({ ...m, dia: m.feitaEm?.toDate ? fmtDataSPServ(m.feitaEm.toDate()) : '' }))
-        .filter(m => m.dia && m.dia >= periodo.inicio && m.dia <= periodo.fim)
       const sessSnap = await db.collection('quizSessions').where('codigoAcesso', '==', crianca.id)
         .orderBy('criadoEm', 'desc').limit(120).get()
-      const sessoes = sessSnap.docs.map(d => d.data())
-        .filter(s => { const dia = s.criadoEm?.toDate ? fmtDataSPServ(s.criadoEm.toDate()) : ''; return dia >= periodo.inicio && dia <= periodo.fim })
+      const todasSessoes = sessSnap.docs.map(d => d.data())
+        .map(x => ({ ...x, dia: x.criadoEm?.toDate ? fmtDataSPServ(x.criadoEm.toDate()) : '' }))
       const progSnap = await db.collection('progresso').doc(crianca.id).get()
 
-      const linhas = montarResumo({ nome, periodo, missoes, sessoes, progresso: progSnap.data() })
-      await db.collection('resumos').doc(respDoc.id).collection('itens').add({
-        tipo: periodo.tipo, chave: periodo.chave, titulo: `${periodo.titulo} — ${nome}`, linhas,
-        criadoEm: admin.firestore.FieldValue.serverTimestamp(),
-      })
-      gerados++
-
-      // E-mail (só se configurado)
-      if (cfg?.resendApiKey && cfg?.remetente && resp.email) {
-        const r = await fetch('https://api.resend.com/emails', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.resendApiKey}` },
-          body: JSON.stringify({ from: cfg.remetente, to: [resp.email], subject: `${periodo.titulo} — ${nome} | EduPlay`, html: htmlDoResumo(periodo.titulo, nome, linhas) }),
+      for (const periodo of periodos) {
+        if (resp.ultimoResumoChave === periodo.chave) continue
+        // Já existe (execução anterior gravou e falhou depois): não duplica.
+        const jaTem = await db.collection('resumos').doc(respDoc.id).collection('itens')
+          .where('chave', '==', periodo.chave).limit(1).get()
+        if (!jaTem.empty) continue
+        const missoes = todasMissoes.filter(m => m.dia && m.dia >= periodo.inicio && m.dia <= periodo.fim)
+        const sessoes = todasSessoes.filter(x => x.dia >= periodo.inicio && x.dia <= periodo.fim)
+        const linhas = montarResumo({ nome, periodo, missoes, sessoes, progresso: progSnap.data(), nomesDisciplina: NOMES.disciplina })
+        await db.collection('resumos').doc(respDoc.id).collection('itens').add({
+          tipo: periodo.tipo, chave: periodo.chave, titulo: `${periodo.titulo} — ${nome}`, linhas,
+          criadoEm: admin.firestore.FieldValue.serverTimestamp(),
         })
-        if (r.ok) enviados++
-        else console.warn('[resumos] e-mail falhou', refMascarada(respDoc.id), r.status)
+        gerados++
+        // E-mail só do período mais recente (reposição não vira enxurrada).
+        const ehMaisRecente = periodo === periodos[periodos.length - 1]
+        if (ehMaisRecente && cfg?.resendApiKey && cfg?.remetente && resp.email) {
+          try {
+            const r = await fetch('https://api.resend.com/emails', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.resendApiKey}` },
+              body: JSON.stringify({ from: cfg.remetente, to: [resp.email], subject: `${periodo.titulo} — ${nome} | EduPlay`, html: htmlDoResumo(periodo.titulo, nome, linhas) }),
+            })
+            if (r.ok) enviados++
+            else console.warn('[resumos] e-mail falhou', refMascarada(respDoc.id), r.status)
+          } catch (err) {
+            console.warn('[resumos] e-mail falhou', refMascarada(respDoc.id), err.message)
+          }
+        }
       }
-      await respDoc.ref.set({ ultimoResumoChave: periodo.chave, ultimoResumoEm: admin.firestore.FieldValue.serverTimestamp() }, { merge: true })
+      const ultimo = periodos[periodos.length - 1]
+      await respDoc.ref.set({ ultimoResumoChave: ultimo.chave, ultimoResumoEm: admin.firestore.FieldValue.serverTimestamp() }, { merge: true })
     } catch (err) {
       console.error('[resumos] erro', refMascarada(respDoc.id), err.message)
     }
@@ -3315,6 +3263,8 @@ REGRAS: a opção 0 é SEMPRE a correta e igual a "respostaCorreta"; as erradas 
         pergunta: q.pergunta,
         opcoes: ordem.map(i => q.opcoes[i]),
         correta: ordem.indexOf(0),
+        ...(typeof q.explicacao === 'string' && q.explicacao.trim()
+          ? { explicacao: q.explicacao.trim().slice(0, 400) } : {}),
       }
     })
     const batch = db.batch()
@@ -3359,11 +3309,12 @@ exports.concluirDiagnostico = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region
       if (respostas[i] === q.correta) d.acertos++
     })
     const resultados = Object.values(porDisciplina)
+    const gabarito = montarGabarito(salvo.perguntas, respostas)
     const { relatorio, fortes, dificuldades, revisaoSugerida } =
       relatorioDiagnostico(crianca.nome, resultados)
     const batch = db.batch()
     batch.set(ref, {
-      status: 'concluido', resultados, relatorio,
+      status: 'concluido', resultados, relatorio, gabarito, respostas,
       concluidoEm: admin.firestore.FieldValue.serverTimestamp(),
     }, { merge: true })
     batch.set(db.collection('criancas').doc(codigo), {
@@ -3371,13 +3322,13 @@ exports.concluirDiagnostico = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region
         status: 'concluido',
         serie: crianca.diagnostico?.serie || null,
         bimestre: crianca.diagnostico?.bimestre || null,
-        relatorio, fortes, dificuldades, revisaoSugerida, resultados,
+        relatorio, fortes, dificuldades, revisaoSugerida, resultados, gabarito,
         concluidoEm: admin.firestore.FieldValue.serverTimestamp(),
       },
       atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
     }, { merge: true })
     await batch.commit()
-    return { ok: true, relatorio, resultados, revisaoSugerida }
+    return { ok: true, relatorio, resultados, revisaoSugerida, gabarito }
   }
 )
 

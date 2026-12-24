@@ -8,6 +8,7 @@ import { httpsCallable } from "firebase/functions";
 import NovidadesPainel from "../components/NovidadesPainel";
 import AvatarCrianca, { AVATARES_SVG } from "../components/AvatarCrianca";
 import { ConfigResumo, CaixaResumos } from "../components/ResumoPais";
+import GabaritoDiagnostico from "../components/GabaritoDiagnostico";
 import { functions } from "../services/firebaseFunctions";
 import { pinValido } from "../utils/pinParental";
 import { precoFamilia, precoTexto, rotuloFilhos, rotuloAdicionarFilhos, tabelaPrecosTexto, textoPorDia } from "../utils/precos";
@@ -2964,6 +2965,7 @@ export default function PaisPage({ userPai, timer }) {
   const [codigosGerados, setCodigosGerados] = useState([]);
   const [diagMsg, setDiagMsg] = useState("");
   const [diagCarregando, setDiagCarregando] = useState(false);
+  const [diagGabaritoAberto, setDiagGabaritoAberto] = useState(false);
   const [diasTrial, setDiasTrial] = useState(null);
   const [autoMissoes, setAutoMissoes] = useState(false);
   const [pixDiasRestantes, setPixDiasRestantes] = useState(null);
@@ -6460,6 +6462,23 @@ export default function PaisPage({ userPai, timer }) {
                 <p style={{ margin: "0 0 12px", fontSize: "0.88rem", color: c.texto, lineHeight: 1.6, background: c.card2, border: `1px solid ${c.borda}`, borderRadius: 12, padding: "12px 14px", boxSizing: "border-box" }}>
                   {filho.diagnostico.relatorio}
                 </p>
+                {Array.isArray(filho.diagnostico.gabarito) && filho.diagnostico.gabarito.length > 0 ? (
+                  <>
+                    <button onClick={() => setDiagGabaritoAberto((v) => !v)} aria-expanded={diagGabaritoAberto}
+                      style={{ width: "100%", padding: "11px", borderRadius: 12, border: `2px solid ${c.borda}`, background: "transparent", color: c.texto, fontWeight: 800, fontSize: "0.85rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", boxSizing: "border-box", marginBottom: 8 }}>
+                      {diagGabaritoAberto ? "▾ Esconder o gabarito" : "▸ Ver o que acertou e errou, questão por questão"}
+                    </button>
+                    {diagGabaritoAberto && (
+                      <div style={{ marginBottom: 12 }}>
+                        <GabaritoDiagnostico c={c} gabarito={filho.diagnostico.gabarito} />
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <p style={{ margin: "0 0 12px", fontSize: "0.82rem", color: c.textoSub, lineHeight: 1.55 }}>
+                    Esta avaliação foi feita antes de o gabarito ser guardado, então não dá para mostrar questão por questão dela. Na próxima avaliação, cada questão aparece aqui com a resposta dada e a certa.
+                  </p>
+                )}
                 {filho.diagnostico.revisaoSugerida && !filho.diagnostico.revisaoAceita && (
                   <button onClick={aceitarRevisaoDiagnostico} disabled={diagCarregando}
                     style={{ width: "100%", padding: "12px", borderRadius: 12, border: "none", background: "#0F6E56", color: "#E1F5EE", fontWeight: 800, fontSize: "0.88rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", boxSizing: "border-box", marginBottom: 8 }}>

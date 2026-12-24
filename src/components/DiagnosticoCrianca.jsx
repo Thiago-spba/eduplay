@@ -2,6 +2,7 @@ import { useState } from "react";
 import { httpsCallable } from "firebase/functions";
 import { functions } from "../services/firebaseFunctions";
 import { estadoDescanso } from "../utils/datas";
+import GabaritoDiagnostico from "./GabaritoDiagnostico";
 
 const NOMES = {
   matematica: "Matemática", portugues: "Português", ciencias: "Ciências",
@@ -17,6 +18,8 @@ export default function DiagnosticoCrianca({ c, codigoAcesso, onConcluir }) {
   const [atual, setAtual] = useState(0);
   const [respostas, setRespostas] = useState([]);
   const [resultados, setResultados] = useState([]);
+  const [gabarito, setGabarito] = useState([]);
+  const [relatorio, setRelatorio] = useState("");
   const [erro, setErro] = useState("");
 
   const comecar = async () => {
@@ -53,6 +56,8 @@ export default function DiagnosticoCrianca({ c, codigoAcesso, onConcluir }) {
         codigoAcesso, respostas: novas,
       });
       setResultados(res.data?.resultados || []);
+      setGabarito(res.data?.gabarito || []);
+      setRelatorio(res.data?.relatorio || "");
       setEtapa("fim");
       onConcluir?.();
     } catch (err) {
@@ -126,8 +131,14 @@ export default function DiagnosticoCrianca({ c, codigoAcesso, onConcluir }) {
             {NOMES[r.disciplina] || r.disciplina}: <strong style={{ color: c.texto }}>{r.acertos} de {r.total}</strong>
           </p>
         ))}
-        <p style={{ fontSize: "0.85rem", color: c.textoSub, lineHeight: 1.55, margin: "10px 0 0" }}>
-          O relatório já foi para o seu responsável. Bom trabalho, Agente!
+        {relatorio && (
+          <p style={{ fontSize: "0.88rem", color: c.texto, lineHeight: 1.6, margin: "10px 0 0", background: c.card2 || c.card, border: `1px solid ${c.borda}`, borderRadius: 12, padding: "10px 12px", boxSizing: "border-box" }}>
+            {relatorio}
+          </p>
+        )}
+        <GabaritoDiagnostico c={c} gabarito={gabarito} />
+        <p style={{ fontSize: "0.85rem", color: c.textoSub, lineHeight: 1.55, margin: "12px 0 0" }}>
+          O relatório e este gabarito já foram para o seu responsável. Bom trabalho, Agente!
         </p>
       </div>
     );
