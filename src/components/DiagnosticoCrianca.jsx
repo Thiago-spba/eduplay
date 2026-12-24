@@ -58,8 +58,10 @@ export default function DiagnosticoCrianca({ c, codigoAcesso, onConcluir }) {
       setResultados(res.data?.resultados || []);
       setGabarito(res.data?.gabarito || []);
       setRelatorio(res.data?.relatorio || "");
+      // NAO chamar onConcluir aqui: o pai (HomePage) desmonta este
+      // componente ao marcar "concluido" e a crianca nunca via nota
+      // nem gabarito (ouvidoria 24/12). So sai pelo botao abaixo.
       setEtapa("fim");
-      onConcluir?.();
     } catch (err) {
       setErro("Suas respostas não foram enviadas. Toque em tentar de novo.");
       setEtapa("erro");
@@ -126,6 +128,15 @@ export default function DiagnosticoCrianca({ c, codigoAcesso, onConcluir }) {
         <p style={{ fontSize: "1.1rem", fontWeight: 800, color: c.texto, margin: "0 0 10px", lineHeight: 1.4 }}>
           ✅ Avaliação concluída!
         </p>
+        {(() => {
+          const acertos = resultados.reduce((s, r) => s + (r.acertos || 0), 0);
+          const total = resultados.reduce((s, r) => s + (r.total || 0), 0);
+          return total > 0 ? (
+            <p style={{ fontSize: "1.05rem", fontWeight: 900, color: c.texto, margin: "0 0 10px", lineHeight: 1.45 }}>
+              🏆 Sua nota: {acertos} de {total} certas
+            </p>
+          ) : null;
+        })()}
         {resultados.map((r) => (
           <p key={r.disciplina} style={{ fontSize: "0.9rem", color: c.textoSub, margin: "0 0 6px", lineHeight: 1.5 }}>
             {NOMES[r.disciplina] || r.disciplina}: <strong style={{ color: c.texto }}>{r.acertos} de {r.total}</strong>
@@ -140,6 +151,9 @@ export default function DiagnosticoCrianca({ c, codigoAcesso, onConcluir }) {
         <p style={{ fontSize: "0.85rem", color: c.textoSub, lineHeight: 1.55, margin: "12px 0 0" }}>
           O relatório e este gabarito já foram para o seu responsável. Bom trabalho, Agente!
         </p>
+        <button onClick={() => onConcluir?.()} style={{ ...botaoPrincipal, marginTop: 14 }}>
+          Voltar às missões →
+        </button>
       </div>
     );
   }

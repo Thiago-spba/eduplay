@@ -25,8 +25,7 @@ import { notaFinalMissao, pontosBaseMissao, mensagemResultado } from "../utils/n
 import VideoAula from "../components/VideoAula";
 import { buscaVideos, linkBuscaVideos } from "../utils/videos";
 import { gerarMissaoIA } from "../services/ia";
-import { signInAnonymously } from "firebase/auth";
-import { auth } from "../services/auth";
+import { garantirSessaoCrianca } from "../services/auth";
 
 function useCores(tema) {
   const e = tema === "escuro";
@@ -967,7 +966,7 @@ export default function SubjectPage() {
 
     const iniciar = async () => {
       try {
-        await signInAnonymously(auth).catch(() => {});
+        await garantirSessaoCrianca().catch(() => {});
         // 1 documento, em paralelo com as missões (não segura a tela)
         getCrianca(codigoAcesso).then(setCriancaModo).catch(() => {});
         const { collection, query, where, orderBy, onSnapshot } = await import("firebase/firestore");

@@ -65,7 +65,7 @@ test("ao rolar some por completo; só volta sem botão embaixo", () => {
   assert.ok(fonte.includes("algumSobreposto(retangulo, retangulos)"));
   assert.ok(fonte.includes("Math.max(el.offsetWidth, 94)"));
   assert.ok(fonte.includes(
-    "'button, a, input, select, textarea, [role=\"button\"]'",
+    "'button, a, input, select, textarea, [role=\"button\"], summary'",
   ));
   // Escondido sai da tabulação e da leitura de tela.
   assert.ok(fonte.includes("aria-hidden={!visivel}"));

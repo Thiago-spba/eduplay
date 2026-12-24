@@ -2,8 +2,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTema } from "../context/ThemeContext";
 import { getCrianca } from "../services/db";
-import { signInAnonymously } from "firebase/auth";
-import { auth } from "../services/auth";
+import { garantirSessaoCrianca } from "../services/auth";
 
 function PlantaCodigo() {
   const rastro = Array.from({ length: 2 });
@@ -215,7 +214,7 @@ export default function CodigoPage() {
     setCarregando(true);
     try {
       // Autentica anonimamente para satisfazer as regras do Firestore
-      await signInAnonymously(auth).catch(() => {});
+      await garantirSessaoCrianca().catch(() => {});
 
       const crianca = await getCrianca(cod);
       if (!crianca) {

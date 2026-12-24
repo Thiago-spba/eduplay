@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import { signInAnonymously } from "firebase/auth";
-import { auth } from "../services/auth";
+import { auth, garantirSessaoCrianca } from "../services/auth";
 import {
   getCrianca,
   verificarTrial,
@@ -383,11 +382,8 @@ export default function AgentePage() {
     }
     const verificar = async () => {
       try {
-        let user = auth.currentUser;
-        if (!user) {
-          const r = await signInAnonymously(auth);
-          user = r.user;
-        }
+        // Reaproveita a sessão do responsável se houver (não derruba).
+        await garantirSessaoCrianca();
         const crianca = await getCrianca(codigo);
         if (!crianca) {
           setEtapa("invalido");

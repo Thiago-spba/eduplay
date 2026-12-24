@@ -100,3 +100,47 @@ export function estadoDescanso(agora = new Date()) {
     : `${NOMES_DIA[diaSemanaISO(voltaISO)]} às 6h`;
   return { bloqueado: true, motivo, voltaISO, voltaLabel };
 }
+
+/**
+ * Próximo resumo para os pais (gerado todo dia às 20h SP; diário só
+ * em dia letivo, semanal na sexta, mensal no último dia do mês —
+ * mesma regra de functions/resumo.js). Retorna { iso, label } com a
+ * data concreta ("sexta-feira, 26/12, às 20h") ou null se desligado.
+ */
+export function proximoResumo(freq, agora = new Date()) {
+  if (!["diario", "semanal", "mensal"].includes(freq)) return null;
+  const partes = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Sao_Paulo",
+    year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).formatToParts(agora);
+  const p = Object.fromEntries(partes.map((x) => [x.type, x.value]));
+  const hoje = `${p.year}-${p.month}-${p.day}`;
+  const antesDas20 = Number(p.hour) < 20;
+  let iso = null;
+  if (freq === "diario") {
+    iso = hoje;
+    if (!antesDas20 || !ehDiaLetivoISO(iso)) {
+      iso = somarDiasISO(iso, 1);
+      while (!ehDiaLetivoISO(iso)) iso = somarDiasISO(iso, 1);
+    }
+  } else if (freq === "semanal") {
+    const ds = diaSemanaISO(hoje);
+    iso = somarDiasISO(hoje, (5 - ds + 7) % 7); // próxima sexta (ou hoje)
+    if (iso === hoje && !antesDas20) iso = somarDiasISO(iso, 7);
+  } else {
+    const ultimoDoMes = (refISO) => {
+      const d = new Date(refISO.slice(0, 8) + "01T12:00:00Z");
+      d.setUTCMonth(d.getUTCMonth() + 1);
+      d.setUTCDate(0);
+      return isoDeUTC(d);
+    };
+    iso = ultimoDoMes(hoje);
+    if (iso < hoje || (iso === hoje && !antesDas20)) {
+      iso = ultimoDoMes(somarDiasISO(iso, 1));
+    }
+  }
+  const [, mes, dia] = iso.split("-");
+  const quando = iso === hoje ? "hoje" : iso === somarDiasISO(hoje, 1) ? "amanhã" : NOMES_DIA[diaSemanaISO(iso)];
+  return { iso, label: `${quando}, ${dia}/${mes}, às 20h` };
+}

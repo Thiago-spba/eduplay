@@ -2,8 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTema } from "../context/ThemeContext";
 import { gerarMissaoIA } from "../services/ia";
-import { signInAnonymously } from "firebase/auth";
-import { auth } from "../services/auth";
+import { garantirSessaoCrianca } from "../services/auth";
 import EsperaMissao from "../components/EsperaMissao";
 import { AtividadeExtra, Explique, INFO_ATIVIDADE } from "../components/AtividadesMissao";
 import VideoAula from "../components/VideoAula";
@@ -622,8 +621,8 @@ export default function DemoPage() {
     const verificar = async () => {
       try {
         // Se já houver sessão (responsável logado), reaproveita —
-        // signInAnonymously derrubaria essa sessão.
-        const usuario = auth.currentUser || (await signInAnonymously(auth)).user;
+        // login anônimo derrubaria essa sessão.
+        const usuario = await garantirSessaoCrianca();
         setUid(usuario.uid);
       } catch (err) {
         console.error("Erro ao entrar na demo:", err);

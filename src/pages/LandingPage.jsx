@@ -658,29 +658,6 @@ export default function LandingPage({ onComecar, onResponsavel }) {
             5 dias úteis grátis · Sem compromisso · Cancele quando quiser
           </p>
 
-          {/* Garantia de resultado — condições visíveis para o responsável */}
-          {publico === "responsavel" && (
-            <p
-              style={{
-                fontSize: "clamp(0.76rem, 1.5vw, 0.82rem)",
-                color: c.textoSub,
-                margin: 0,
-                textAlign: "center",
-                lineHeight: 1.5,
-              }}
-            >
-              🛡️ <strong>Garantia de 30 dias:</strong> se seu filho fizer as 3
-              missões diárias em todos os dias úteis dos primeiros 30 dias
-              após o primeiro pagamento e você não notar evolução, peça o
-              reembolso em até 7 dias após o fim desse período e devolvemos o
-              valor pago em até 10 dias úteis.{" "}
-              <a href="/termos" style={{ color: "inherit", fontWeight: 800 }}>
-                Condições nos Termos de Uso
-              </a>
-              .
-            </p>
-          )}
-
           {/* Seções de venda para o responsável */}
           {publico === "responsavel" && (
             <VendasResponsavel tema={tema} onComecar={handleAcaoBotao} onDemo={() => navigate("/demo")} />
