@@ -29,7 +29,7 @@ test("feedback do erro nomeia a resposta certa (demo e missão)", () => {
 
 test("resultado da demo: convite e envio ao responsável antes dos vídeos", () => {
   const demo = ler("pages/DemoPage.jsx");
-  const convite = demo.indexOf("Isso foi só a amostra");
+  const convite = demo.indexOf("Isso foi só a mini-missão de exemplo");
   const enviar = demo.indexOf("<EnviarResponsavel c={c} mensagem={mensagemResponsavel}");
   const videos = demo.indexOf("<VideoAula");
   assert.ok(convite > 0 && enviar > convite && videos > enviar);

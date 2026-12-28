@@ -30,7 +30,7 @@ test("vazio ou inválido conta zero, sem quebrar", () => {
 
 test("painel: botão de compartilhar pai→pai fora do 'Ver detalhes' e números da fonte única", () => {
   const pais = readFileSync(new URL("../pages/PaisPage.jsx", import.meta.url), "utf8");
-  const botao = pais.indexOf("Compartilhar progresso com outro pai");
+  const botao = pais.indexOf("Compartilhar progresso com outro responsável");
   assert.ok(botao > 0, "botão de compartilhar existe no painel");
   // O botão não pode estar dentro do bloco recolhido de detalhes:
   // ele aparece antes da abertura desse bloco na Visão.

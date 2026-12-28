@@ -98,7 +98,7 @@ export default function FooterEduPlay() {
         >
           <span style={{ flex: 1, height: 1, background: cor.borda }} />
           <span style={{ whiteSpace: "nowrap" }}>
-            {aberto ? "Recolher rodapé" : "Expandir rodapé"}
+            {aberto ? "Ocultar informações" : "Ver informações do EduPlay"}
           </span>
           <span
             aria-hidden="true"
@@ -157,7 +157,7 @@ export default function FooterEduPlay() {
 
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                 {[
-                  { texto: "ECA 8.069/1990", cor: e ? "#00D4AA" : "#0A7C66" },
+                  { texto: "Proteção de crianças e adolescentes", cor: e ? "#00D4AA" : "#0A7C66" },
                   { texto: "LGPD", cor: e ? "#93C5FD" : "#1D4ED8" },
                   { texto: "Currículo Paulista", cor: e ? "#FBBF24" : "#92400E" },
                 ].map((b) => (

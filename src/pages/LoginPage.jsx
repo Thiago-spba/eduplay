@@ -198,7 +198,7 @@ export default function LoginPage() {
       await loginComGoogle();
       navigate("/pais");
     } catch {
-      setErro("Erro ao entrar com Google. Tente novamente.");
+      setErro("Não foi possível entrar com o Google. Tente de novo; se a janela do Google não abrir, permita janelas pop-up neste site.");
     } finally {
       setCarregando(false);
     }
@@ -406,9 +406,10 @@ export default function LoginPage() {
                 lineHeight: 1.5,
               }}
             >
-              O login com Google garante máxima segurança para os dados do seu
-              filho, sem precisar criar e lembrar mais uma senha. Em
-              conformidade com o ECA Digital (Lei 15.211/2025).
+              Entrar com o Google evita criar mais uma senha e usa a proteção da sua
+              conta Google. Isso ajuda a cuidar dos dados do seu filho, seguindo
+              as regras de proteção de crianças e adolescentes na internet, como o
+              ECA Digital (Lei 15.211/2025).
             </p>
           </div>
 

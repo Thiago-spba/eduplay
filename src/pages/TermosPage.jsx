@@ -186,21 +186,19 @@ export default function TermosPage() {
             <strong style={{ color: cor.titulo }}>
               concursos de bolsas por m&#233;rito
             </strong>
-            . Ao utilizar, o respons&#225;vel legal declara ter lido e
+            . Ao criar a conta, o respons&#225;vel legal declara ter lido e
             concordado com estes Termos.
           </P>
           <P>
-            O EduPlay opera sob o modelo{" "}
-            <strong style={{ color: cor.titulo }}>freemium</strong>: o acesso
-            inicial &#233; gratuito por um per&#237;odo de teste de{" "}
+            O EduPlay funciona assim: primeiro h&#225; um per&#237;odo de teste
+            gratuito por um per&#237;odo de teste de{" "}
             <strong style={{ color: cor.titulo }}>5 dias &#250;teis</strong>, iniciado
             ap&#243;s o cadastro do respons&#225;vel via{" "}
             <strong style={{ color: cor.titulo }}>Google Login</strong> — sem
             exig&#234;ncia de cart&#227;o de cr&#233;dito. A continuidade do
-            acesso ou o desbloqueio de miss&#245;es avan&#231;adas pode exigir
-            uma{" "}
+            acesso depois do teste exige uma{" "}
             <strong style={{ color: cor.titulo }}>
-              assinatura mensal paga
+              assinatura paga, mensal ou anual
             </strong>
             , contratada e gerenciada exclusivamente pelo respons&#225;vel
             legal. O pre&#231;o vigente e as condi&#231;&#245;es de
@@ -261,13 +259,13 @@ export default function TermosPage() {
             O cancelamento pode ser feito quando o respons&#225;vel
             legal quiser, pelo Mercado Pago ou pelo e-mail
             contato@olloapp.com.br, sem fidelidade e sem multa. Ao
-            cancelar o cart&#227;o, nenhuma nova cobran&#231;a &#233;
+            cancelar a assinatura paga no cart&#227;o, nenhuma nova cobran&#231;a &#233;
             feita e o acesso continua ativo at&#233; o fim do per&#237;odo
             j&#225; pago; encerrado esse per&#237;odo, o acesso &#233;
             bloqueado at&#233; nova contrata&#231;&#227;o. No Pix, como
             n&#227;o h&#225; renova&#231;&#227;o autom&#225;tica, basta
             n&#227;o pagar novamente: o acesso vale at&#233; o fim do
-            per&#237;odo pago e depois bloqueia. Pagamentos s&#227;o
+            per&#237;odo pago e depois &#233; bloqueado. Pagamentos s&#227;o
             processados pelo{" "}
             <strong style={{ color: cor.titulo }}>Mercado Pago</strong>, sujeito
             aos seus pr&#243;prios termos de servi&#231;o.
@@ -347,10 +345,10 @@ export default function TermosPage() {
           </ul>
           <P>
             Do ponto de vista t&#233;cnico, adotamos{" "}
-            <strong style={{ color: cor.titulo }}>hashing SHA-256</strong> para
+            <strong style={{ color: cor.titulo }}>hashing SHA-256</strong> (uma codifica&#231;&#227;o que n&#227;o permite ler o dado original) para
             proteger a identidade digital dos usu&#225;rios e mantemos{" "}
             <strong style={{ color: cor.titulo }}>
-              logs de consentimento imut&#225;veis
+              registros de consentimento que n&#227;o podem ser alterados
             </strong>{" "}
             conforme exigido pela legisla&#231;&#227;o vigente.
           </P>
@@ -368,18 +366,17 @@ export default function TermosPage() {
             <strong style={{ color: cor.titulo }}>
               Curr&#237;culo Paulista
             </strong>
-            . Todo o conte&#250;do gerado por IA passa por{" "}
+            . O conte&#250;do passa por uma valida&#231;&#227;o autom&#225;tica de coer&#234;ncia; os itens sinalizados por ela passam por{" "}
             <strong style={{ color: cor.titulo }}>
               revis&#227;o e curadoria t&#233;cnica
             </strong>{" "}
-            por professores especialistas e pedagogos, com foco nos itens sinalizados
-            pela valida&#231;&#227;o autom&#225;tica de coer&#234;ncia, nas
+            por professores especialistas e pedagogos, nas
             disciplinas de{" "}
             <strong style={{ color: cor.titulo }}>
               Hist&#243;ria, Geografia, Matem&#225;tica, Ci&#234;ncias e
               L&#237;ngua Portuguesa
             </strong>
-            , garantindo qualidade, adequa&#231;&#227;o et&#225;ria e
+            , para cuidar da qualidade, da adequa&#231;&#227;o &#224; idade e da
             precis&#227;o pedag&#243;gica.
           </P>
         </Section>

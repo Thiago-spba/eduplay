@@ -28,6 +28,15 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 SS = 2  # supersampling: desenha em 2160 e reduz para 1080 (bordas limpas)
 W = H = 1080
 
+# Margem segura: nenhum texto encosta na borda. O ambiente de
+# publicação pode não ter a fonte Noto e cair para DejaVu, que é mais
+# larga — sem medir, o título do pai-celular media 1109px numa
+# imagem de 1080 e cortava letra dos dois lados no WhatsApp
+# (relato do Thiago, 2026-12-28). Por isso todo texto principal é
+# medido com a fonte real e a fonte encolhe até caber aqui dentro.
+MARGEM_SEGURA = 72
+LARGURA_UTIL = W - 2 * MARGEM_SEGURA
+
 # Identidade (mesma do og-card-v3 e do site)
 VERDE_FUNDO_TOPO = (4, 51, 38)
 VERDE_FUNDO_BASE = (10, 92, 64)
@@ -286,22 +295,51 @@ def texto_central(d, cx, y, texto, fonte, cor):
     return larg / SS
 
 
+def fonte_que_cabe(d, textos, fabrica, tamanho, largura_max=LARGURA_UTIL):
+    """Maior tamanho <= tamanho em que todos os textos cabem.
+
+    Mede com a fonte real do ambiente (Noto ou DejaVu), então o
+    resultado cabe nos dois. Nunca devolve fonte que estoure a
+    margem segura.
+    """
+    while tamanho > 20:
+        fonte = fabrica(tamanho)
+        if all(d.textlength(t, font=fonte) / SS <= largura_max for t in textos):
+            return fonte, tamanho
+        tamanho -= 2
+    fonte = fabrica(tamanho)
+    # Trava: se nem no menor tamanho couber, para a geração em vez
+    # de publicar imagem com letra cortada.
+    for t in textos:
+        largura = d.textlength(t, font=fonte) / SS
+        assert largura <= largura_max, (
+            f"texto não cabe na margem segura: {t!r} mede {largura:.0f}px "
+            f"para {largura_max}px — encurte a frase"
+        )
+    return fonte, tamanho
+
+
 def cabecalho(d):
-    # marca: broto + EduPlay
-    broto(d, (96, 108), altura=44)
-    d.text((s(132), s(58)), "EduPlay", font=fonte_titulo(46), fill=BRANCO + (255,))
+    # marca: broto + EduPlay, dentro da margem segura
+    broto(d, (104, 108), altura=44)
+    d.text((s(140), s(58)), "EduPlay", font=fonte_titulo(46), fill=BRANCO + (255,))
     # selo da série
     f = fonte_texto(30, negrito=True)
     t = "6º ao 9º ano"
     larg = d.textlength(t, font=f) / SS
-    x1 = W - 64 - larg - 44
-    d.rounded_rectangle([s(x1), s(56), s(W - 64), s(116)], radius=s(30), fill=(255, 255, 255, 36))
+    x1 = W - MARGEM_SEGURA - larg - 44
+    d.rounded_rectangle([s(x1), s(56), s(W - MARGEM_SEGURA), s(116)], radius=s(30), fill=(255, 255, 255, 36))
     d.text((s(x1 + 22), s(68)), t, font=f, fill=MENTA + (255,))
 
 
 def titulo(d, linhas, y=150, tamanho=80):
-    """linhas: lista de listas de (trecho, cor)."""
-    f = fonte_titulo(tamanho)
+    """linhas: lista de listas de (trecho, cor).
+
+    A fonte encolhe até a linha mais larga caber na margem segura,
+    com a fonte real do ambiente — nunca corta letra na borda.
+    """
+    textos = ["".join(t for t, _ in linha) for linha in linhas]
+    f, tamanho = fonte_que_cabe(d, textos, fonte_titulo, tamanho)
     for linha in linhas:
         total = sum(d.textlength(t, font=f) for t, _ in linha) / SS
         x = (W - total) / 2
@@ -313,23 +351,26 @@ def titulo(d, linhas, y=150, tamanho=80):
 
 
 def subtitulo(d, texto, y):
-    texto_central(d, W / 2, y, texto, fonte_texto(37), MENTA)
+    f, _ = fonte_que_cabe(d, [texto], lambda t: fonte_texto(t), 37)
+    texto_central(d, W / 2, y, texto, f, MENTA)
     return y + 52
 
 
 def rodape(d, cta, linha_preco):
-    f = fonte_titulo(42)
+    # botão inteiro dentro da margem segura, texto idem
+    f, _ = fonte_que_cabe(d, [cta], fonte_titulo, 42, LARGURA_UTIL - 104)
     larg = d.textlength(cta, font=f) / SS
     x1 = (W - larg) / 2 - 52
     x2 = (W + larg) / 2 + 52
     d.rounded_rectangle([s(x1), s(876), s(x2), s(964)], radius=s(44), fill=LARANJA + (255,))
     texto_central(d, W / 2, 894, cta, f, BRANCO)
-    texto_central(d, W / 2, 986, linha_preco, fonte_texto(33, negrito=True), MENTA)
+    fp, _ = fonte_que_cabe(d, [linha_preco], lambda t: fonte_texto(t, negrito=True), 33)
+    texto_central(d, W / 2, 986, linha_preco, fp, MENTA)
 
 
 CTA_PAI = "5 dias úteis grátis · sem cartão"
 PRECO_PAI = "depois, a partir de R$ 20/mês · eduplay.olloapp.com.br"
-CTA_CRIANCA = "5 dias úteis grátis para testar"
+CTA_CRIANCA = "5 dias úteis grátis · sem cartão"
 PRECO_CRIANCA = "depois, a partir de R$ 20/mês · eduplay.olloapp.com.br"
 CTA_COLEGA = "Mini-missão grátis · sem cadastro"
 PRECO_COLEGA = "eduplay.olloapp.com.br/demo"
@@ -375,7 +416,7 @@ def cena_pai_celular(d):
     planta(d, (540, 688), altura=228, folhas=4, com_flor=True)
     livro(d, 540, 682, 300)
     # chips de missão na tela
-    for i, (rotulo, cor) in enumerate([("Matemática", (0, 200, 150)), ("Português", (59, 130, 246)), ("Ciências · hoje", (245, 158, 11))]):
+    for i, (rotulo, cor) in enumerate([("Matemática", (0, 200, 150)), ("Português", (59, 130, 246)), ("Ciências", (245, 158, 11))]):
         cy = 712 + i * 44
         f = fonte_texto(27, negrito=True)
         larg = d.textlength(rotulo, font=f) / SS
@@ -545,8 +586,8 @@ CARDS = [
     {
         "arquivo": "pai-celular.jpg",
         "publico": "pai -> pai",
-        "titulo": [[("O celular dele,", BRANCO)], [("aprendendo ", VERDE_CLARO), ("de verdade.", BRANCO)]],
-        "sub": "Missões diárias do 6º ao 9º ano, no conteúdo da série.",
+        "titulo": [[("O celular dele,", BRANCO)], [("agora para aprender ", VERDE_CLARO), ("de verdade.", BRANCO)]],
+        "sub": "Missões em dias de aula, do 6º ao 9º ano, no conteúdo da série.",
         "cena": cena_pai_celular,
         "cta": CTA_PAI,
         "preco": PRECO_PAI,
@@ -565,7 +606,7 @@ CARDS = [
         "arquivo": "pai-ja-estudou.jpg",
         "publico": "pai -> pai",
         "titulo": [[("“Já estudou?”", BRANCO)], [("O resumo ", VERDE_CLARO), ("responde.", BRANCO)]],
-        "sub": "Resumo do dia e de sexta para você acompanhar.",
+        "sub": "Resumo do dia e da semana para você acompanhar.",
         "cena": cena_pai_ja_estudou,
         "cta": CTA_PAI,
         "preco": PRECO_PAI,
@@ -575,7 +616,7 @@ CARDS = [
         "arquivo": "crianca-conquista.jpg",
         "publico": "criança -> pais",
         "titulo": [[("Olha o que eu", BRANCO)], [("aprendi ", AMARELO), ("hoje!", BRANCO)]],
-        "sub": "Missões, XP e medalhas — e você acompanha tudo.",
+        "sub": "Missões, XP e medalhas — e você acompanha pelo resumo.",
         "cena": cena_crianca_conquista,
         "cta": CTA_CRIANCA,
         "preco": PRECO_CRIANCA,
@@ -603,7 +644,7 @@ CARDS = [
     {
         "arquivo": "colega-xp.jpg",
         "publico": "criança -> colega",
-        "titulo": [[("Bora juntar ", BRANCO), ("XP?", AMARELO)], [("E você, ", VERDE_CLARO), ("já começou?", BRANCO)]],
+        "titulo": [[("Bora juntar ", BRANCO), ("XP?", AMARELO)], [("Já começou?", BRANCO)]],
         "sub": "Missões, XP e medalhas fazem a planta florescer.",
         "cena": cena_colega_xp,
         "cta": CTA_COLEGA,

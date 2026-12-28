@@ -98,8 +98,8 @@ export function ConfigResumo({ c, uid }) {
         <p style={{ fontSize: "0.76rem", color: c.textoSub, margin: "10px 0 0", lineHeight: 1.5 }}>
           {salvo ? "✅ Salvo. " : ""}
           {ligadas.length
-            ? `Ligado agora: ${ligadas.map((f) => f.label.toLowerCase()).join(" + ")}.`
-            : "Todos desligados: nenhum resumo novo vai chegar."}
+            ? `${ligadas.length > 1 ? "Ligados" : "Ligado"} agora: ${ligadas.map((f) => f.label.toLowerCase()).join(" e ")}.`
+            : "Nenhum resumo ligado: você não recebe resumos novos."}
         </p>
       )}
       {erroSalvar && (
@@ -199,7 +199,7 @@ export function CaixaResumos({ c, uid }) {
               <span style={{ fontSize: "0.88rem", fontWeight: 800, color: c.texto, lineHeight: 1.45, overflowWrap: "anywhere" }}>
                 {r.titulo || "Resumo"}
                 <span style={{ display: "block", fontSize: "0.74rem", fontWeight: 700, color: c.textoSub }}>
-                  {estaAberto ? "Toque para esconder" : "Toque para ver o conteúdo"}
+                  {estaAberto ? "Toque para fechar" : "Toque para ver o conteúdo"}
                 </span>
               </span>
               <span style={{ fontSize: "0.78rem", fontWeight: 800, color: c.textoSub, flexShrink: 0 }}>

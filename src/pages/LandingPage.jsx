@@ -10,9 +10,9 @@ import { precoTexto } from "../utils/precos";
 // frase digitando e trocando.
 const PROMESSA = {
   responsavel:
-    "Missões diárias do 6º ao 9º ano, no celular — e você recebe o resumo do que ele aprendeu.",
+    "Missões em dias de aula, do 6º ao 9º ano, no celular — e você recebe o resumo do que seu filho fez.",
   estudante:
-    "Missões diárias do 6º ao 9º ano: leitura, quiz e desafio, com XP e medalhas.",
+    "Missões em dias de aula, do 6º ao 9º ano: leitura, quiz e desafio, com pontos (XP) e medalhas.",
 };
 
 /* ── Planta mascote ── */
@@ -192,13 +192,13 @@ const BENEFICIOS = [
   },
   {
     icone: "🤖",
-    titulo: "Missões geradas por IA",
-    desc: "Conteúdo exclusivo baseado no Currículo Paulista, gerado sob medida.",
+    titulo: "Missões criadas com inteligência artificial (IA)",
+    desc: "Conteúdo do Currículo Paulista da série e do bimestre, com revisão de professores especialistas e pedagogos nos itens sinalizados.",
   },
   {
     icone: "🏫",
-    titulo: "Caminho para escolas de excelência",
-    desc: "ETEC, IFSP, ISMART e colégios de prestígio — o EduPlay prepara para todos.",
+    titulo: "Base para os próximos passos",
+    desc: "Reforço do conteúdo do 6º ao 9º ano, que também ajuda na preparação para processos seletivos como os da ETEC e do IFSP.",
   },
 ];
 
@@ -226,7 +226,7 @@ function CardBeneficios({ tema }) {
           margin: "0 0 12px",
         }}
       >
-        O que você encontra no painel
+        O que o EduPlay oferece
       </p>
       <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
         {BENEFICIOS.map((b) => (
@@ -292,8 +292,16 @@ export default function LandingPage({ onComecar, onResponsavel, mostrarDemo = tr
     borda: tema === "escuro" ? "#1A2B3C" : "#E0EEF5",
   };
 
-  const handleAcaoBotao = () => {
-    if (publico === "estudante") {
+  // Tocar no público avança direto (relato do Thiago, 2026-12-28):
+  // "Sou responsável" vai para login/cadastro (ou painel, se já
+  // logado) e "Sou estudante" vai para a tela do código, sem exigir
+  // um segundo toque em "Entrar". Antes as abas só trocavam o modo
+  // visual e a pessoa ficava travada na própria página. A abertura
+  // continua no modo responsável, com preço/benefício/teste visíveis
+  // sem tocar em nada.
+  const irParaPublico = (escolhido) => {
+    setPublico(escolhido);
+    if (escolhido === "estudante") {
       if (typeof onComecar === "function") onComecar();
       else navigate("/register");
     } else {
@@ -301,6 +309,8 @@ export default function LandingPage({ onComecar, onResponsavel, mostrarDemo = tr
       else navigate("/pais");
     }
   };
+
+  const handleAcaoBotao = () => irParaPublico(publico);
 
   return (
     <div
@@ -423,9 +433,11 @@ export default function LandingPage({ onComecar, onResponsavel, mostrarDemo = tr
           {/* Botões público */}
           <div style={{ display: "flex", gap: 8 }}>
             <button
-              onClick={() => setPublico("estudante")}
+              onClick={() => irParaPublico("estudante")}
+              aria-label="Sou estudante — entrar com meu código"
               style={{
                 flex: 1,
+                minHeight: 44,
                 padding: "10px 8px",
                 borderRadius: 50,
                 border: "2px solid #0A7C66",
@@ -441,9 +453,11 @@ export default function LandingPage({ onComecar, onResponsavel, mostrarDemo = tr
               Sou estudante
             </button>
             <button
-              onClick={() => setPublico("responsavel")}
+              onClick={() => irParaPublico("responsavel")}
+              aria-label="Sou responsável — criar conta ou entrar"
               style={{
                 flex: 1,
+                minHeight: 44,
                 padding: "10px 8px",
                 borderRadius: 50,
                 border: "2px solid #2563EB",
@@ -496,7 +510,7 @@ export default function LandingPage({ onComecar, onResponsavel, mostrarDemo = tr
             }}
           >
             {publico === "estudante" ? (
-              "Começar minha aventura →"
+              "Entrar com meu código →"
             ) : (
               "Testar 5 dias úteis grátis →"
             )}
@@ -523,7 +537,7 @@ export default function LandingPage({ onComecar, onResponsavel, mostrarDemo = tr
           >
             🎁 Testar uma mini-missão grátis — sem cadastro
             <span style={{ display: "block", fontSize: "0.78rem", fontWeight: 700, marginTop: 2 }}>
-              Escolha série, bimestre e disciplina · depois, 5 dias úteis grátis · a partir de {precoTexto(1)}
+              Escolha série, bimestre e disciplina · Teste completo: 5 dias úteis grátis, sem cartão · Depois, a partir de {precoTexto(1)}
             </span>
           </button>
           )}
@@ -536,7 +550,7 @@ export default function LandingPage({ onComecar, onResponsavel, mostrarDemo = tr
               textAlign: "center",
             }}
           >
-            5 dias úteis grátis · Sem compromisso · Cancele quando quiser
+            5 dias úteis grátis, sem cartão · Sem fidelidade
           </p>
 
           {/* Benefícios depois dos botões: no celular, o próximo passo

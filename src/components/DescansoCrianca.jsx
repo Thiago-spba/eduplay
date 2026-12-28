@@ -31,7 +31,7 @@ export default function DescansoCrianca({ navigate }) {
           onClick={() => navigate("/login")}
           style={{ width: "100%", padding: 12, borderRadius: 14, border: `2px solid ${c.borda}`, background: "transparent", color: c.textoSub, fontWeight: 800, cursor: "pointer", fontFamily: "'Nunito', sans-serif", boxSizing: "border-box" }}
         >
-          Sou o responsável
+          Sou responsável
         </button>
       </div>
     </div>

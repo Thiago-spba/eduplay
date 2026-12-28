@@ -97,7 +97,7 @@ function provaPaiParaPai({ nomeFilho, diasSeguidos, totalMissoes } = {}) {
     const quem = nome ? `${nome} já está` : "já são";
     const sequencia = nome
       ? `${quem} há ${dias} dias seguidos fazendo as missões`
-      : `${quem} ${dias} dias seguidos de missões aqui em casa`;
+      : `${quem} ${dias} dias seguidos de missões`;
     return `Aqui em casa, ${sequencia}${total > 0 ? ` — ${total} concluídas até agora` : ""}.`;
   }
   if (nome) {
@@ -116,7 +116,7 @@ const VARIACOES_PAI_PARA_PAI = [
   ({ prova }) => [
     "Seu filho também passa o dia no celular e você fica sem saber se houve estudo de verdade? 📱",
     "",
-    `${prova} São missões diárias do 6º ao 9º ano, e eu recebo o resumo do dia e da sexta — sem precisar ficar cobrando.`,
+    `${prova} São missões em dias de aula, do 6º ao 9º ano, e eu recebo o resumo do dia e o da semana, toda sexta — sem precisar ficar cobrando.`,
     "",
     ...FECHAMENTO_PAI_PARA_PAI(),
   ],
@@ -125,15 +125,15 @@ const VARIACOES_PAI_PARA_PAI = [
     "Queria te mostrar uma coisa que está funcionando aqui em casa. 🙂",
     "",
     prova,
-    "Não é só responder quiz: tem leitura, atividade e explicação com as próprias palavras. E eu acompanho tudo pelo resumo que recebo.",
+    "Não é só quiz: tem leitura, atividade e explicação com as próprias palavras. E eu acompanho pelo resumo que recebo.",
     "",
     ...FECHAMENTO_PAI_PARA_PAI(),
   ],
   // Dor: cobrança diária que desgasta a relação.
   ({ prova }) => [
-    "Sabe aquela pergunta de todo dia — “já estudou?” — que acaba virando cobrança? Aqui ela perdeu a graça. 😅",
+    "Sabe aquela pergunta de todo dia — “já estudou?” — que acaba virando cobrança? Aqui, eu nem preciso mais perguntar. 😅",
     "",
-    `${prova} O EduPlay manda missões do 6º ao 9º ano para o celular e me mostra o que foi aprendido no resumo diário e no de sexta.`,
+    `${prova} O EduPlay manda missões do 6º ao 9º ano para o celular e me mostra o que foi aprendido no resumo do dia e no da semana.`,
     "",
     ...FECHAMENTO_PAI_PARA_PAI(),
   ],
