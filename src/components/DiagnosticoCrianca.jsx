@@ -12,7 +12,7 @@ const NOMES = {
 // Avaliação diagnóstica pedida pelo responsável: 10 perguntas curtas
 // (2 de cada disciplina). O gabarito fica no servidor; aqui a criança
 // só responde e vê o resultado por disciplina no fim.
-export default function DiagnosticoCrianca({ c, codigoAcesso, onConcluir }) {
+export default function DiagnosticoCrianca({ c, codigoAcesso, onConcluir, continuarNasFerias = false }) {
   const [etapa, setEtapa] = useState("convite"); // convite | carregando | respondendo | enviando | fim | erro
   const [perguntas, setPerguntas] = useState([]);
   const [atual, setAtual] = useState(0);
@@ -79,7 +79,7 @@ export default function DiagnosticoCrianca({ c, codigoAcesso, onConcluir }) {
     fontFamily: "'Nunito', sans-serif", boxSizing: "border-box", lineHeight: 1.4,
   };
 
-  const descanso = estadoDescanso();
+  const descanso = estadoDescanso(new Date(), { continuarNasFerias });
   if ((etapa === "convite" || etapa === "erro") && descanso.bloqueado) {
     return (
       <div style={caixa}>

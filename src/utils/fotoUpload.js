@@ -37,7 +37,7 @@ export function mensagemErroFoto(err, etapa = "enviar") {
   }
   if (/unauthorized|permission-denied|unauthenticated/.test(codigo)) {
     return etapa === "salvar"
-      ? "A foto subiu, mas não consegui salvar no perfil. Saia da conta, entre de novo e tente outra vez; se continuar, fale com contato@olloapp.com.br."
+      ? "Não consegui salvar a foto no perfil. Saia da conta, entre de novo e tente outra vez; se continuar, fale com contato@olloapp.com.br."
       : "Sua sessão não tem permissão para enviar a foto. Saia da conta, entre de novo e tente outra vez.";
   }
   if (/quota|resource-exhausted/.test(codigo)) {
@@ -45,6 +45,9 @@ export function mensagemErroFoto(err, etapa = "enviar") {
   }
   if (/network|retry-limit|unavailable|deadline|timeout/.test(codigo)) {
     return "A conexão falhou no meio do envio. Confira a internet (Wi-Fi ou dados móveis) e tente de novo.";
+  }
+  if (codigo === "foto-grande") {
+    return "Essa foto ficou grande demais mesmo depois de comprimir. Tente outra foto, de preferência uma imagem mais simples.";
   }
   if (/invalid|format|content-type|size/.test(codigo)) {
     return "O servidor recusou essa imagem pelo formato ou tamanho. Tente uma foto JPG menor.";
@@ -55,9 +58,14 @@ export function mensagemErroFoto(err, etapa = "enviar") {
 async function decodificar(file) {
   if (typeof createImageBitmap === "function") {
     try {
-      return await createImageBitmap(file);
+      // from-image: foto de celular em pé não entra deitada (EXIF).
+      return await createImageBitmap(file, { imageOrientation: "from-image" });
     } catch {
-      // Cai para o <img>, que aceita alguns formatos que o bitmap não aceita.
+      try {
+        return await createImageBitmap(file);
+      } catch {
+        // Cai para o <img>, que aceita alguns formatos que o bitmap não aceita.
+      }
     }
   }
   const url = URL.createObjectURL(file);
@@ -105,4 +113,51 @@ export async function comprimirFoto(file, { lado = 256, quadrada = true, qualida
   return new Promise((resolve, reject) =>
     canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("compressao"))), "image/jpeg", qualidade),
   );
+}
+
+// ── Foto guardada no próprio perfil (sem Storage) ───────────────────
+// 28/12/2026: o pai não conseguiu colocar a foto da criança — o envio
+// dependia do Firebase Storage (bucket/regras/CORS), uma peça a mais
+// para falhar. A foto comprimida (256x256 JPEG, poucos KB) cabe no
+// documento da criança como data URL: um caminho só, o mesmo que já
+// grava avatar e prêmio, e a tela da criança lê do mesmo lugar.
+// Foto antiga em https:// (Storage) continua sendo exibida.
+export const LIMITE_DATA_URL_FOTO = 100000; // caracteres; regra aceita 120000
+export const LIMITE_DATA_URL_PREMIO = 180000; // regra aceita 200000
+
+/** A foto guardada pode ser exibida? https antiga ou data URL de imagem. */
+export function fotoExibivel(url) {
+  return typeof url === "string" &&
+    (url.startsWith("https://") || /^data:image\/(jpeg|png|webp);base64,/.test(url));
+}
+
+function blobParaDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const leitor = new FileReader();
+    leitor.onload = () => resolve(String(leitor.result || ""));
+    leitor.onerror = () => reject(new Error("compressao"));
+    leitor.readAsDataURL(blob);
+  });
+}
+
+/**
+ * Comprime e devolve a foto como data URL pronta para gravar no
+ * perfil. Se passar do limite, reduz tamanho/qualidade até caber —
+ * nunca grava foto grande demais para a regra recusar em silêncio.
+ */
+export async function fotoParaDataUrl(file, { lado = 256, quadrada = true, limite = LIMITE_DATA_URL_FOTO } = {}) {
+  const tentativas = [
+    { lado, qualidade: 0.82 },
+    { lado: Math.max(160, Math.round(lado * 0.75)), qualidade: 0.72 },
+    { lado: Math.max(128, Math.round(lado * 0.55)), qualidade: 0.62 },
+    { lado: 128, qualidade: 0.55 },
+  ];
+  let ultimo = "";
+  for (const t of tentativas) {
+    const blob = await comprimirFoto(file, { lado: t.lado, quadrada, qualidade: t.qualidade });
+    ultimo = await blobParaDataUrl(blob);
+    if (ultimo.length <= limite) return ultimo;
+  }
+  if (ultimo.length <= limite * 1.15) return ultimo;
+  throw new Error("foto-grande");
 }

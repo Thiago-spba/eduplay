@@ -151,7 +151,7 @@ export default function AvatarCrianca({ fotoUrl, avatar, nome, tamanho = 56, bor
     background: "rgba(255,255,255,0.15)",
     boxSizing: "border-box",
   };
-  if (typeof fotoUrl === "string" && fotoUrl.startsWith("https://")) {
+  if (typeof fotoUrl === "string" && (fotoUrl.startsWith("https://") || /^data:image\/(jpeg|png|webp);base64,/.test(fotoUrl))) {
     return (
       <div style={base}>
         <img

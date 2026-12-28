@@ -17,7 +17,7 @@ test("validação da foto: aceita imagem, barra não-imagem e grande demais com 
 test("erro da foto diz a causa e o que fazer, por etapa", () => {
   assert.match(mensagemErroFoto(new Error("decodificar"), "ler"), /HEIC.*JPG ou PNG/);
   assert.match(mensagemErroFoto({ code: "storage/unauthorized" }, "enviar"), /Saia da conta, entre de novo/);
-  assert.match(mensagemErroFoto({ code: "permission-denied" }, "salvar"), /subiu, mas não consegui salvar/);
+  assert.match(mensagemErroFoto({ code: "permission-denied" }, "salvar"), /Não consegui salvar a foto no perfil/);
   assert.match(mensagemErroFoto({ code: "storage/retry-limit-exceeded" }), /conexão falhou/);
   assert.match(mensagemErroFoto({ code: "storage/quota-exceeded" }), /limite/);
   // Nunca mais a mensagem genérica antiga sem motivo

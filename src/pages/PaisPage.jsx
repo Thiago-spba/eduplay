@@ -13,7 +13,7 @@ import { functions } from "../services/firebaseFunctions";
 import { pinValido } from "../utils/pinParental";
 import { ehDiaLetivoISO, ehFeriasEscolaresISO, fmtDataSP, serieEfetiva, anoLetivoAtual } from "../utils/datas";
 import { precoFamilia, precoTexto, rotuloFilhos, rotuloAdicionarFilhos, tabelaPrecosTexto, textoPorDia } from "../utils/precos";
-import { comprimirFoto, validarArquivoFoto, mensagemErroFoto } from "../utils/fotoUpload";
+import { validarArquivoFoto, mensagemErroFoto, fotoParaDataUrl, LIMITE_DATA_URL_PREMIO } from "../utils/fotoUpload";
 import { textoChaveEntrada, textoPlano } from "../utils/textoAcesso";
 import { mensagemPaiParaPai } from "../utils/compartilhar";
 import { compartilharComCard } from "../utils/compartilharCard";
@@ -59,7 +59,7 @@ const fmtPontos = (n) => String(Math.round((Number(n) || 0) * 100) / 100).replac
  * desconhecida). Fim de semana, feriado e férias escolares não contam:
  * pendente antiga não vira atraso cobrando a criança nas férias.
  */
-function diasUteisAtraso(dataISO, hojeISO) {
+function diasUteisAtraso(dataISO, hojeISO, continuarNasFerias = false) {
   if (!dataISO || typeof dataISO !== "string" || dataISO >= hojeISO) return 0;
   let cursor = dataISO;
   let n = 0;
@@ -67,7 +67,7 @@ function diasUteisAtraso(dataISO, hojeISO) {
     const d = new Date(cursor + "T12:00:00Z");
     d.setUTCDate(d.getUTCDate() + 1);
     cursor = d.toISOString().slice(0, 10);
-    if (ehDiaLetivoISO(cursor)) n++;
+    if (ehDiaLetivoISO(cursor, { continuarNasFerias })) n++;
   }
   return n;
 }
@@ -3155,6 +3155,11 @@ export default function PaisPage({ userPai, timer }) {
   const [fotoFilhoUrl, setFotoFilhoUrl] = useState(null);
   const [enviandoFotoFilho, setEnviandoFotoFilho] = useState(false);
   const [msgFotoFilho, setMsgFotoFilho] = useState("");
+  // Férias opcionais por criança: padrão descansar; o responsável pode
+  // ligar "continuar missões nas férias" (criancas.feriasContinuarMissoes).
+  const [feriasContinuar, setFeriasContinuar] = useState(false);
+  const [salvandoFerias, setSalvandoFerias] = useState(false);
+  const [msgFerias, setMsgFerias] = useState("");
   const [bloqueioAtivo, setBloqueioAtivo] = useState(false);
   const [pinNovo, setPinNovo] = useState("");
   const [pinConfirmar, setPinConfirmar] = useState("");
@@ -3318,6 +3323,7 @@ export default function PaisPage({ userPai, timer }) {
         if (crianca.plano === "pix_expirado") setPixExpirado(true);
         if (crianca.avatar) setAvatarFilho(crianca.avatar);
         setFotoFilhoUrl(typeof crianca.fotoUrl === "string" ? crianca.fotoUrl : null);
+        setFeriasContinuar(crianca.feriasContinuarMissoes === true);
         if (resp.premio) setPremio(resp.premio);
         if (resp.premioImagemUrl) setPremioImagemUrl(resp.premioImagemUrl);
         // Configurações por filho: vale o que está no documento dele;
@@ -5431,23 +5437,16 @@ export default function PaisPage({ userPai, timer }) {
                             setMsgFotoFilho("");
                             let etapa = "ler";
                             try {
-                              const blob = await comprimirFoto(file, { lado: 256, quadrada: true });
-                              etapa = "enviar";
-                              const { storage } = await import("../services/firebaseStorage");
-                              const { db } = await import("../services/firebaseDb");
-                              const { ref, uploadBytes, getDownloadURL, deleteObject } = await import("firebase/storage");
-                              const { doc, setDoc } = await import("firebase/firestore");
-                              const storageRef = ref(storage, `avatares/${userPai.uid}_${Date.now()}`);
-                              await uploadBytes(storageRef, blob, { contentType: "image/jpeg" });
-                              const url = await getDownloadURL(storageRef);
+                              // Foto comprimida guardada no próprio perfil
+                              // (data URL): sem depender do Storage, que
+                              // era a peça que fazia o envio falhar.
+                              const url = await fotoParaDataUrl(file, { lado: 256, quadrada: true });
                               etapa = "salvar";
-                              const fotoAnterior = fotoFilhoUrl;
+                              const { db } = await import("../services/firebaseDb");
+                              const { doc, setDoc } = await import("firebase/firestore");
                               await setDoc(doc(db, "criancas", filho.id), { fotoUrl: url }, { merge: true });
                               setFotoFilhoUrl(url);
                               setMsgFotoFilho("Foto salva! Ela aparece na tela da criança.");
-                              if (fotoAnterior && fotoAnterior !== url) {
-                                deleteObject(ref(storage, fotoAnterior)).catch(() => {});
-                              }
                             } catch (err) {
                               console.error("[foto-crianca]", etapa, err?.code || err?.message);
                               setMsgFotoFilho(mensagemErroFoto(err, etapa));
@@ -5471,16 +5470,13 @@ export default function PaisPage({ userPai, timer }) {
                               onClick={async () => {
                                 setEnviandoFotoFilho(true);
                                 try {
-                                  const { storage } = await import("../services/firebaseStorage");
                                   const { db } = await import("../services/firebaseDb");
-                                  const { ref, deleteObject } = await import("firebase/storage");
                                   const { doc, setDoc } = await import("firebase/firestore");
                                   await setDoc(doc(db, "criancas", filho.id), { fotoUrl: null }, { merge: true });
-                                  await deleteObject(ref(storage, fotoFilhoUrl)).catch(() => {});
                                   setFotoFilhoUrl(null);
                                   setMsgFotoFilho("Foto removida.");
                                 } catch (err) {
-                                  setMsgFotoFilho(mensagemErroFoto(err, "salvar").replace("A foto subiu, mas não consegui salvar no perfil.", "Não consegui remover a foto do perfil."));
+                                  setMsgFotoFilho(mensagemErroFoto(err, "salvar").replace("Não consegui salvar a foto no perfil.", "Não consegui remover a foto do perfil."));
                                 }
                                 setEnviandoFotoFilho(false);
                               }}
@@ -5817,7 +5813,7 @@ export default function PaisPage({ userPai, timer }) {
               const pendentes = todasMissoes
                 .filter((m) => !m.feita)
                 .sort((a, b) => String(a.data || "9").localeCompare(String(b.data || "9")));
-              const qtdAtrasadas = pendentes.filter((m) => diasUteisAtraso(m.data, hojeSPPainel) > 0).length;
+              const qtdAtrasadas = pendentes.filter((m) => diasUteisAtraso(m.data, hojeSPPainel, feriasContinuar) > 0).length;
               const hoje = new Date().toLocaleDateString("pt-BR");
               const hojeStr = new Date().toLocaleDateString("pt-BR");
               // Concluídas hoje pela data de CONCLUSÃO (antes usava a data em que a missão foi criada)
@@ -5991,7 +5987,7 @@ export default function PaisPage({ userPai, timer }) {
                           (dd) => dd.id === m.disciplina,
                         );
                         // Atraso em dias úteis: 3+ vermelho, 1-2 laranja, 0 (de hoje) neutro
-                        const atraso = diasUteisAtraso(m.data, hojeSPPainel);
+                        const atraso = diasUteisAtraso(m.data, hojeSPPainel, feriasContinuar);
                         const corAtraso = atraso >= 3 ? "#DC2626" : atraso > 0 ? "#F59E0B" : c.textoSub;
                         const textoAtraso =
                           atraso === 0
@@ -6759,7 +6755,7 @@ export default function PaisPage({ userPai, timer }) {
           </div>
         )}
 
-        {secao === "visao" && <CaixaResumos c={c} uid={userPai?.uid} />}
+        {secao === "visao" && <CaixaResumos c={c} uid={userPai?.uid} continuarNasFerias={feriasContinuar} />}
         {secao === "visao" && <NovidadesPainel c={c} />}
 
         {secao === "missoes" && (
@@ -7348,7 +7344,7 @@ export default function PaisPage({ userPai, timer }) {
             )}
 
             {/* Revisão de sexta: pontos fracos da semana (servidor escolhe) */}
-            {!gerando && !limiteAtingido && !ehFeriasEscolaresISO(fmtDataSP()) &&
+            {!gerando && !limiteAtingido && (!ehFeriasEscolaresISO(fmtDataSP()) || feriasContinuar) &&
               new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo", weekday: "short" }) === "Fri" && (
               <button
                 onClick={() => gerarMissao("matematica", "revisao-sexta")}
@@ -7371,13 +7367,49 @@ export default function PaisPage({ userPai, timer }) {
                 <p style={{ fontSize: "0.85rem", fontWeight: 800, color: c.texto, margin: 0 }}>
                   🏖️ Férias escolares
                 </p>
-                <p style={{ fontSize: "0.75rem", color: c.textoSub, margin: "4px 0 0", lineHeight: 1.5 }}>
-                  Sem missões novas neste período — descanso também faz parte do aprendizado. As pendentes esperam a volta às aulas, sem contar como atraso.
+                <p style={{ fontSize: "0.75rem", color: c.textoSub, margin: "4px 0 10px", lineHeight: 1.5 }}>
+                  {feriasContinuar
+                    ? "Você ligou as missões nas férias: " + (filho?.nome?.split(" ")[0] || "seu filho") + " continua recebendo missões em dias de semana, como em período de aula. Fim de semana e feriado continuam descanso."
+                    : "Sem missões novas neste período — descanso também faz parte do aprendizado. As pendentes esperam a volta às aulas, sem contar como atraso. Se preferir manter o ritmo, ligue a opção abaixo."}
                 </p>
+                <label style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer", minHeight: 44 }}>
+                  <input
+                    type="checkbox"
+                    checked={feriasContinuar}
+                    disabled={salvandoFerias}
+                    onChange={async (ev) => {
+                      const ligar = ev.target.checked;
+                      const anterior = feriasContinuar;
+                      setFeriasContinuar(ligar);
+                      setSalvandoFerias(true);
+                      setMsgFerias("");
+                      try {
+                        const { db } = await import("../services/firebaseDb");
+                        const { doc, setDoc } = await import("firebase/firestore");
+                        await setDoc(doc(db, "criancas", filho.id), { feriasContinuarMissoes: ligar }, { merge: true });
+                        localStorage.setItem("eduplay_ferias_continuar", ligar ? "1" : "0");
+                        setMsgFerias(ligar
+                          ? "Pronto: as missões continuam nas férias, em dias de semana."
+                          : "Pronto: férias com descanso, sem missões novas até a volta às aulas.");
+                      } catch (_) {
+                        setFeriasContinuar(anterior);
+                        setMsgFerias("Não consegui salvar essa escolha. Confira a conexão e tente de novo.");
+                      }
+                      setSalvandoFerias(false);
+                    }}
+                    style={{ width: 22, height: 22, cursor: "pointer", accentColor: "#00D4AA", flexShrink: 0 }}
+                  />
+                  <span style={{ fontSize: "0.82rem", fontWeight: 800, color: c.texto, lineHeight: 1.4 }}>
+                    Continuar missões nas férias
+                  </span>
+                </label>
+                {msgFerias && (
+                  <p style={{ fontSize: "0.75rem", color: c.textoSub, margin: "6px 0 0", lineHeight: 1.5 }}>{msgFerias}</p>
+                )}
               </div>
             )}
             {/* Botoes de gerar */}
-            {!gerando && !limiteAtingido && !ehFeriasEscolaresISO(fmtDataSP()) && (
+            {!gerando && !limiteAtingido && (!ehFeriasEscolaresISO(fmtDataSP()) || feriasContinuar) && (
               <div
                 style={{ display: "flex", flexDirection: "column", gap: 10 }}
               >
@@ -8482,6 +8514,52 @@ export default function PaisPage({ userPai, timer }) {
               </div>
             </div>
 
+            {/* Ferias opcionais: padrao descansar; pai pode continuar */}
+            <div style={{ background: c.card, border: `1.5px solid ${c.borda}`, borderRadius: 16, padding: "18px 18px" }}>
+              <p style={{ fontSize: "0.72rem", fontWeight: 800, color: c.textoSub, textTransform: "uppercase", letterSpacing: 1, margin: "0 0 14px" }}>
+                🏖️ Férias escolares
+              </p>
+              <label style={{ display: "flex", alignItems: "flex-start", gap: 10, cursor: "pointer", minHeight: 44 }}>
+                <input
+                  type="checkbox"
+                  checked={feriasContinuar}
+                  disabled={salvandoFerias}
+                  onChange={async (ev) => {
+                    const ligar = ev.target.checked;
+                    const anterior = feriasContinuar;
+                    setFeriasContinuar(ligar);
+                    setSalvandoFerias(true);
+                    setMsgFerias("");
+                    try {
+                      const { db } = await import("../services/firebaseDb");
+                      const { doc, setDoc } = await import("firebase/firestore");
+                      await setDoc(doc(db, "criancas", filho.id), { feriasContinuarMissoes: ligar }, { merge: true });
+                      localStorage.setItem("eduplay_ferias_continuar", ligar ? "1" : "0");
+                      setMsgFerias(ligar
+                        ? "Pronto: as missões continuam nas férias, em dias de semana."
+                        : "Pronto: férias com descanso, sem missões novas até a volta às aulas.");
+                    } catch (_) {
+                      setFeriasContinuar(anterior);
+                      setMsgFerias("Não consegui salvar essa escolha. Confira a conexão e tente de novo.");
+                    }
+                    setSalvandoFerias(false);
+                  }}
+                  style={{ width: 22, height: 22, cursor: "pointer", accentColor: "#00D4AA", flexShrink: 0, marginTop: 2 }}
+                />
+                <span>
+                  <span style={{ display: "block", fontSize: "0.88rem", fontWeight: 800, color: c.texto, lineHeight: 1.4 }}>
+                    Continuar missões nas férias
+                  </span>
+                  <span style={{ display: "block", fontSize: "0.75rem", color: c.textoSub, lineHeight: 1.5, marginTop: 4 }}>
+                    Desligado (padrão): nas férias escolares não há missões novas nem cobrança, e as pendentes esperam a volta às aulas. Ligado: {filho?.nome?.split(" ")[0] || "seu filho"} continua recebendo missões em dias de semana durante as férias. Fim de semana e feriado continuam descanso dos dois jeitos.
+                  </span>
+                </span>
+              </label>
+              {msgFerias && (
+                <p style={{ fontSize: "0.75rem", color: c.textoSub, margin: "8px 0 0", lineHeight: 1.5 }}>{msgFerias}</p>
+              )}
+            </div>
+
             {/* Aviso: pausado automaticamente por inatividade */}
             {filho?.autoPausadaPorInatividade && (
               <div
@@ -8890,6 +8968,11 @@ export default function PaisPage({ userPai, timer }) {
               {premio.length > 0 && (
                 <button
                   onClick={async () => {
+                    const textoDoPremio = premio.includes("|") ? premio.split("|").slice(1).join("|").trim() : premio.trim();
+                    if (textoDoPremio.length < 3) {
+                      setMsgPremio("Escreva qual será o prêmio antes de salvar — sem isso, a criança não sabe o que está conquistando.");
+                      return;
+                    }
                     try {
                       const { db } = await import("../services/firebaseDb");
                       const { doc, setDoc } =
@@ -8906,26 +8989,20 @@ export default function PaisPage({ userPai, timer }) {
                         },
                         { merge: true },
                       );
+                      // O espelho na criança é o que ela vê: se falhar,
+                      // nada de dizer que salvou.
                       if (filho?.id) {
-                        try {
-                          await setDoc(
-                            doc(db, "criancas", filho.id),
-                            {
-                              premio: premio,
-                              premioImagemUrl: premioImagemUrl || null,
-                            },
-                            { merge: true },
-                          );
-                        } catch (errEspelho) {
-                          console.error(
-                            "Espelhamento do premio falhou:",
-                            errEspelho.code,
-                            errEspelho.message,
-                          );
-                        }
+                        await setDoc(
+                          doc(db, "criancas", filho.id),
+                          {
+                            premio: premio,
+                            premioImagemUrl: premioImagemUrl || null,
+                          },
+                          { merge: true },
+                        );
                       }
                       setPremioEditando(false);
-                      setMsgPremio("Prêmio e regras salvos com sucesso!");
+                      setMsgPremio("Prêmio e regras salvos! " + (filho?.nome?.split(" ")[0] || "Seu filho") + " já vê o prêmio e o progresso na tela dele.");
                     } catch (err) {
                       setMsgPremio("Não consegui salvar o prêmio. Confira a conexão e tente de novo.");
                     }
@@ -9063,17 +9140,8 @@ export default function PaisPage({ userPai, timer }) {
                         try {
                           const { db } =
                             await import("../services/firebaseDb");
-                          const { storage } =
-                            await import("../services/firebaseStorage");
                           const { doc, setDoc } =
                             await import("firebase/firestore");
-                          const { ref, deleteObject } =
-                            await import("firebase/storage");
-                          if (premioImagemUrl) {
-                            try {
-                              await deleteObject(ref(storage, premioImagemUrl));
-                            } catch (_) {}
-                          }
                           await setDoc(
                             doc(db, "responsaveis", userPai.uid),
                             { premio: "", premioImagemUrl: null },
@@ -9200,18 +9268,7 @@ export default function PaisPage({ userPai, timer }) {
                           setMsgPremio("");
                           let etapa = "ler";
                           try {
-                            const blob = await comprimirFoto(file, { lado: 1024, quadrada: false });
-                            etapa = "enviar";
-                            const { storage } =
-                              await import("../services/firebaseStorage");
-                            const { ref, uploadBytes, getDownloadURL } =
-                              await import("firebase/storage");
-                            const storageRef = ref(
-                              storage,
-                              `premios/${userPai.uid}_${Date.now()}`,
-                            );
-                            await uploadBytes(storageRef, blob, { contentType: "image/jpeg" });
-                            const url = await getDownloadURL(storageRef);
+                            const url = await fotoParaDataUrl(file, { lado: 640, quadrada: false, limite: LIMITE_DATA_URL_PREMIO });
                             setPremioImagemUrl(url);
                             setMsgPremio("Foto do prêmio enviada! Toque em Salvar Regras do Prêmio para guardar.");
                           } catch (err) {

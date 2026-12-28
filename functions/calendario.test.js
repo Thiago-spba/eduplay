@@ -114,3 +114,22 @@ test('virada de ano da serie: 6o/2026 vira 7o/2027 sozinho, manual respeitado', 
   // Bimestre nas ferias de fim de ano ja e o 1o do ano seguinte.
   assert.equal(bimestreAutomaticoISO('2026-12-28'), '1bimestre')
 })
+
+const { continuarNasFerias, feriasValemISO } = require('./calendario')
+
+test('ferias opcionais no servidor: padrao descansa, opcao do pai continua', () => {
+  const ligado = { continuarNasFerias: true }
+  assert.equal(continuarNasFerias({}), false)
+  assert.equal(continuarNasFerias({ feriasContinuarMissoes: true }), true)
+  assert.equal(feriasValemISO('2026-12-28'), true)
+  assert.equal(feriasValemISO('2026-12-28', ligado), false)
+  assert.equal(ehDiaLetivoISO('2026-12-28'), false)
+  assert.equal(ehDiaLetivoISO('2026-12-28', ligado), true)
+  const descanso = estadoDescanso(sp('2026-12-28', 10))
+  assert.equal(descanso.bloqueado, true)
+  assert.equal(descanso.motivo, 'ferias')
+  assert.equal(estadoDescanso(sp('2026-12-28', 10), ligado).bloqueado, false)
+  // Fim de semana e feriado continuam descanso com a opcao ligada.
+  assert.equal(estadoDescanso(sp('2027-01-02', 10), ligado).motivo, 'fim-de-semana')
+  assert.equal(estadoDescanso(sp('2026-12-25', 10), ligado).motivo, 'feriado')
+})

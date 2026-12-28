@@ -77,9 +77,18 @@ export const periodoFeriasISO = (iso) =>
   FERIAS_ESCOLARES.find(p => iso >= p.inicio && iso <= p.fim) || null
 export const ehFeriasEscolaresISO = (iso) => !!periodoFeriasISO(iso)
 
-export const ehDiaLetivoISO = (iso) => {
+// Férias opcionais (28/12/2026): o padrão é o calendário — nas férias,
+// sem missões. O responsável pode escolher "continuar missões nas
+// férias" por criança (criancas.feriasContinuarMissoes); aí os dias de
+// férias voltam a contar como dias de aula para aquela criança.
+// Fim de semana e feriado continuam descanso mesmo com a opção ligada.
+export const continuarNasFerias = (crianca) => crianca?.feriasContinuarMissoes === true;
+export const feriasValemISO = (iso, opcoes = {}) =>
+  ehFeriasEscolaresISO(iso) && opcoes.continuarNasFerias !== true;
+
+export const ehDiaLetivoISO = (iso, opcoes = {}) => {
   const dia = diaSemanaISO(iso);
-  return dia >= 1 && dia <= 5 && !ehFeriadoNacionalISO(iso) && !ehFeriasEscolaresISO(iso);
+  return dia >= 1 && dia <= 5 && !ehFeriadoNacionalISO(iso) && !feriasValemISO(iso, opcoes);
 };
 
 
@@ -128,20 +137,20 @@ const NOMES_DIA = ["domingo", "segunda-feira", "terça-feira", "quarta-feira", "
  * Estado de descanso da criança agora: { bloqueado, motivo, voltaISO,
  * voltaLabel }. A volta é sempre às 6h de um dia letivo.
  */
-export function estadoDescanso(agora = new Date()) {
+export function estadoDescanso(agora = new Date(), opcoes = {}) {
   const { iso, hora } = partesSP(agora);
   const dia = diaSemanaISO(iso);
   let motivo = null;
-  if (ehFeriasEscolaresISO(iso)) motivo = "ferias";
+  if (feriasValemISO(iso, opcoes)) motivo = "ferias";
   else if (ehFeriadoNacionalISO(iso) && dia >= 1 && dia <= 5) motivo = "feriado";
   else if (dia === 0 || dia === 6) motivo = "fim-de-semana";
   else if (dia === 5 && hora >= 18) motivo = "sexta-noite";
   else if (hora < 6 && (dia === 1 || ehFeriadoNacionalISO(somarDiasISO(iso, -1)))) motivo = "antes-das-6";
   if (!motivo) return { bloqueado: false, motivo: null, voltaISO: null, voltaLabel: null };
   let voltaISO = iso;
-  if (!(ehDiaLetivoISO(iso) && hora < 6)) {
+  if (!(ehDiaLetivoISO(iso, opcoes) && hora < 6)) {
     voltaISO = somarDiasISO(iso, 1);
-    while (!ehDiaLetivoISO(voltaISO)) voltaISO = somarDiasISO(voltaISO, 1);
+    while (!ehDiaLetivoISO(voltaISO, opcoes)) voltaISO = somarDiasISO(voltaISO, 1);
   }
   const voltaLabel = voltaISO === iso
     ? "hoje às 6h"
@@ -157,7 +166,7 @@ export function estadoDescanso(agora = new Date()) {
  * mesma regra de functions/resumo.js). Retorna { iso, label } com a
  * data concreta ("sexta-feira, 26/12, às 20h") ou null se desligado.
  */
-export function proximoResumo(freq, agora = new Date()) {
+export function proximoResumo(freq, agora = new Date(), opcoes = {}) {
   if (!["diario", "semanal", "mensal"].includes(freq)) return null;
   const partes = new Intl.DateTimeFormat("en-CA", {
     timeZone: "America/Sao_Paulo",
@@ -170,16 +179,16 @@ export function proximoResumo(freq, agora = new Date()) {
   let iso = null;
   if (freq === "diario") {
     iso = hoje;
-    if (!antesDas20 || !ehDiaLetivoISO(iso)) {
+    if (!antesDas20 || !ehDiaLetivoISO(iso, opcoes)) {
       iso = somarDiasISO(iso, 1);
-      while (!ehDiaLetivoISO(iso)) iso = somarDiasISO(iso, 1);
+      while (!ehDiaLetivoISO(iso, opcoes)) iso = somarDiasISO(iso, 1);
     }
   } else if (freq === "semanal") {
     const ds = diaSemanaISO(hoje);
     iso = somarDiasISO(hoje, (5 - ds + 7) % 7); // próxima sexta (ou hoje)
     if (iso === hoje && !antesDas20) iso = somarDiasISO(iso, 7);
     // Semana inteira de férias não tem resumo (sem cobrança nas férias).
-    const semanaDeFerias = (sex) => [0,1,2,3,4].every((i) => ehFeriasEscolaresISO(somarDiasISO(sex, i - 4)));
+    const semanaDeFerias = (sex) => [0,1,2,3,4].every((i) => feriasValemISO(somarDiasISO(sex, i - 4), opcoes));
     while (semanaDeFerias(iso)) iso = somarDiasISO(iso, 7);
   } else {
     const ultimoDoMes = (refISO) => {
@@ -203,12 +212,12 @@ export function proximoResumo(freq, agora = new Date()) {
  * podem estar juntos). Retorna [{ freq, iso, label }] na ordem
  * diário → semanal → mensal; lista vazia se todos desligados.
  */
-export function proximosResumos(frequencias, agora = new Date()) {
+export function proximosResumos(frequencias, agora = new Date(), opcoes = {}) {
   const ligadas = frequencias && typeof frequencias === "object"
     ? frequencias
     : { [frequencias]: true };
   return ["diario", "semanal", "mensal"]
     .filter((f) => ligadas[f] === true)
-    .map((f) => ({ freq: f, ...proximoResumo(f, agora) }))
+    .map((f) => ({ freq: f, ...proximoResumo(f, agora, opcoes) }))
     .filter((p) => p.iso);
 }

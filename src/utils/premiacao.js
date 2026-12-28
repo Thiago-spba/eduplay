@@ -110,3 +110,26 @@ export function metaPremioAtingida(freq, hojeISO, missoes, periodosVistos = []) 
   }
   return null;
 }
+
+/**
+ * Progresso do prêmio no período atual, para a criança ver o quanto
+ * falta (antes ela só via o prêmio na festa do fim do período).
+ * Retorna { periodo, total, feitas, faltam } — total 0 = nenhuma
+ * missão gerada ainda no período.
+ */
+export function progressoPremio(freq, hojeISO, missoes) {
+  const lista = Array.isArray(missoes) ? missoes : [];
+  const periodo = periodoPremio(freq, hojeISO);
+  const doPeriodo = lista.filter(
+    (ms) => ms && typeof ms.data === "string" && ms.data >= periodo.inicio && ms.data <= periodo.fimCalendario
+  );
+  const feitas = doPeriodo.filter((ms) => ms.feita).length;
+  return { periodo, total: doPeriodo.length, feitas, faltam: doPeriodo.length - feitas };
+}
+
+/** Texto do prêmio válido? "Semanal| " (só frequência) não é prêmio. */
+export function textoPremioValido(premio) {
+  if (typeof premio !== "string" || !premio.trim()) return false;
+  const texto = premio.includes("|") ? premio.split("|").slice(1).join("|") : premio;
+  return texto.trim().length >= 3;
+}
