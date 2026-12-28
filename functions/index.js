@@ -17,7 +17,7 @@ const { ehAdminToken, montarItemFila, itemParaTela } = require('./revisao')
 const { exigirAppCheck } = require('./appcheck')
 const { estadoDescanso, ehFeriadoNacionalISO, ehSextaSP, hojeISO_SP, segundaDaSemanaISO, proximaSegundaISO } = require('./calendario')
 const { escolherPontoFraco, temaRevisao, relatorioDiagnostico } = require('./pontosFracos')
-const { periodosDoResumo, montarResumo } = require('./resumo')
+const { periodosDosResumos, periodoAnteriorDe, montarResumo, normalizarFrequencias } = require('./resumo')
 const { montarGabarito } = require('./diagnostico')
 const {
   MAX_TOKENS_MENSAGEM_PAIS, MAX_TOKENS_ORIENTACAO_PAIS,
@@ -1583,7 +1583,8 @@ exports.registrarXpVideo = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region: '
 )
 
 // ═══════════════════════════════════════════════════════════════════════
-// enviarResumos — resumo para os pais (diário, semanal ou mensal), todo dia às 20h
+// enviarResumos — resumos para os pais (diário, semanal e mensal podem ficar
+// ligados juntos; cada frequência ligada gera os seus), todo dia às 20h
 // Monta o resumo com os dados já salvos (sem IA, custo zero), guarda em
 // resumos/{uid}/itens (aparece no painel) e envia por e-mail se o envio
 // estiver configurado em config/email { resendApiKey, remetente }.
@@ -1597,7 +1598,7 @@ function htmlDoResumo(titulo, nome, linhas) {
 <div style="border:1px solid #E0EEF5;border-top:0;padding:16px 20px;border-radius:0 0 14px 14px">
 ${linhas.map(l => `<p style="margin:0 0 10px;line-height:1.5">${esc(l)}</p>`).join('\n')}
 <p style="margin:16px 0 0"><a href="https://eduplay.olloapp.com.br/pais" style="background:#0F6E56;color:#fff;padding:10px 16px;border-radius:10px;text-decoration:none">Abrir o Painel dos Pais</a></p>
-<p style="font-size:12px;color:#7A9AAA;margin-top:16px">Você pode mudar a frequência (diário, semanal, mensal ou desligado) em Painel → Config.</p>
+<p style="font-size:12px;color:#7A9AAA;margin-top:16px">Você pode ligar ou desligar cada resumo (diário, semanal, mensal) em Painel → Config.</p>
 </div></div>`
 }
 
@@ -1610,9 +1611,12 @@ async function processarResumos(agora = new Date()) {
     try {
       const resp = respDoc.data()
       if (resp.status === 'inativo') continue
-      const freq = resp.resumoFrequencia || 'semanal'
-      // Períodos devidos com reposição: se uma sexta 20h falhou, a semana
-      // entra na execução seguinte em vez de se perder para sempre.
+      // Frequências independentes: diário + semanal + mensal podem coexistir.
+      // Conta antiga (só resumoFrequencia) migra mantendo só aquela ligada.
+      const frequencias = normalizarFrequencias(resp)
+      // Períodos devidos com reposição, de cada frequência ligada: se uma
+      // sexta 20h falhou, a semana entra na execução seguinte em vez de se
+      // perder para sempre. Ligar uma frequência repõe os recentes dela.
       const criancaSnap = await db.collection('criancas').where('parentId', '==', respDoc.id).limit(1).get()
       if (criancaSnap.empty) continue
       const crianca = criancaSnap.docs[0]
@@ -1621,7 +1625,7 @@ async function processarResumos(agora = new Date()) {
         : crianca.data().criadoEm?.toDate ? crianca.data().criadoEm.toDate()
         : crianca.data().trialInicio?.toDate ? crianca.data().trialInicio.toDate() : null
       const desde = cadastro ? fmtDataSPServ(cadastro) : null
-      const periodos = periodosDoResumo(freq, agora, { ehFeriado: ehFeriadoNacionalISO, desdeISO: desde })
+      const periodos = periodosDosResumos(frequencias, agora, { ehFeriado: ehFeriadoNacionalISO, desdeISO: desde })
       if (!periodos.length) continue
       const nome = (crianca.data().nome || 'Seu filho').split(' ')[0]
 
@@ -1644,14 +1648,30 @@ async function processarResumos(agora = new Date()) {
         if (!jaTem.empty) continue
         const missoes = todasMissoes.filter(m => m.dia && m.dia >= periodo.inicio && m.dia <= periodo.fim)
         const sessoes = todasSessoes.filter(x => x.dia >= periodo.inicio && x.dia <= periodo.fim)
-        const linhas = montarResumo({ nome, periodo, missoes, sessoes, progresso: progSnap.data(), nomesDisciplina: NOMES.disciplina })
+        // Comparação com o período anterior só quando os dados buscados
+        // cobrem aquele período inteiro — senão o resumo não compara,
+        // para nunca afirmar "não houve missão" sem ter como saber.
+        let anterior = null
+        const ant = periodoAnteriorDe(periodo)
+        if (ant && (!desde || desde <= ant.inicio)) {
+          const cobre = (lista, limite) => lista.length < limite ||
+            (lista[lista.length - 1].dia && lista[lista.length - 1].dia <= ant.inicio)
+          if (cobre(todasMissoes, 150) && cobre(todasSessoes, 120)) {
+            anterior = {
+              missoes: todasMissoes.filter(m => m.dia && m.dia >= ant.inicio && m.dia <= ant.fim),
+              sessoes: todasSessoes.filter(x => x.dia >= ant.inicio && x.dia <= ant.fim),
+            }
+          }
+        }
+        const linhas = montarResumo({ nome, periodo, missoes, sessoes, progresso: progSnap.data(), nomesDisciplina: NOMES.disciplina, anterior })
         await db.collection('resumos').doc(respDoc.id).collection('itens').add({
           tipo: periodo.tipo, chave: periodo.chave, titulo: `${periodo.titulo} — ${nome}`, linhas,
           criadoEm: admin.firestore.FieldValue.serverTimestamp(),
         })
         gerados++
-        // E-mail só do período mais recente (reposição não vira enxurrada).
-        const ehMaisRecente = periodo === periodos[periodos.length - 1]
+        // E-mail só do período mais recente de cada frequência ligada
+        // (reposição não vira enxurrada; no máximo um por tipo).
+        const ehMaisRecente = periodo === [...periodos].reverse().find(p => p.tipo === periodo.tipo)
         if (ehMaisRecente && cfg?.resendApiKey && cfg?.remetente && resp.email) {
           try {
             const r = await fetch('https://api.resend.com/emails', {

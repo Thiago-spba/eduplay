@@ -144,3 +144,18 @@ export function proximoResumo(freq, agora = new Date()) {
   const quando = iso === hoje ? "hoje" : iso === somarDiasISO(hoje, 1) ? "amanhã" : NOMES_DIA[diaSemanaISO(iso)];
   return { iso, label: `${quando}, ${dia}/${mes}, às 20h` };
 }
+
+/**
+ * Próximos resumos de cada frequência ligada (diário, semanal e mensal
+ * podem estar juntos). Retorna [{ freq, iso, label }] na ordem
+ * diário → semanal → mensal; lista vazia se todos desligados.
+ */
+export function proximosResumos(frequencias, agora = new Date()) {
+  const ligadas = frequencias && typeof frequencias === "object"
+    ? frequencias
+    : { [frequencias]: true };
+  return ["diario", "semanal", "mensal"]
+    .filter((f) => ligadas[f] === true)
+    .map((f) => ({ freq: f, ...proximoResumo(f, agora) }))
+    .filter((p) => p.iso);
+}

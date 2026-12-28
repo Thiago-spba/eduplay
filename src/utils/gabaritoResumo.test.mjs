@@ -44,12 +44,13 @@ test("resumo aberto mostra conteúdo; vazio explica; erro tem tentar de novo", (
 });
 
 test("caixa de resumos explica frequência, desligado e quando chega", () => {
-  assert.ok(resumo.includes("toda sexta-feira às 20h"));
-  assert.ok(resumo.includes("desligados"));
+  assert.ok(resumo.includes("Toda sexta às 20h"));
+  assert.ok(resumo.includes("todos desligados"));
+  assert.ok(resumo.includes("pode ligar mais de um"));
   assert.ok(resumo.includes("Nenhum resumo gerado ainda"));
 });
 
 test("servidor repõe períodos perdidos sem duplicar", () => {
-  assert.ok(functions.includes("periodosDoResumo(freq, agora"));
+  assert.ok(functions.includes("periodosDosResumos(frequencias, agora"));
   assert.ok(functions.includes("where('chave', '==', periodo.chave)"));
 });

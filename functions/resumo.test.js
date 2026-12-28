@@ -98,3 +98,100 @@ test('montarResumo rico fica curto: no máximo 5 linhas, sem perder o essencial'
   assert.match(texto, /Atenção: 2 missões muito rápidas/) // onde precisa de atenção
   assert.match(texto, /Para conversar:/) // próximo passo
 })
+
+// ── Frequências independentes (diário + semanal juntos) ──
+const { periodosDosResumos, normalizarFrequencias, periodoAnteriorDe } = require('./resumo')
+
+test('migração: campo antigo vira só aquela frequência ligada', () => {
+  assert.deepEqual(normalizarFrequencias({ resumoFrequencia: 'diario' }),
+    { diario: true, semanal: false, mensal: false })
+  assert.deepEqual(normalizarFrequencias({ resumoFrequencia: 'desligado' }),
+    { diario: false, semanal: false, mensal: false })
+  assert.deepEqual(normalizarFrequencias({}), { diario: false, semanal: true, mensal: false })
+  assert.deepEqual(normalizarFrequencias(null), { diario: false, semanal: true, mensal: false })
+  // Mapa novo manda, mesmo com campo antigo presente.
+  assert.deepEqual(
+    normalizarFrequencias({ resumoFrequencia: 'diario', resumoFrequencias: { diario: true, semanal: true } }),
+    { diario: true, semanal: true, mensal: false })
+})
+
+test('diário + semanal juntos geram os dois na sexta, com reposição de cada um', () => {
+  const sexta = new Date('2026-12-18T20:00:00-03:00')
+  const ps = periodosDosResumos({ diario: true, semanal: true, mensal: false }, sexta,
+    { desdeISO: '2026-12-14', ehFeriado: () => false })
+  const chaves = ps.map(p => p.chave)
+  assert.ok(chaves.includes('d-2026-12-18'), 'diário de sexta')
+  assert.ok(chaves.includes('s-2026-12-14'), 'semanal da semana')
+  assert.equal(new Set(chaves).size, chaves.length, 'sem duplicar chave')
+})
+
+test('ligar o semanal depois repõe as semanas recentes faltantes', () => {
+  // Conta estava só em diário; na segunda 28/12 o semanal é ligado.
+  const segunda = new Date('2026-12-28T20:00:00-03:00')
+  const ps = periodosDosResumos({ diario: true, semanal: true, mensal: false }, segunda,
+    { desdeISO: '2026-10-01', ehFeriado: (iso) => iso === '2026-12-25' })
+  const semanais = ps.filter(p => p.tipo === 'semanal').map(p => p.chave)
+  assert.deepEqual(semanais, ['s-2026-11-30', 's-2026-12-07', 's-2026-12-14', 's-2026-12-21'])
+  assert.ok(ps.some(p => p.chave === 'd-2026-12-28'))
+})
+
+test('todos desligados não gera período nenhum', () => {
+  assert.deepEqual(periodosDosResumos({ diario: false, semanal: false, mensal: false }, quinta,
+    { desdeISO: '2026-10-01' }), [])
+  assert.deepEqual(periodosDosResumos({ resumoFrequencia: 'desligado' }, quinta,
+    { desdeISO: '2026-10-01' }), [])
+})
+
+test('resumo sem atividade não inventa progresso', () => {
+  const linhas = montarResumo({
+    nome: 'Onze', periodo: { tipo: 'diario' }, missoes: [], sessoes: [], progresso: { diasSeguidos: 5 },
+  })
+  assert.match(linhas[0], /não concluiu missões hoje/)
+  assert.match(linhas.join('\n'), /Não há acertos nem temas/)
+  assert.doesNotMatch(linhas.join('\n'), /média|acertos no quiz|Foi bem/)
+  assert.ok(linhas.length <= 5)
+})
+
+test('semanal com temas, acertos, atenção e comparação — máximo 5 linhas', () => {
+  const linhas = montarResumo({
+    nome: 'Onze',
+    periodo: { tipo: 'semanal', inicio: '2026-12-14', fim: '2026-12-18' },
+    missoes: [
+      { disciplina: 'matematica', dia: '2026-12-14', topicos: ['Frações equivalentes'] },
+      { disciplina: 'matematica', dia: '2026-12-15', topicos: ['Frações equivalentes'] },
+      { disciplina: 'historia', dia: '2026-12-16', topicos: ['Brasil Colônia'] },
+    ],
+    sessoes: [
+      { disciplina: 'matematica', percentual: 40, acertos: 2, total: 5, topicos: ['Frações equivalentes'], tempoSegundos: 900, explicacao: 'Fração é parte do todo.', notaExplicacao: 6, perguntaExplique: 'O que é fração?' },
+      { disciplina: 'matematica', percentual: 50, acertos: 3, total: 5, topicos: ['Frações equivalentes'], tempoSegundos: 900 },
+      { disciplina: 'historia', percentual: 90, acertos: 9, total: 10, topicos: ['Brasil Colônia'], tempoSegundos: 900 },
+    ],
+    progresso: { diasSeguidos: 3 },
+    nomesDisciplina: { matematica: 'Matemática', historia: 'História' },
+    anterior: {
+      missoes: [{ disciplina: 'matematica', dia: '2026-12-08' }],
+      sessoes: [{ disciplina: 'matematica', percentual: 50 }],
+    },
+  })
+  const texto = linhas.join('\n')
+  assert.ok(linhas.length <= 5, `resumo com ${linhas.length} linhas`)
+  assert.match(texto, /3 missões concluídas nesta semana/)
+  assert.match(texto, /Matemática \(Frações equivalentes\): 2/)
+  assert.match(texto, /acertos no quiz: 14 de 20/)
+  assert.match(texto, /Foi bem em História \(90%\)/)
+  assert.match(texto, /Precisa de atenção em Matemática \(45%/)
+  assert.match(texto, /Comparando com semana passada: 3 missões \(antes: 1\)/)
+})
+
+test('comparação sem dado anterior não é inventada; período anterior calculado certo', () => {
+  assert.deepEqual(periodoAnteriorDe({ tipo: 'semanal', inicio: '2026-12-14', fim: '2026-12-18' }),
+    { tipo: 'semanal', inicio: '2026-12-07', fim: '2026-12-11' })
+  assert.equal(periodoAnteriorDe({ tipo: 'diario', inicio: '2026-12-18', fim: '2026-12-18' }), null)
+  const linhas = montarResumo({
+    nome: 'Onze', periodo: { tipo: 'semanal' },
+    missoes: [{ disciplina: 'ciencias', dia: '2026-12-15' }],
+    sessoes: [{ disciplina: 'ciencias', percentual: 80 }],
+    progresso: null, nomesDisciplina: { ciencias: 'Ciências' },
+  })
+  assert.doesNotMatch(linhas.join('\n'), /Comparando/)
+})
