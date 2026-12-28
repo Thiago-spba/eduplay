@@ -24,18 +24,34 @@ import DescansoCrianca from "./components/DescansoCrianca";
 // ── Lazy — carregam só quando a rota é acessada ──
 // Login e Código importam o Firebase: fora do boot, a landing de visitante
 // deslogado não baixa nenhum chunk firebase-*.
-const LoginPage = lazy(() => import("./pages/LoginPage"));
-const CodigoPage = lazy(() => import("./pages/CodigoPage"));
-const HomePage = lazy(() => import("./pages/HomePage"));
-const SubjectPage = lazy(() => import("./pages/SubjectPage"));
-const AgentePage = lazy(() => import("./pages/AgentePage"));
-const PaisPage = lazy(() => import("./pages/PaisPage"));
-const AdminPage = lazy(() => import("./pages/AdminPage"));
-const TermosPage = lazy(() => import("./pages/TermosPage"));
-const PrivacidadePage = lazy(() => import("./pages/PrivacidadePage"));
-const ConquistasPage = lazy(() => import("./pages/ConquistasPage"));
-const MapaPage = lazy(() => import("./pages/MapaPage"));
-const DemoPage = lazy(() => import("./pages/DemoPage"));
+//
+// Uma nova tentativa antes de desistir: no aparelho do Thiago
+// (28/12/2026) "Sou estudante" caiu na tela de erro nas duas
+// tentativas, enquanto painel e demo abriam — falha passageira de
+// download do chunk (rede/SW trocando de versão) não pode derrubar a
+// tela inteira. Se a segunda tentativa também falhar, o erro sobe
+// para o ErrorBoundary, que limpa o estoque e recarrega.
+const lazyComRetry = (carregar) =>
+  lazy(async () => {
+    try {
+      return await carregar();
+    } catch (e) {
+      await new Promise((r) => setTimeout(r, 800));
+      return carregar();
+    }
+  });
+const LoginPage = lazyComRetry(() => import("./pages/LoginPage"));
+const CodigoPage = lazyComRetry(() => import("./pages/CodigoPage"));
+const HomePage = lazyComRetry(() => import("./pages/HomePage"));
+const SubjectPage = lazyComRetry(() => import("./pages/SubjectPage"));
+const AgentePage = lazyComRetry(() => import("./pages/AgentePage"));
+const PaisPage = lazyComRetry(() => import("./pages/PaisPage"));
+const AdminPage = lazyComRetry(() => import("./pages/AdminPage"));
+const TermosPage = lazyComRetry(() => import("./pages/TermosPage"));
+const PrivacidadePage = lazyComRetry(() => import("./pages/PrivacidadePage"));
+const ConquistasPage = lazyComRetry(() => import("./pages/ConquistasPage"));
+const MapaPage = lazyComRetry(() => import("./pages/MapaPage"));
+const DemoPage = lazyComRetry(() => import("./pages/DemoPage"));
 
 const ADMIN_EMAIL = "thiago.rpba@gmail.com";
 const ROTAS_PUBLICAS = ["/termos", "/privacidade"];
