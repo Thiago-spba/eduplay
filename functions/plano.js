@@ -45,9 +45,32 @@ function diasUteisTrial(inicio, agora) {
   return passados
 }
 
+// Início do cartão: para assinatura agendada (primeira cobrança só
+// quando o Pix acabar), é a data futura gravada pelo webhook.
+function inicioCartao(dados) {
+  return paraData(dados?.primeiraCobrancaCartaoEm) ||
+    paraData(dados?.assinaturaCartaoInicio)
+}
+
+// Cartão agendado: autorizado, mas a primeira cobrança ainda não
+// chegou. Quem libera o acesso até lá é o Pix já pago — nunca os
+// dois cobrando pelo mesmo período.
+function cartaoAgendado(dados, agora = new Date()) {
+  if (!dados || dados.assinaturaStatus !== 'agendada') return false
+  const inicio = inicioCartao(dados)
+  return !!inicio && inicio.getTime() > agora.getTime()
+}
+
 // Cartão ativo: só campos de plano da criança (IDs ficam fora dela).
-function cartaoAtivo(dados) {
-  return !!dados && dados.assinaturaAtiva === true && dados.assinaturaStatus === 'ativa'
+// Agendada cujo início já chegou conta como ativa mesmo antes de o
+// job diário trocar o status — sem buraco entre o fim do Pix e o
+// começo do cartão.
+function cartaoAtivo(dados, agora = new Date()) {
+  if (!dados) return false
+  if (dados.assinaturaAtiva === true && dados.assinaturaStatus === 'ativa') return true
+  if (dados.assinaturaStatus !== 'agendada') return false
+  const inicio = inicioCartao(dados)
+  return !!inicio && inicio.getTime() <= agora.getTime()
 }
 
 // Cancelamento do cartão NÃO bloqueia na hora: o acesso continua até
@@ -61,18 +84,27 @@ function cartaoCanceladoComAcesso(dados, agora = new Date()) {
   return !!ate && agora.getTime() < ate.getTime()
 }
 
-// Pix pago e dentro do período comprado: mensal = 30 dias, anual =
-// 365 dias (pixDuracaoDias/pixExpiraEm gravados pelo webhook conforme
-// o valor pago; registros antigos sem esses campos = 30 dias).
+// Expiração real do Pix. pixExpiraEm manda (renovação antecipada
+// empilha: expiração nova = expiração anterior + período comprado);
+// registros antigos sem esse campo derivam do início + duração.
+function expiracaoPix(dados) {
+  if (!dados) return null
+  const expira = paraData(dados.pixExpiraEm)
+  if (expira) return expira
+  const inicio = paraData(dados.assinaturaInicio)
+  if (!inicio) return null
+  const dias = Number(dados.pixDuracaoDias) > 0
+    ? Number(dados.pixDuracaoDias) : 30
+  return new Date(inicio.getTime() + dias * 24 * 60 * 60 * 1000)
+}
+
 function pixValido(dados, agora = new Date()) {
   if (!dados || dados.plano !== 'pix' || dados.pixStatus !== 'pago') return false
   const inicio = paraData(dados.assinaturaInicio)
   if (!inicio) return false
-  const expira = paraData(dados.pixExpiraEm)
-  if (expira) return agora.getTime() >= inicio.getTime() && agora.getTime() < expira.getTime()
-  const dias = dados.pixDuracaoDias === 365 ? 365 : 30
-  const diffMs = agora.getTime() - inicio.getTime()
-  return diffMs >= 0 && diffMs < dias * 24 * 60 * 60 * 1000
+  const expira = expiracaoPix(dados)
+  return !!expira &&
+    agora.getTime() >= inicio.getTime() && agora.getTime() < expira.getTime()
 }
 
 // Trial é do RESPONSÁVEL, não da criança: criar uma criança nova não
@@ -83,14 +115,18 @@ function planoValido(dados, agora = new Date(), opcoes = {}) {
   if (!dados || typeof dados !== 'object') return false
 
   // 1. Cartão: assinatura recorrente autorizada no Mercado Pago.
-  if (cartaoAtivo(dados)) return true
+  if (cartaoAtivo(dados, agora)) return true
   // 1b. Cartão cancelado/pausado, mas dentro do período já pago.
   if (cartaoCanceladoComAcesso(dados, agora)) return true
 
-  // 2. Pix: pago e dentro dos 30 dias a partir da confirmação.
+  // 2. Pix: pago e dentro do período comprado (com empilhamento).
   if (pixValido(dados, agora)) return true
   // Pix marcado como pago mas vencido não volta a valer pelo trial.
   if (dados.plano === 'pix' && dados.pixStatus === 'pago') return false
+
+  // Cartão agendado ainda não libera sozinho (e não ressuscita trial):
+  // até a primeira cobrança, quem vale é o Pix conferido acima.
+  if (dados.assinaturaStatus === 'agendada') return false
 
   // Plano marcado como expirado nunca volta a valer pelo trial.
   if (dados.plano === 'expirado' || dados.plano === 'pix_expirado') return false
@@ -110,4 +146,4 @@ function planoValido(dados, agora = new Date(), opcoes = {}) {
   return diasUteisTrial(trialInicio, agora) < 5
 }
 
-module.exports = { planoValido, diasUteisTrial, cartaoAtivo, cartaoCanceladoComAcesso, pixValido }
+module.exports = { planoValido, diasUteisTrial, paraData, inicioCartao, cartaoAtivo, cartaoAgendado, cartaoCanceladoComAcesso, expiracaoPix, pixValido }

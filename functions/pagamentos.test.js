@@ -302,3 +302,135 @@ test('cancelar sem next_payment_date projeta o ciclo a partir do início', () =>
   assert.ok(d.camposCrianca.acessoAte.getTime() > AGORA.getTime())
   assert.ok(d.camposCrianca.acessoAte.getTime() < AGORA.getTime() + 31 * 24 * 60 * 60 * 1000)
 })
+
+const { primeiraCobrancaCartao } = require('./pagamentos')
+const DIA_MS = 24 * 60 * 60 * 1000
+const pixVigente = (diasRestantes, extra = {}) => ({
+  plano: 'pix', pixStatus: 'pago', assinaturaAtiva: true,
+  assinaturaInicio: ts(new Date(AGORA.getTime() - (30 - diasRestantes) * DIA_MS)),
+  pixDuracaoDias: 30,
+  pixExpiraEm: ts(new Date(AGORA.getTime() + diasRestantes * DIA_MS)),
+  ...extra,
+})
+
+test('renovação Pix antecipada empilha: faltam 5 + compra 30 = 35 dias', () => {
+  const d = decidirPagamento({
+    pagamento: { ...pixAprovado, id: 222 }, dadosCrianca: pixVigente(5),
+    idAtualPix: 111, vinculado: true, statusProcessado: null, agora: AGORA,
+  })
+  assert.equal(d.acao, 'ativar_pix')
+  assert.equal(d.camposCrianca.pixDiasRestantes, 35)
+  assert.equal(d.camposCrianca.pixExpiraEm.getTime(), AGORA.getTime() + 35 * DIA_MS)
+  assert.equal(d.camposCrianca.pixExpiraAntesUltimoPagamento.getTime(),
+    AGORA.getTime() + 5 * DIA_MS)
+  // Replay do mesmo pagamento não empilha de novo.
+  const replay = decidirPagamento({
+    pagamento: { ...pixAprovado, id: 222 }, dadosCrianca: pixVigente(35),
+    idAtualPix: 222, vinculado: true, statusProcessado: 'approved', agora: AGORA,
+  })
+  assert.equal(replay.acao, 'ignorar')
+  assert.equal(replay.camposCrianca, undefined)
+})
+
+test('renovação Pix anual empilha 365; Pix vencido recomeça de agora', () => {
+  const anual = decidirPagamento({
+    pagamento: { ...pixAprovado, id: 223, transaction_amount: 180 },
+    dadosCrianca: pixVigente(5), idAtualPix: 111,
+    vinculado: true, statusProcessado: null, agora: AGORA,
+  })
+  assert.equal(anual.camposCrianca.pixDiasRestantes, 370)
+  assert.equal(anual.camposCrianca.pixExpiraEm.getTime(), AGORA.getTime() + 370 * DIA_MS)
+
+  const vencido = decidirPagamento({
+    pagamento: { ...pixAprovado, id: 224 },
+    dadosCrianca: pixVigente(-2), idAtualPix: 111,
+    vinculado: true, statusProcessado: null, agora: AGORA,
+  })
+  assert.equal(vencido.camposCrianca.pixDiasRestantes, 30)
+  assert.equal(vencido.camposCrianca.assinaturaInicio.getTime(), AGORA.getTime())
+})
+
+test('Pix empilha mesmo com cartão ativo coexistindo, sem derrubar o cartão', () => {
+  const d = decidirPagamento({
+    pagamento: { ...pixAprovado, id: 225 },
+    dadosCrianca: pixVigente(5, { assinaturaStatus: 'ativa' }),
+    idAtualPix: 111, vinculado: true, statusProcessado: null, agora: AGORA,
+  })
+  assert.equal(d.camposCrianca.pixDiasRestantes, 35)
+  assert.equal(d.camposCrianca.assinaturaStatus, undefined)
+})
+
+test('reembolso da renovação empilhada restaura só o período anterior', () => {
+  const dados = pixVigente(35, {
+    pixExpiraAntesUltimoPagamento: ts(new Date(AGORA.getTime() + 5 * DIA_MS)),
+  })
+  const d = decidirPagamento({
+    pagamento: { ...pixAprovado, id: 222, status: 'refunded' },
+    dadosCrianca: dados, idAtualPix: 222,
+    vinculado: true, statusProcessado: 'approved', agora: AGORA,
+  })
+  assert.equal(d.camposCrianca.pixStatus, 'pago')
+  assert.equal(d.camposCrianca.pixDiasRestantes, 5)
+  assert.equal(d.camposCrianca.pixExpiraEm.getTime(), AGORA.getTime() + 5 * DIA_MS)
+})
+
+test('primeira cobrança do cartão é o fim do Pix vigente da família', () => {
+  const inicio = primeiraCobrancaCartao({
+    criancas: [pixVigente(5), pixVigente(7), { status: 'inativo', ...pixVigente(20) }],
+    agora: AGORA,
+  })
+  assert.equal(inicio.getTime(), AGORA.getTime() + 7 * DIA_MS)
+  assert.equal(primeiraCobrancaCartao({ criancas: [{}], agora: AGORA }), null)
+})
+
+test('preapproval com start_date futura fica agendado até o Pix acabar', () => {
+  const inicio = new Date(AGORA.getTime() + 5 * DIA_MS)
+  const d = decidirPreapproval({
+    assinatura: {
+      ...preapprovalOk,
+      auto_recurring: {
+        frequency: 1, frequency_type: 'months',
+        transaction_amount: 20, currency_id: 'BRL',
+        start_date: inicio.toISOString(),
+      },
+    },
+    dadosCrianca: pixVigente(5), idAtualPreapproval: null,
+    vinculado: true, statusProcessado: null,
+    primeiraCobrancaEsperada: inicio, agora: AGORA,
+  })
+  assert.equal(d.acao, 'agendar_cartao')
+  assert.equal(d.camposCrianca.assinaturaStatus, 'agendada')
+  assert.equal(d.camposCrianca.plano, 'pix')
+  assert.equal(d.camposCrianca.primeiraCobrancaCartaoEm.getTime(), inicio.getTime())
+  assert.equal(d.camposCrianca.assinaturaInicio, undefined)
+})
+
+test('preapproval legado sem start_date durante o Pix não concede período extra', () => {
+  const d = decidirPreapproval({
+    assinatura: preapprovalOk, dadosCrianca: pixVigente(5),
+    idAtualPreapproval: null, vinculado: true,
+    statusProcessado: null, agora: AGORA,
+  })
+  assert.equal(d.acao, 'agendar_cartao')
+  assert.equal(d.camposCrianca.primeiraCobrancaCartaoEm.getTime(),
+    AGORA.getTime() + 5 * DIA_MS)
+})
+
+test('cancelar cartão agendado antes do início mantém só o Pix', () => {
+  const inicio = new Date(AGORA.getTime() + 5 * DIA_MS)
+  const dados = pixVigente(5, {
+    assinaturaStatus: 'agendada',
+    assinaturaCartaoInicio: ts(inicio),
+    primeiraCobrancaCartaoEm: ts(inicio),
+  })
+  const d = decidirPreapproval({
+    assinatura: { id: 'pre-1', status: 'cancelled', next_payment_date: inicio.toISOString() },
+    dadosCrianca: dados, idAtualPreapproval: 'pre-1',
+    vinculado: true, statusProcessado: 'authorized', agora: AGORA,
+  })
+  assert.equal(d.motivo, 'preapproval_cancelled_antes_do_inicio')
+  assert.equal(d.camposCrianca.acessoAte.getTime(), inicio.getTime())
+  assert.equal(d.camposCrianca.assinaturaAtiva, true)
+  assert.equal(d.camposCrianca.plano, 'pix')
+  assert.equal(d.camposCrianca.primeiraCobrancaCartaoEm, null)
+})

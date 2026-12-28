@@ -185,3 +185,90 @@ test('ferias escolares: nenhum push de cobranca', () => {
   assert.equal(decidirPush({ diaSemana: 5, frequencias: { semanal: true }, hojeISO: '2027-01-01', ferias: true }), null)
   assert.ok(decidirPush({ diaSemana: 5, frequencias: { semanal: true }, hojeISO: '2027-02-12', ferias: false }))
 })
+
+const {
+  decidirAvisoRenovacaoPix, montarMensagemRenovacaoPix,
+  montarApresentacaoPush,
+} = require('./push')
+const AGORA_RENOVACAO = new Date('2026-12-28T19:00:00-03:00')
+const DIA_RENOVACAO = 24 * 60 * 60 * 1000
+const criancaPix = (dias, extra = {}) => ({
+  nome: 'Onze Silva', status: 'ativo', plano: 'pix', pixStatus: 'pago',
+  assinaturaAtiva: true,
+  assinaturaInicio: { toDate: () => new Date(AGORA_RENOVACAO.getTime() - (30 - dias) * DIA_RENOVACAO) },
+  pixExpiraEm: { toDate: () => new Date(AGORA_RENOVACAO.getTime() + dias * DIA_RENOVACAO) },
+  ...extra,
+})
+
+test('renovação Pix: janela de 7 dias, fora dela não avisa', () => {
+  for (const dias of [1, 5, 7]) {
+    const d = decidirAvisoRenovacaoPix({ criancas: [criancaPix(dias)], agora: AGORA_RENOVACAO })
+    assert.equal(d.diasRestantes, dias)
+    assert.equal(d.nome, 'Onze')
+  }
+  assert.equal(decidirAvisoRenovacaoPix({ criancas: [criancaPix(8)], agora: AGORA_RENOVACAO }), null)
+  assert.equal(decidirAvisoRenovacaoPix({ criancas: [criancaPix(0)], agora: AGORA_RENOVACAO }), null)
+})
+
+test('renovação Pix: cartão ativo ou agendado não recebe; dedupe por ciclo', () => {
+  assert.equal(decidirAvisoRenovacaoPix({
+    criancas: [criancaPix(5, { assinaturaStatus: 'ativa' })], agora: AGORA_RENOVACAO,
+  }), null)
+  assert.equal(decidirAvisoRenovacaoPix({
+    criancas: [criancaPix(5, {
+      assinaturaStatus: 'agendada',
+      primeiraCobrancaCartaoEm: { toDate: () => new Date(AGORA_RENOVACAO.getTime() + 5 * DIA_RENOVACAO) },
+    })],
+    agora: AGORA_RENOVACAO,
+  }), null)
+  const primeira = decidirAvisoRenovacaoPix({ criancas: [criancaPix(5)], agora: AGORA_RENOVACAO })
+  assert.equal(decidirAvisoRenovacaoPix({
+    criancas: [criancaPix(5)], agora: AGORA_RENOVACAO,
+    ultimoAvisoChave: primeira.chave,
+  }), null)
+  // Novo ciclo (expiração empilhada) gera chave nova.
+  const novoCiclo = decidirAvisoRenovacaoPix({
+    criancas: [criancaPix(35)], agora: AGORA_RENOVACAO,
+    ultimoAvisoChave: primeira.chave,
+  })
+  assert.equal(novoCiclo, null) // fora da janela; só avisa na última semana dele
+})
+
+test('renovação Pix: família com vários filhos usa texto neutro, sem nome errado', () => {
+  const d = decidirAvisoRenovacaoPix({
+    criancas: [criancaPix(5), criancaPix(5, { nome: 'Outra Crianca' })],
+    agora: AGORA_RENOVACAO,
+  })
+  assert.equal(d.nome, null)
+  const msg = montarMensagemRenovacaoPix({ nome: d.nome, diasRestantes: d.diasRestantes })
+  assert.doesNotMatch(msg.title + msg.body, /Onze|Outra/)
+})
+
+test('renovação Pix: texto humanizado exato, singular e plural, sem promessa', () => {
+  assert.deepEqual(montarMensagemRenovacaoPix({ nome: 'Onze', diasRestantes: 7 }), {
+    title: 'Não deixe o ritmo de Onze parar 🌱',
+    body: 'Você acompanhou cada avanço dele. Faltam 7 dias para o Pix terminar: ative no cartão e ele continua sem interrupção, sem cobrança duplicada e sem fidelidade.',
+  })
+  assert.match(montarMensagemRenovacaoPix({ nome: 'Onze', diasRestantes: 1 }).body,
+    /Falta 1 dia para o Pix terminar/)
+  const texto = JSON.stringify(montarMensagemRenovacaoPix({ nome: 'Onze', diasRestantes: 3 }))
+  assert.doesNotMatch(texto, /garant|vai aprender|resultado|aprovad|nota (boa|alta)/i)
+})
+
+test('renovação Pix: clique vai para Assinar no cartão, ação nomeada, 16h diário', () => {
+  const visual = montarApresentacaoPush('renovacao-pix')
+  assert.equal(visual.url, '/pais?secao=assinar&metodo=cartao')
+  assert.equal(visual.acaoTitulo, 'Quero manter no ritmo')
+  assert.equal(HORARIOS_PUSH['renovacao-pix'], '0 16 * * *')
+})
+
+test('nome do push é dinâmico: vem do cadastro da criança', () => {
+  const d = decidirAvisoRenovacaoPix({
+    criancas: [criancaPix(7, { nome: 'Maria Clara Souza' })],
+    agora: AGORA_RENOVACAO,
+  });
+  assert.equal(d.nome, 'Maria');
+  const msg = montarMensagemRenovacaoPix({ nome: d.nome, diasRestantes: d.diasRestantes });
+  assert.equal(msg.title, 'Não deixe o ritmo de Maria parar 🌱');
+  assert.doesNotMatch(msg.title + msg.body, /Onze/);
+});

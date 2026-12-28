@@ -23,7 +23,10 @@
 // card do resumo (Android/Chrome expandido; iPhone ignora), vibração
 // padrão e clique direto na seção certa do painel do responsável.
 
+const { cartaoAtivo, cartaoAgendado, pixValido, expiracaoPix } = require('./plano')
+
 const TIPOS_PUSH = ['lembrete-quarta', 'resumo-sexta']
+const TIPO_PUSH_RENOVACAO_PIX = 'renovacao-pix'
 
 /**
  * Decide se hoje é dia de push para este responsável.
@@ -207,6 +210,17 @@ function montarMensagemRepeticao({ tipo, etapa, nome, missoesSemana, responsavel
  */
 const SITE = 'https://eduplay.olloapp.com.br'
 function montarApresentacaoPush(tipo) {
+  if (tipo === TIPO_PUSH_RENOVACAO_PIX) {
+    return {
+      url: '/pais?secao=assinar&metodo=cartao',
+      link: `${SITE}/pais?secao=assinar&metodo=cartao`,
+      icon: `${SITE}/icons/icon-512.png`,
+      badge: `${SITE}/icons/badge-96.png`,
+      image: `${SITE}/cards/pai-resumo.jpg`,
+      tag: 'eduplay-renovacao-pix',
+      acaoTitulo: 'Quero manter no ritmo',
+    }
+  }
   const secao = tipo === 'resumo-sexta' ? 'relatorio' : 'visao'
   return {
     url: `/pais?secao=${secao}`,
@@ -229,7 +243,7 @@ function tokenMorto(codigoErro) {
 
 // Horários de envio (America/Sao_Paulo). Sexta 16h é só do push: o
 // resumo semanal escrito no painel continua sendo gerado às 20h.
-const HORARIOS_PUSH = { 'lembrete-quarta': '0 20 * * 3', 'resumo-sexta': '0 16 * * 5' }
+const HORARIOS_PUSH = { 'lembrete-quarta': '0 20 * * 3', 'resumo-sexta': '0 16 * * 5', 'renovacao-pix': '0 16 * * *' }
 
 
 
@@ -255,4 +269,54 @@ function validarPedidoAdiar({ token, tipo } = {}) {
   return { token, tipo }
 }
 
-module.exports = { TIPOS_PUSH, HORARIOS_PUSH, ADIAR_PUSH_HORAS, BANCO_PUSH, escolherVariacao, montarMensagemRepeticao, ajustarForaDoSono, validarPedidoAdiar, decidirPush, montarMensagemPush, montarApresentacaoPush, tokenMorto }
+
+// ── Aviso transacional de renovação do Pix (última semana) ────────
+// Um único push por ciclo de vencimento, quando faltam 7 dias ou
+// menos, só para Pix válido sem cartão ativo/agendado. Não depende
+// dos resumos (é aviso de vencimento), mas continua atrás de
+// config/push {ativado:true} + token/consentimento no index.js.
+// Texto humanizado pedido pelo Thiago em 28/12/2026 às 19:18,
+// aguardando a aprovação da prévia antes da produção.
+function decidirAvisoRenovacaoPix({ criancas = [], agora = new Date(), ultimoAvisoChave = null } = {}) {
+  const ativas = (Array.isArray(criancas) ? criancas : [])
+    .filter(c => c && c.status !== 'inativo')
+  if (!ativas.length) return null
+  // Família com cartão ativo/agendado em qualquer filho não recebe:
+  // o plano é da família e a continuidade já está resolvida.
+  if (ativas.some(c => cartaoAtivo(c, agora) || cartaoAgendado(c, agora))) return null
+  const elegiveis = ativas
+    .filter(c => pixValido(c, agora))
+    .map(c => ({ crianca: c, expiraEm: expiracaoPix(c) }))
+    .filter(x => x.expiraEm)
+    .sort((a, b) => a.expiraEm.getTime() - b.expiraEm.getTime())
+  if (!elegiveis.length) return null
+  const { crianca, expiraEm } = elegiveis[0]
+  const diasRestantes = Math.ceil(
+    (expiraEm.getTime() - agora.getTime()) / (24 * 60 * 60 * 1000))
+  if (diasRestantes < 1 || diasRestantes > 7) return null
+  const chave = `renovacao-pix-${expiraEm.toISOString()}`
+  if (ultimoAvisoChave === chave) return null
+  // Nome só quando é inequívoco (um filho ativo). Família com vários
+  // filhos recebe texto neutro, nunca o nome errado.
+  const nome = ativas.length === 1
+    ? String(crianca.nome || '').trim().split(/\s+/)[0] || null
+    : null
+  return { tipo: TIPO_PUSH_RENOVACAO_PIX, chave, diasRestantes, expiraEm, nome }
+}
+
+function montarMensagemRenovacaoPix({ nome = null, diasRestantes } = {}) {
+  const dias = Math.max(1, Math.trunc(Number(diasRestantes)) || 1)
+  const prazo = dias === 1 ? 'Falta 1 dia' : `Faltam ${dias} dias`
+  if (nome) {
+    return {
+      title: `Não deixe o ritmo de ${nome} parar 🌱`,
+      body: `Você acompanhou cada avanço dele. ${prazo} para o Pix terminar: ative no cartão e ele continua sem interrupção, sem cobrança duplicada e sem fidelidade.`,
+    }
+  }
+  return {
+    title: 'Não deixe o ritmo de estudo parar 🌱',
+    body: `Você acompanhou cada avanço. ${prazo} para o Pix terminar: ative no cartão e as missões continuam sem interrupção, sem cobrança duplicada e sem fidelidade.`,
+  }
+}
+
+module.exports = { TIPOS_PUSH, TIPO_PUSH_RENOVACAO_PIX, decidirAvisoRenovacaoPix, montarMensagemRenovacaoPix, HORARIOS_PUSH, ADIAR_PUSH_HORAS, BANCO_PUSH, escolherVariacao, montarMensagemRepeticao, ajustarForaDoSono, validarPedidoAdiar, decidirPush, montarMensagemPush, montarApresentacaoPush, tokenMorto }

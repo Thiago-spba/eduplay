@@ -274,8 +274,9 @@ Thiago Fernando, respons&#225;vel pelo EduPlay (eduplay.olloapp.com.br)
               </strong>{" "}
               &#8212; s&#243; se voc&#234; ativar os avisos no painel. &#201;
               um c&#243;digo gerado pelo navegador para entregar a
-              notifica&#231;&#227;o naquele aparelho (quarta e sexta,
-              &#224;s 20h, junto do resumo). N&#227;o revela sua
+              notifica&#231;&#227;o naquele aparelho (resumos na quarta
+              &#224;s 20h e na sexta &#224;s 16h e, se o plano for Pix, um
+              aviso na &#250;ltima semana antes do vencimento). N&#227;o revela sua
               localiza&#231;&#227;o nem seus contatos. Voc&#234; pode
               desativar a qualquer momento em Painel &#8594; Config
               &#8594; Avisos no celular; c&#243;digos que param de

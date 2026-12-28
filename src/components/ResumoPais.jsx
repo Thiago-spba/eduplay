@@ -310,9 +310,9 @@ export function AvisosPush({ c, uid }) {
     preparando: "Os avisos no celular estão sendo preparados e ainda não estão ativos. Os resumos continuam chegando aqui no painel.",
     "nao-suportado": "Neste navegador os avisos não funcionam — navegador dentro de outro aplicativo costuma bloquear. Abra o EduPlay no Chrome (Android) ou instale na tela inicial (iPhone) para receber. Os resumos continuam aqui no painel.",
     bloqueado: "Os avisos estão bloqueados nas configurações do navegador deste aparelho. Para receber, libere as notificações do EduPlay nas configurações do site e volte aqui.",
-    desativado: "Receba um aviso na quarta às 20h e outro na sexta às 16h. Se não puder ver na hora, toque em \u201cReceber depois\u201d e ele volta em 2 horas. Sem propaganda.",
+    desativado: "Receba um aviso na quarta às 20h e outro na sexta às 16h. Se o plano for Pix, também avisamos uma vez na última semana antes de vencer, para não interromper as missões. Sem propaganda.",
     ativando: "Ativando... confirme a permissão que o aparelho pedir.",
-    ativado: "✅ Avisos ativados neste aparelho: quarta às 20h e sexta às 16h. Para parar, toque em desativar ou desligue os resumos acima.",
+    ativado: "✅ Avisos ativados neste aparelho: quarta às 20h e sexta às 16h, além de um aviso na última semana do Pix, se o plano for Pix. Desligar os resumos para os avisos de resumo; para parar todos, toque em desativar.",
   }[estado];
 
   return (

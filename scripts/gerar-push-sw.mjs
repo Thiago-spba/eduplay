@@ -56,7 +56,11 @@ messaging.onBackgroundMessage((payload) => {
     lang: "pt-BR",
     dir: "ltr",
     vibrate: [120, 60, 120],
-    actions: [{ action: "abrir", title: "Ver no EduPlay" }, { action: "adiar", title: "Receber depois" }],
+    // Aviso de renovação do Pix: ação direta, sem "receber depois"
+    // (é um aviso único por ciclo). Resumos mantêm as duas ações.
+    actions: dados.acaoTitulo
+      ? [{ action: "abrir", title: dados.acaoTitulo }]
+      : [{ action: "abrir", title: "Ver no EduPlay" }, { action: "adiar", title: "Receber depois" }],
     data: { url: dados.url || "/pais?secao=visao", tipo: dados.tipo || "" },
   });
 });

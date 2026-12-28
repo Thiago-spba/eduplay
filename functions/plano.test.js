@@ -83,3 +83,30 @@ test('cartão cancelado vale até o fim do período pago, depois bloqueia', () =
   // Sem acessoAte (cancelamento antigo), bloqueia como antes.
   assert.equal(planoValido({ ...dados, acessoAte: undefined }, SEG), false)
 })
+
+test('cartão agendado: Pix vale até a primeira cobrança; depois o cartão assume', () => {
+  const inicio = dias(SEG, 5)
+  const dados = {
+    plano: 'pix', pixStatus: 'pago', assinaturaAtiva: true,
+    assinaturaInicio: ts(dias(SEG, -25)), pixExpiraEm: ts(inicio),
+    assinaturaStatus: 'agendada', primeiraCobrancaCartaoEm: ts(inicio),
+  }
+  assert.equal(planoValido(dados, SEG), true)
+  assert.equal(planoValido(dados, dias(SEG, 4)), true)
+  // No instante da virada, sem buraco.
+  assert.equal(planoValido({ ...dados, assinaturaAtiva: false }, inicio), true)
+  assert.equal(planoValido({ ...dados, assinaturaAtiva: false }, dias(SEG, 6)), true)
+  // Agendado sem Pix não libera antes da cobrança nem ressuscita trial.
+  const semPix = { ...dados, plano: 'assinatura_agendada', pixStatus: undefined, trialInicio: ts(SEG) }
+  assert.equal(planoValido(semPix, SEG), false)
+})
+
+test('pix empilhado vale até a expiração gravada, além de 30 dias do início', () => {
+  const dados = {
+    plano: 'pix', pixStatus: 'pago', assinaturaAtiva: true,
+    assinaturaInicio: ts(dias(SEG, -25)), pixDuracaoDias: 60,
+    pixExpiraEm: ts(dias(SEG, 35)),
+  }
+  assert.equal(planoValido(dados, dias(SEG, 34)), true)
+  assert.equal(planoValido(dados, dias(SEG, 36)), false)
+})
