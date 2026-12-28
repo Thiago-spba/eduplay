@@ -254,18 +254,26 @@ export default function TermosPage() {
               renovada automaticamente
             </strong>{" "}
             ao fim de cada per&#237;odo (mensal ou anual); no Pix, cada
-            pagamento libera o per&#237;odo contratado (30 dias no mensal,
-            365 dias no anual), sem renova&#231;&#227;o autom&#225;tica.
+            pagamento soma o per&#237;odo contratado (30 dias no mensal,
+            365 dias no anual) ao tempo ainda restante, sem renova&#231;&#227;o
+            autom&#225;tica. Se a assinatura no cart&#227;o for ativada
+            durante um per&#237;odo j&#225; pago no Pix, a primeira
+            cobran&#231;a no cart&#227;o &#233; agendada para o fim desse
+            per&#237;odo, sem cobran&#231;a duplicada pelo mesmo tempo.
             O cancelamento pode ser feito quando o respons&#225;vel
             legal quiser, pelo Mercado Pago ou pelo e-mail
             contato@olloapp.com.br, sem fidelidade e sem multa. Ao
             cancelar a assinatura paga no cart&#227;o, nenhuma nova cobran&#231;a &#233;
             feita e o acesso continua ativo at&#233; o fim do per&#237;odo
             j&#225; pago; encerrado esse per&#237;odo, o acesso &#233;
-            bloqueado at&#233; nova contrata&#231;&#227;o. No Pix, como
+            bloqueado at&#233; nova contrata&#231;&#227;o. Cancelar uma
+            assinatura no cart&#227;o ainda agendada, antes da primeira
+            cobran&#231;a, n&#227;o gera cobran&#231;a nem per&#237;odo
+            extra: vale apenas o tempo j&#225; pago no Pix. No Pix, como
             n&#227;o h&#225; renova&#231;&#227;o autom&#225;tica, basta
             n&#227;o pagar novamente: o acesso vale at&#233; o fim do
-            per&#237;odo pago e depois &#233; bloqueado. Pagamentos s&#227;o
+            per&#237;odo pago (incluindo dias somados em renova&#231;&#245;es
+            antecipadas) e depois &#233; bloqueado. Pagamentos s&#227;o
             processados pelo{" "}
             <strong style={{ color: cor.titulo }}>Mercado Pago</strong>, sujeito
             aos seus pr&#243;prios termos de servi&#231;o.

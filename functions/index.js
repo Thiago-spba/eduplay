@@ -4,10 +4,10 @@ const { defineSecret } = require('firebase-functions/params')
 const Anthropic = require('@anthropic-ai/sdk')
 const admin = require('firebase-admin')
 const crypto = require('crypto')
-const { planoValido, cartaoAtivo, cartaoCanceladoComAcesso, pixValido, diasUteisTrial } = require('./plano')
+const { planoValido, cartaoAtivo, cartaoAgendado, cartaoCanceladoComAcesso, pixValido, expiracaoPix, diasUteisTrial } = require('./plano')
 const {
   validarAssinaturaWebhookMP, decidirPagamento, decidirPreapproval,
-  refMascarada, hashCodigo, precoFamilia,
+  refMascarada, hashCodigo, precoFamilia, primeiraCobrancaCartao,
 } = require('./pagamentos')
 const { normQuiz, validarQuiz, problemaDoExtra, problemaQualidadeQuiz, revisarMissaoIA } = require('./validador')
 const { ordenarVideosPorSerie } = require('./videos')
@@ -19,7 +19,7 @@ const { exigirAppCheck } = require('./appcheck')
 const { estadoDescanso, ehFeriadoNacionalISO, ehSextaSP, hojeISO_SP, segundaDaSemanaISO, proximaSegundaISO, bimestreEfetivo, ehFeriasEscolaresISO, continuarNasFerias, serieEfetiva, anoLetivoAtual } = require('./calendario')
 const { escolherPontoFraco, temaRevisao, relatorioDiagnostico } = require('./pontosFracos')
 const { periodosDosResumos, periodoAnteriorDe, montarResumo, normalizarFrequencias } = require('./resumo')
-const { decidirPush, montarMensagemPush, montarMensagemRepeticao, ajustarForaDoSono, montarApresentacaoPush, tokenMorto, HORARIOS_PUSH, ADIAR_PUSH_HORAS, validarPedidoAdiar } = require('./push')
+const { decidirPush, montarMensagemPush, montarMensagemRepeticao, decidirAvisoRenovacaoPix, montarMensagemRenovacaoPix, ajustarForaDoSono, montarApresentacaoPush, tokenMorto, HORARIOS_PUSH, ADIAR_PUSH_HORAS, validarPedidoAdiar } = require('./push')
 const { montarGabarito } = require('./diagnostico')
 const {
   MAX_TOKENS_MENSAGEM_PAIS, MAX_TOKENS_ORIENTACAO_PAIS,
@@ -1936,6 +1936,112 @@ exports.enviarPushSexta = onSchedule(
   async () => processarPushPais()
 )
 
+// Aviso transacional de renovação do Pix: todo dia às 16h (SP), um
+// único push por ciclo de vencimento quando faltam 7 dias ou menos.
+// Não depende dos resumos ligados/desligados, mas respeita a mesma
+// trava config/push {ativado:true} e só vai para quem ativou os
+// avisos (token guardado). Dedupe persistente por responsável/ciclo:
+// a chave só é marcada como enviada depois de sucesso no FCM; se a
+// configuração estiver desligada e ligar ainda dentro da semana, o
+// aviso sai uma vez. Texto aguardando aprovação da prévia do Thiago
+// antes da produção (28/12/2026) — envio real segue travado.
+async function processarAvisoRenovacaoPix(agora = new Date()) {
+  const cfgSnap = await db.collection('config').doc('push').get()
+  if (!cfgSnap.exists || cfgSnap.data().ativado !== true) {
+    console.log('[push-renovacao] desativado (config/push sem ativado:true); nada enviado')
+    return { enviados: 0, desativado: true }
+  }
+  const respSnap = await db.collection('responsaveis').get()
+  let enviados = 0
+  for (const respDoc of respSnap.docs) {
+    try {
+      const resp = respDoc.data()
+      if (resp.status === 'inativo') continue
+      const tokens = Array.isArray(resp.pushTokens)
+        ? resp.pushTokens.filter(t => typeof t === 'string' && t.length >= 20)
+        : []
+      if (!tokens.length) continue
+      const criancasSnap = await db.collection('criancas')
+        .where('parentId', '==', respDoc.id).get()
+      const criancas = criancasSnap.docs.map(d => d.data())
+      const decisao = decidirAvisoRenovacaoPix({
+        criancas, agora,
+        ultimoAvisoChave: resp.ultimoAvisoRenovacaoPixChave,
+      })
+      if (!decisao) continue
+      // Reserva do ciclo para duas execuções simultâneas não
+      // duplicarem. Reserva velha (>15 min, execução que morreu)
+      // pode ser retomada; sucesso marca a chave definitiva.
+      const reservou = await db.runTransaction(async (tx) => {
+        const atualSnap = await tx.get(respDoc.ref)
+        const atual = atualSnap.exists ? atualSnap.data() : {}
+        if (atual.ultimoAvisoRenovacaoPixChave === decisao.chave) return false
+        const claim = atual.avisoRenovacaoPixClaim
+        const claimEm = claim?.em?.toMillis ? claim.em.toMillis() : 0
+        if (claim?.chave === decisao.chave &&
+            agora.getTime() - claimEm < 15 * 60 * 1000) return false
+        tx.set(respDoc.ref, {
+          avisoRenovacaoPixClaim: {
+            chave: decisao.chave,
+            em: admin.firestore.Timestamp.fromDate(agora),
+          },
+        }, { merge: true })
+        return true
+      })
+      if (!reservou) continue
+      const msg = montarMensagemRenovacaoPix({
+        nome: decisao.nome, diasRestantes: decisao.diasRestantes,
+      })
+      const visual = montarApresentacaoPush(decisao.tipo)
+      let resultado
+      try {
+        resultado = await admin.messaging().sendEachForMulticast({
+          tokens,
+          data: {
+            title: msg.title, body: msg.body, tipo: decisao.tipo,
+            url: visual.url, icon: visual.icon, badge: visual.badge,
+            image: visual.image, tag: visual.tag,
+            acaoTitulo: visual.acaoTitulo,
+          },
+          webpush: {
+            headers: { Urgency: 'normal', TTL: '86400' },
+            fcmOptions: { link: visual.link },
+          },
+        })
+      } catch (err) {
+        await respDoc.ref.set({
+          avisoRenovacaoPixClaim: admin.firestore.FieldValue.delete(),
+        }, { merge: true }).catch(() => {})
+        throw err
+      }
+      const vivos = tokens.filter((_, i) =>
+        resultado.responses[i].success || !tokenMorto(resultado.responses[i].error?.code))
+      const atualizacao = {
+        avisoRenovacaoPixClaim: admin.firestore.FieldValue.delete(),
+      }
+      if (vivos.length !== tokens.length) atualizacao.pushTokens = vivos
+      // Só marca o ciclo como avisado após sucesso real de entrega
+      // ao FCM em pelo menos um aparelho.
+      if (resultado.successCount > 0) {
+        atualizacao.ultimoAvisoRenovacaoPixChave = decisao.chave
+        atualizacao.ultimoAvisoRenovacaoPixEm =
+          admin.firestore.FieldValue.serverTimestamp()
+        enviados += resultado.successCount
+      }
+      await respDoc.ref.set(atualizacao, { merge: true })
+    } catch (err) {
+      console.error('[push-renovacao] erro', refMascarada(respDoc.id), err.message)
+    }
+  }
+  console.log(`[push-renovacao] enviados ${enviados}`)
+  return { enviados, desativado: false }
+}
+
+exports.enviarAvisoRenovacaoPix = onSchedule(
+  { schedule: HORARIOS_PUSH['renovacao-pix'], timeZone: 'America/Sao_Paulo', region: 'us-central1', timeoutSeconds: 540, maxInstances: 1 },
+  async () => processarAvisoRenovacaoPix()
+)
+
 // "Receber depois": o service worker manda o token do aparelho; quem
 // tem o token é o aparelho que recebeu. Agenda UM lembrete em 2 horas.
 exports.adiarPush = onRequest({ region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 }, async (req, res) => {
@@ -2125,7 +2231,7 @@ async function exigirCriancaDoResponsavel(request, codigoAcesso) {
 // do servidor (vínculo do webhook) + campo pendente no responsável.
 // Não altera nenhum campo de plano — plano ativo continua valendo até
 // o webhook confirmar o pagamento novo.
-async function registrarCheckoutPendente({ tipo, id, codigoAcesso, parentId, validadeDias, periodo = 'mensal', valorEsperado = null, qtdFilhos = 1 }) {
+async function registrarCheckoutPendente({ tipo, id, codigoAcesso, parentId, validadeDias, periodo = 'mensal', valorEsperado = null, qtdFilhos = 1, primeiraCobrancaEm = null }) {
   const agora = new Date()
   const batch = db.batch()
   batch.set(db.collection('checkoutPendentes').doc(`${tipo}_${id}`), {
@@ -2138,6 +2244,10 @@ async function registrarCheckoutPendente({ tipo, id, codigoAcesso, parentId, val
     // contra este valor, não contra qualquer valor de tabela.
     valorEsperado,
     qtdFilhos,
+    // Primeira cobrança calculada no servidor (fim do Pix vigente):
+    // o webhook confere o start_date contra esta data.
+    primeiraCobrancaEm: primeiraCobrancaEm
+      ? admin.firestore.Timestamp.fromDate(primeiraCobrancaEm) : null,
     parentId,
     criadoEm: admin.firestore.Timestamp.fromDate(agora),
     expiraEm: admin.firestore.Timestamp.fromDate(
@@ -2163,6 +2273,24 @@ async function precoDaFamilia(parentId, periodo) {
   return { qtdFilhos, valor: precoFamilia(qtdFilhos, periodo) }
 }
 
+// Estado de pagamento da família inteira, lido no servidor (nunca
+// confiar no cliente): filhos ativos, cartão ativo/agendado e a
+// primeira cobrança sem duplicar período já pago no Pix.
+async function estadoPagamentoFamilia(parentId, agora = new Date()) {
+  const snap = await db.collection('criancas')
+    .where('parentId', '==', parentId)
+    .where('status', '==', 'ativo')
+    .get()
+  const criancas = snap.docs.map(d => d.data())
+  return {
+    criancas,
+    qtdFilhos: Math.max(1, snap.size),
+    temCartaoAtivo: criancas.some(c => cartaoAtivo(c, agora)),
+    temCartaoAgendado: criancas.some(c => cartaoAgendado(c, agora)),
+    primeiraCobrancaEm: primeiraCobrancaCartao({ criancas, agora }),
+  }
+}
+
 /** Cria link de checkout de assinatura no Mercado Pago */
 exports.criarAssinatura = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [MP_ACCESS_TOKEN], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
   async (request) => {
@@ -2171,7 +2299,19 @@ exports.criarAssinatura = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [
     const anual = periodo === 'anual'
 
     await exigirCriancaDoResponsavel(request, codigoAcesso)
-    const { qtdFilhos, valor } = await precoDaFamilia(request.auth.uid, anual ? 'anual' : 'mensal')
+    const agoraCheckout = new Date()
+    const familia = await estadoPagamentoFamilia(request.auth.uid, agoraCheckout)
+    if (familia.temCartaoAtivo || familia.temCartaoAgendado) {
+      throw new HttpsError('failed-precondition',
+        familia.temCartaoAgendado
+          ? 'Você já tem uma assinatura no cartão agendada para quando o Pix acabar. Não é preciso assinar de novo.'
+          : 'Você já tem uma assinatura no cartão ativa. Não é preciso assinar de novo.')
+    }
+    const qtdFilhos = familia.qtdFilhos
+    const valor = precoFamilia(qtdFilhos, anual ? 'anual' : 'mensal')
+    // Anti-cobrança dupla: com Pix vigente, a primeira cobrança do
+    // cartão é agendada para o fim do Pix (start_date futuro).
+    const primeiraCobrancaEm = familia.primeiraCobrancaEm
     await consumirRateLimit('criarAssinatura', request.auth.uid, 5)
     await consumirRateLimit('criarCheckout', request.auth.uid, 6)
 
@@ -2189,6 +2329,8 @@ exports.criarAssinatura = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [
             frequency_type: 'months',
             transaction_amount: valor,
             currency_id: 'BRL',
+            ...(primeiraCobrancaEm
+              ? { start_date: primeiraCobrancaEm.toISOString() } : {}),
           },
           back_url: 'https://eduplay.olloapp.com.br/pais',
           payer_email: emailResponsavel || '',
@@ -2212,10 +2354,15 @@ exports.criarAssinatura = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [
       await registrarCheckoutPendente({
         tipo: 'preapproval', id: data.id, codigoAcesso: codigoAcesso.trim(),
         parentId: request.auth.uid, validadeDias: 30, periodo: anual ? 'anual' : 'mensal',
-        valorEsperado: valor, qtdFilhos,
+        valorEsperado: valor, qtdFilhos, primeiraCobrancaEm,
       })
 
-      return { ok: true, checkoutUrl: data.init_point, preapprovalId: data.id, valor, qtdFilhos }
+      return {
+        ok: true, checkoutUrl: data.init_point, preapprovalId: data.id,
+        valor, qtdFilhos,
+        primeiraCobrancaEm: primeiraCobrancaEm
+          ? primeiraCobrancaEm.toISOString() : null,
+      }
     } catch (err) {
       if (err instanceof HttpsError) throw err
       console.error('[criarAssinatura] erro:', err.message)
@@ -2235,7 +2382,15 @@ exports.criarPagamentoPix = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets:
     const anual = periodo === 'anual'
 
     await exigirCriancaDoResponsavel(request, codigoAcesso)
-    const { qtdFilhos, valor } = await precoDaFamilia(request.auth.uid, anual ? 'anual' : 'mensal')
+    const familiaPix = await estadoPagamentoFamilia(request.auth.uid)
+    if (familiaPix.temCartaoAtivo || familiaPix.temCartaoAgendado) {
+      throw new HttpsError('failed-precondition',
+        familiaPix.temCartaoAgendado
+          ? 'Você já tem uma assinatura no cartão agendada para quando o Pix acabar. Não precisa pagar outro Pix agora.'
+          : 'Você já tem uma assinatura no cartão ativa. Não precisa pagar Pix.')
+    }
+    const qtdFilhos = familiaPix.qtdFilhos
+    const valor = precoFamilia(qtdFilhos, anual ? 'anual' : 'mensal')
     await consumirRateLimit('criarPagamentoPix', request.auth.uid, 5)
     await consumirRateLimit('criarCheckout', request.auth.uid, 6)
 
@@ -2367,15 +2522,23 @@ async function aplicarEventoMP({ tipo, recurso }) {
     // pela tabela de preços).
     const valorEsperado = pendenteValido && pendente.valorEsperado != null
       ? pendente.valorEsperado : null
-    const decisao = tipo === 'pix'
+    const primeiraCobrancaEsperada = pendenteValido
+      ? (pendente.primeiraCobrancaEm?.toDate
+          ? pendente.primeiraCobrancaEm.toDate()
+          : pendente.primeiraCobrancaEm || null)
+      : null
+    const decidirPara = (dados) => tipo === 'pix'
       ? decidirPagamento({
-          pagamento: recurso, dadosCrianca, idAtualPix: ids.pixAtual,
+          pagamento: recurso, dadosCrianca: dados, idAtualPix: ids.pixAtual,
           vinculado, statusProcessado, valorEsperado, agora,
         })
       : decidirPreapproval({
-          assinatura: recurso, dadosCrianca, idAtualPreapproval: ids.preapprovalAtual,
-          vinculado, statusProcessado, valorEsperado, agora,
+          assinatura: recurso, dadosCrianca: dados,
+          idAtualPreapproval: ids.preapprovalAtual,
+          vinculado, statusProcessado, valorEsperado,
+          primeiraCobrancaEsperada, agora,
         })
+    const decisao = decidirPara(dadosCrianca)
 
     if (decisao.acao === 'ignorar' && decisao.motivo === 'ja_processado') {
       return decisao.motivo
@@ -2392,15 +2555,23 @@ async function aplicarEventoMP({ tipo, recurso }) {
     }, { merge: true })
 
     if (decisao.camposCrianca) {
-      const campos = { ...decisao.camposCrianca }
-      for (const k of Object.keys(campos)) {
-        if (campos[k] instanceof Date) campos[k] = admin.firestore.Timestamp.fromDate(campos[k])
+      // Um pagamento libera a família toda, mas a decisão é refeita
+      // para CADA filho: empilhamento do Pix e cartão agendado usam
+      // o vencimento real de cada documento, sem copiar a data de
+      // um irmão por cima da do outro.
+      const docs = irmaosSnap && !irmaosSnap.empty
+        ? irmaosSnap.docs : [criancaSnap]
+      for (const docIrmao of docs) {
+        const decisaoIrmao = docIrmao.id === criancaSnap.id
+          ? decisao : decidirPara(docIrmao.data())
+        const camposBrutos = decisaoIrmao.camposCrianca || decisao.camposCrianca
+        const campos = { ...camposBrutos }
+        for (const k of Object.keys(campos)) {
+          if (campos[k] instanceof Date) campos[k] = admin.firestore.Timestamp.fromDate(campos[k])
+        }
+        campos.atualizadoEm = admin.firestore.FieldValue.serverTimestamp()
+        tx.set(docIrmao.ref, campos, { merge: true })
       }
-      campos.atualizadoEm = admin.firestore.FieldValue.serverTimestamp()
-      // Espelha em todos os irmãos: um pagamento libera a família toda.
-      const refs = irmaosSnap && !irmaosSnap.empty
-        ? irmaosSnap.docs.map(d => d.ref) : [criancaRef]
-      for (const ref of refs) tx.set(ref, campos, { merge: true })
     }
 
     // ID atual mora no doc do responsável, nunca no da criança.
@@ -3024,27 +3195,44 @@ exports.verificarTrialExpirado = onSchedule(
         // continua até acessoAte; só depois deste job bloquear.
         if (cartaoCanceladoComAcesso(dados, agora)) continue
 
-        // 1. Cartão ativo: nada aqui pode derrubá-lo. Só limpa Pix
-        // vencido que tenha ficado marcado junto.
-        if (cartaoAtivo(dados)) {
-          if (dados.plano === 'pix' && !pixValido(dados, agora)) {
-            await gravar({ plano: 'assinatura', pixStatus: 'expirado', pixDiasRestantes: 0 })
-            console.log(`[verificar] pix vencido limpo, cartao mantido: ${ref}`)
+        // 1. Cartão ativo (inclui agendado cujo início já chegou):
+        // nada aqui pode derrubá-lo. Só limpa Pix vencido e oficializa
+        // a troca de status do agendado.
+        if (cartaoAtivo(dados, agora)) {
+          const campos = {}
+          if (dados.assinaturaStatus === 'agendada') {
+            campos.assinaturaStatus = 'ativa'
+            campos.assinaturaAtiva = true
+            campos.primeiraCobrancaCartaoEm = null
+            if (dados.assinaturaCartaoPeriodo) {
+              campos.planoPeriodo = dados.assinaturaCartaoPeriodo
+            }
+            if (dados.assinaturaCartaoQtdFilhos) {
+              campos.planoQtdFilhos = dados.assinaturaCartaoQtdFilhos
+            }
           }
+          if (!pixValido(dados, agora)) {
+            campos.plano = 'assinatura'
+            if (dados.plano === 'pix') {
+              campos.pixStatus = 'expirado'
+              campos.pixDiasRestantes = 0
+            }
+          }
+          if (Object.keys(campos).length) await gravar(campos)
           continue
         }
 
-        // 2. Pix pago: expira no fim do período comprado
-        // (mensal 30 dias, anual 365 dias).
+        // 2. Pix pago: expira na data real gravada (renovação
+        // antecipada empilha; não recalcular como 30/365 fixos).
         if (dados.plano === 'pix' && dados.pixStatus === 'pago') {
-          const inicio = dados.assinaturaInicio?.toDate
-            ? dados.assinaturaInicio.toDate()
-            : new Date(dados.assinaturaInicio)
-          if (Number.isNaN(inicio.getTime())) continue
-          const duracao = dados.pixDuracaoDias === 365 ? 365 : 30
-          const diasRestantes = duracao - Math.floor((agora - inicio) / (24 * 60 * 60 * 1000))
+          const expiraEm = expiracaoPix(dados)
+          if (!expiraEm) continue
+          const diasRestantes = Math.ceil(
+            (expiraEm.getTime() - agora.getTime()) / (24 * 60 * 60 * 1000))
           if (diasRestantes <= 0) {
             await gravar({
+              // Cartão agendado continua agendado e assume na data
+              // dele; sem ele, o acesso encerra aqui.
               assinaturaAtiva: false,
               plano: 'pix_expirado',
               pixStatus: 'expirado',
@@ -3056,11 +3244,15 @@ exports.verificarTrialExpirado = onSchedule(
           } else {
             await gravar({
               pixDiasRestantes: diasRestantes,
-              ...(diasRestantes <= 5 ? { pixAvisoEnviado: true } : {}),
+              ...(diasRestantes <= 7 ? { pixAvisoEnviado: true } : {}),
             })
           }
           continue
         }
+
+        // 2b. Cartão agendado sem Pix vigente: espera a data dele,
+        // sem ressuscitar trial nem liberar antes da cobrança.
+        if (cartaoAgendado(dados, agora)) continue
 
         // 3. Sem plano pago: trial de 5 dias úteis. Cancelado/
         // reembolsado/expirado não ressuscita; só garante que um
@@ -3068,7 +3260,8 @@ exports.verificarTrialExpirado = onSchedule(
         if (['expirado', 'pix_expirado'].includes(dados.plano) ||
             ['cancelled', 'paused'].includes(dados.assinaturaStatus) ||
             ['refunded', 'charged_back'].includes(dados.pixStatus)) {
-          if (dados.assinaturaAtiva === true) {
+          if (dados.assinaturaAtiva === true &&
+              dados.assinaturaStatus !== 'agendada') {
             await gravar({ assinaturaAtiva: false, plano: 'expirado' })
           }
           continue

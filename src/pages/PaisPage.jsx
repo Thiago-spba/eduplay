@@ -15,6 +15,7 @@ import { ehDiaLetivoISO, ehFeriasEscolaresISO, fmtDataSP, serieEfetiva, anoLetiv
 import { precoFamilia, precoTexto, rotuloFilhos, rotuloAdicionarFilhos, tabelaPrecosTexto, textoPorDia } from "../utils/precos";
 import { validarArquivoFoto, mensagemErroFoto, fotoParaDataUrl, LIMITE_DATA_URL_PREMIO } from "../utils/fotoUpload";
 import { textoChaveEntrada, textoPlano } from "../utils/textoAcesso";
+import { avisoRenovacaoPix } from "../utils/renovacaoPix";
 import { mensagemPaiParaPai } from "../utils/compartilhar";
 import { compartilharComCard } from "../utils/compartilharCard";
 import { contarMissoes, listaMissoes } from "../utils/contagemMissoes";
@@ -2623,14 +2624,25 @@ function OrientacaoTab({ c, e, filho, getMissoesConcluidas, totalConcluidas }) {
     </div>
   );
 }
-function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1 }) {
-  const [metodo, setMetodo] = useState("cartao");
+function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1, metodoInicial = "cartao", metodoNonce = 0 }) {
+  const [metodo, setMetodo] = useState(metodoInicial === "pix" ? "pix" : "cartao");
+  // Pré-seleção real: o nonce muda a cada toque no card de
+  // renovação, então funciona mesmo se o responsável já tinha
+  // trocado o método manualmente dentro da seção Assinar.
+  useEffect(() => {
+    setMetodo(metodoInicial === "pix" ? "pix" : "cartao");
+    setPixData(null);
+  }, [metodoInicial, metodoNonce]);
   const [periodo, setPeriodo] = useState("mensal"); // família: 20/35/50 mensal, 180/315/450 anual
   const [carregando, setCarregando] = useState(false);
   const [pixData, setPixData] = useState(null);
   const [pixCopiado, setPixCopiado] = useState(false);
   const [erro, setErro] = useState("");
   const [linkCheckout, setLinkCheckout] = useState("");
+  const [primeiraCobrancaEm, setPrimeiraCobrancaEm] = useState("");
+  const planoAtualCheckout = planoAtivoCliente(filho);
+  const pixVigenteAte = planoAtualCheckout.tipo === "pix"
+    ? planoAtualCheckout.expiraEm : null;
   const [emailManual, setEmailManual] = useState("");
 
   const emailFinal = userPai?.email || emailManual.trim();
@@ -2667,6 +2679,7 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
           periodo,
         });
         if (r.data?.checkoutUrl) {
+          setPrimeiraCobrancaEm(r.data.primeiraCobrancaEm || "");
           // window.open depois do await pode ser bloqueado como pop-up:
           // sem checar, o toque parecia não fazer nada.
           const janela = window.open(r.data.checkoutUrl, "_blank");
@@ -2682,6 +2695,8 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
       console.error("[CardAssinaturaCompacto] falha no pagamento:", err);
       if (err?.code === "resource-exhausted") {
         setErro("Muitas tentativas seguidas. Aguarde um pouco antes de tentar de novo, ou fale com o suporte.");
+      } else if (err?.code === "failed-precondition" && err?.message) {
+        setErro(err.message);
       } else if (err?.code === "invalid-argument") {
         setErro("Não foi possível identificar o perfil do seu filho. Recarregue a página e tente de novo.");
       } else {
@@ -2891,7 +2906,7 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
               lineHeight: 1.5,
             }}
           >
-            {periodo === "anual" ? "⚠️ PIX anual garante 365 dias de acesso, sem renovação automática." : "⚠️ PIX mensal garante 30 dias de acesso. Renove manualmente todo mês."}
+            {periodo === "anual" ? "⚠️ PIX anual soma 365 dias ao período vigente, sem renovação automática." : "⚠️ PIX mensal soma 30 dias ao período vigente. Se renovar antes de vencer, os dias restantes são somados."}
           </p>
           {pixData.qrCode && (
             <p
@@ -2997,6 +3012,18 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
         </p>
       )}
 
+      {metodo === "cartao" && pixVigenteAte && (
+        <p style={{ fontSize: "0.8rem", color: "#085041", background: verdeBg, border: "1px solid #5DCAA5", borderRadius: 10, padding: "10px 12px", margin: "0 0 10px", lineHeight: 1.55, fontWeight: 700 }}>
+          Primeira cobrança no cartão: {pixVigenteAte.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}, quando o Pix acabar. Você não paga duas vezes pelo mesmo período.
+        </p>
+      )}
+
+      {primeiraCobrancaEm && (
+        <p style={{ fontSize: "0.8rem", color: "#085041", background: verdeBg, border: "1px solid #5DCAA5", borderRadius: 10, padding: "10px 12px", margin: "0 0 10px", lineHeight: 1.55, fontWeight: 700 }}>
+          Checkout do cartão criado. A primeira cobrança está agendada para {new Date(primeiraCobrancaEm).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}, quando o Pix acabar.
+        </p>
+      )}
+
       {linkCheckout && (
         <a
           href={linkCheckout}
@@ -3030,7 +3057,9 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
           ? "Aguarde..."
           : metodo === "pix"
             ? `⚡ Gerar QR Code Pix — R$ ${precoFamilia(qtdFilhos, periodo)}`
-            : `🚀 Assinar — R$ ${precoFamilia(qtdFilhos, periodo)}/${periodo === "anual" ? "ano" : "mês"}`}
+            : pixVigenteAte
+              ? "💳 Cadastrar cartão no Mercado Pago"
+              : `🚀 Assinar — R$ ${precoFamilia(qtdFilhos, periodo)}/${periodo === "anual" ? "ano" : "mês"}`}
       </button>
 
       <p
@@ -3174,6 +3203,15 @@ export default function PaisPage({ userPai, timer }) {
       ? pedida
       : "visao";
   });
+  const [metodoAssinatura, setMetodoAssinatura] = useState(() =>
+    new URLSearchParams(window.location.search).get("metodo") === "pix"
+      ? "pix" : "cartao");
+  const [metodoAssinaturaNonce, setMetodoAssinaturaNonce] = useState(0);
+  const abrirAssinarComMetodo = (metodo) => {
+    setMetodoAssinatura(metodo);
+    setMetodoAssinaturaNonce((n) => n + 1);
+    setSecao("assinar");
+  };
   // Abriu o painel: para as repetições do aviso push (máx. 3 no ciclo).
   useEffect(() => {
     if (!userPai?.uid) return;
@@ -4531,6 +4569,17 @@ export default function PaisPage({ userPai, timer }) {
     );
   }
 
+  const planoFilhoAtual = planoAtivoCliente(filho);
+  const familiaTemCartao = filhos.some((f) => {
+    const plano = planoAtivoCliente(f);
+    return plano.tipo === "cartao" || plano.cartaoAgendado;
+  });
+  const avisoRenovacao = avisoRenovacaoPix({
+    plano: planoFilhoAtual,
+    nome: filho?.nome,
+    familiaTemCartao,
+  });
+
   return (
     <div
       style={{
@@ -4781,74 +4830,79 @@ export default function PaisPage({ userPai, timer }) {
           </div>
         )}
 
-        {/* Banner PIX prestes a expirar — 5 dias ou menos */}
-        {pixDiasRestantes !== null &&
-          pixDiasRestantes <= 5 &&
-          pixDiasRestantes > 0 &&
-          !pixExpirado && (
-            <div
+        {/* Card de renovação do Pix — última semana, sem cartão ativo/agendado */}
+        {avisoRenovacao && !pixExpirado && (
+          <div
+            style={{
+              background: e ? "linear-gradient(135deg,#12352B,#1A2B3C)" : "linear-gradient(135deg,#E1F5EE,#FFF7E6)",
+              border: "2px solid #5DCAA5",
+              borderRadius: 18,
+              padding: 18,
+              display: "flex",
+              flexDirection: "column",
+              gap: 10,
+              animation: "fadeIn 0.3s ease",
+              boxSizing: "border-box",
+            }}
+          >
+            <span style={{
+              alignSelf: "flex-start", background: "#0F6E56", color: "#E1F5EE",
+              borderRadius: 999, padding: "5px 11px", fontSize: "0.72rem",
+              fontWeight: 900, letterSpacing: 0.4, lineHeight: 1.3,
+            }}>
+              🌱 {avisoRenovacao.selo}
+            </span>
+            <p style={{
+              fontSize: "1.02rem", fontWeight: 900,
+              color: e ? "#E8F4F8" : "#085041", margin: 0, lineHeight: 1.4,
+            }}>
+              {avisoRenovacao.titulo}
+            </p>
+            <p style={{
+              fontSize: "0.86rem", color: e ? "#C7E8DC" : "#0F5132",
+              margin: 0, lineHeight: 1.6,
+            }}>
+              {avisoRenovacao.texto}
+            </p>
+            <p style={{
+              fontSize: "0.86rem", color: e ? "#E8F4F8" : "#1A2B3C",
+              margin: 0, lineHeight: 1.6, fontWeight: 700,
+            }}>
+              {avisoRenovacao.textoCartao}
+            </p>
+            <button
+              onClick={() => abrirAssinarComMetodo("cartao")}
               style={{
-                background: "#FAEEDA",
-                border: "1px solid #EF9F27",
-                borderRadius: 16,
-                padding: 16,
-                display: "flex",
-                flexDirection: "column",
-                gap: 10,
-                animation: "fadeIn 0.3s ease",
+                width: "100%", minHeight: 52, padding: "13px 16px",
+                borderRadius: 30, border: "none", background: "#0F6E56",
+                color: "#E1F5EE", fontWeight: 900, fontSize: "0.94rem",
+                cursor: "pointer", fontFamily: "'Nunito', sans-serif",
+                lineHeight: 1.35, boxSizing: "border-box",
               }}
             >
-              <div
-                style={{ display: "flex", alignItems: "flex-start", gap: 12 }}
-              >
-                <span style={{ fontSize: "1.5rem", flexShrink: 0 }}>⚡</span>
-                <div>
-                  <p
-                    style={{
-                      fontSize: "0.88rem",
-                      fontWeight: 800,
-                      color: "#633806",
-                      margin: "0 0 4px",
-                      lineHeight: 1.4,
-                    }}
-                  >
-                    Seu acesso pago via Pix termina em {pixDiasRestantes}{" "}
-                    {pixDiasRestantes === 1 ? "dia" : "dias"}.
-                  </p>
-                  <p
-                    style={{
-                      fontSize: "0.8rem",
-                      color: "#854F0B",
-                      margin: 0,
-                      lineHeight: 1.5,
-                    }}
-                  >
-                    Migre para o cartão e nunca mais se preocupe — o acesso de{" "}
-                    {filho?.nome?.split(" ")[0]} é renovado automaticamente todo
-                    mês, sem precisar lembrar de pagar. Cancele no Mercado Pago
-                    quando quiser, sem burocracia.
-                  </p>
-                </div>
-              </div>
-              <button
-                onClick={() => setSecao("assinar")}
-                style={{
-                  width: "100%",
-                  padding: "11px",
-                  borderRadius: 30,
-                  border: "none",
-                  background: "#BA7517",
-                  color: "#FAEEDA",
-                  fontWeight: 800,
-                  fontSize: "0.88rem",
-                  cursor: "pointer",
-                  fontFamily: "'Nunito', sans-serif",
-                }}
-              >
-                💳 Migrar para cartão — R${precoFamilia(filhos.length || 1)}/mês
-              </button>
-            </div>
-          )}
+              {avisoRenovacao.botaoCartao}
+            </button>
+            <button
+              onClick={() => abrirAssinarComMetodo("pix")}
+              style={{
+                width: "100%", minHeight: 50, padding: "12px 16px",
+                borderRadius: 30, border: "2px solid #5DCAA5",
+                background: "transparent", color: e ? "#A7E8D2" : "#085041",
+                fontWeight: 900, fontSize: "0.9rem", cursor: "pointer",
+                fontFamily: "'Nunito', sans-serif", lineHeight: 1.35,
+                boxSizing: "border-box",
+              }}
+            >
+              {avisoRenovacao.botaoPix}
+            </button>
+            <p style={{
+              fontSize: "0.78rem", color: e ? "#9FB8C6" : "#4F6B7A",
+              margin: 0, lineHeight: 1.55, textAlign: "center",
+            }}>
+              {avisoRenovacao.nota}
+            </p>
+          </div>
+        )}
 
         {/* Banner PIX expirado */}
         {pixExpirado && (
@@ -7500,10 +7554,10 @@ export default function PaisPage({ userPai, timer }) {
         )}
 
         {/* Já assinante: mostra o status em vez da oferta (evita assinar duas vezes).
-            PIX com 5 dias ou menos volta a mostrar a oferta, para renovar. */}
-        {secao === "assinar" && planoAtivoCliente(filho).ativo &&
-        !planoAtivoCliente(filho).cancelada &&
-        !(pixDiasRestantes !== null && pixDiasRestantes <= 5) ? (
+            Pix na última semana, sem cartão ativo/agendado, volta a
+            mostrar a oferta para renovar sem interrupção. */}
+        {secao === "assinar" && planoFilhoAtual.ativo &&
+        !planoFilhoAtual.cancelada && !avisoRenovacao ? (
           <div
             style={{
               background: c.card,
@@ -7520,9 +7574,11 @@ export default function PaisPage({ userPai, timer }) {
             </p>
             <p style={{ fontSize: "0.88rem", color: c.textoSub, margin: "0 0 12px", lineHeight: 1.6 }}>
               {filho?.nome?.split(" ")[0] || "Seu filho"} tem acesso completo ao EduPlay.
-              {planoAtivoCliente(filho).tipo === "pix"
-                ? ` Seu acesso pago via Pix vale por mais ${planoAtivoCliente(filho).diasRestantes} ${planoAtivoCliente(filho).diasRestantes === 1 ? "dia" : "dias"} — renove antes de acabar.`
-                : " A renovação é automática no cartão."}
+              {planoFilhoAtual.cartaoAgendado
+                ? ` Seu Pix vale por mais ${planoFilhoAtual.diasRestantes} ${planoFilhoAtual.diasRestantes === 1 ? "dia" : "dias"} e o cartão já está agendado: a primeira cobrança será em ${planoFilhoAtual.primeiraCobrancaEm?.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}, quando o Pix acabar, sem cobrança duplicada.`
+                : planoFilhoAtual.tipo === "pix"
+                  ? ` Seu acesso pago via Pix vale por mais ${planoFilhoAtual.diasRestantes} ${planoFilhoAtual.diasRestantes === 1 ? "dia" : "dias"} — renove antes de acabar. Se renovar agora, os dias restantes são somados.`
+                  : " A renovação é automática no cartão."}
             </p>
             <p style={{ fontSize: "0.78rem", color: c.textoSub, margin: 0 }}>
               Para cancelar: pelo Mercado Pago ou pelo e-mail
@@ -7595,6 +7651,8 @@ export default function PaisPage({ userPai, timer }) {
               functions={functions}
               userPai={userPai}
               qtdFilhos={filhos.length || 1}
+              metodoInicial={metodoAssinatura}
+              metodoNonce={metodoAssinaturaNonce}
             />
 
             {/* Frases rotativas */}

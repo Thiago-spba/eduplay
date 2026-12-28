@@ -71,3 +71,34 @@ test("cartão cancelado libera até acessoAte e bloqueia depois", () => {
     false,
   );
 });
+
+test("pix empilhado: restante vem da expiração gravada (5 + 30 = 35)", () => {
+  const r = planoAtivoCliente(
+    {
+      plano: "pix", pixStatus: "pago", assinaturaInicio: ts(dias(-25)),
+      pixDuracaoDias: 60, pixExpiraEm: ts(dias(35)),
+    },
+    HOJE,
+  );
+  assert.equal(r.ativo, true);
+  assert.equal(r.tipo, "pix");
+  assert.equal(r.diasRestantes, 35);
+  assert.equal(r.expiraEm.getTime(), dias(35).getTime());
+});
+
+test("cartão agendado durante o Pix: Pix manda e agendamento é sinalizado", () => {
+  const dados = {
+    plano: "pix", pixStatus: "pago", assinaturaAtiva: true,
+    assinaturaInicio: ts(dias(-25)), pixExpiraEm: ts(dias(5)),
+    assinaturaStatus: "agendada", primeiraCobrancaCartaoEm: ts(dias(5)),
+  };
+  const r = planoAtivoCliente(dados, HOJE);
+  assert.equal(r.tipo, "pix");
+  assert.equal(r.diasRestantes, 5);
+  assert.equal(r.cartaoAgendado, true);
+  assert.equal(r.primeiraCobrancaEm.getTime(), dias(5).getTime());
+  // Na virada, o cartão assume sem buraco.
+  const virada = planoAtivoCliente({ ...dados, assinaturaAtiva: false }, dias(5));
+  assert.equal(virada.ativo, true);
+  assert.equal(virada.tipo, "cartao");
+});
