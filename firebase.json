@@ -10,7 +10,7 @@
       ],
       "rewrites": [
         {
-          "source": "**",
+          "regex": "^/[^/.]+(/[^/.]+)?/?$",
           "destination": "/index.html"
         }
       ],
@@ -144,6 +144,15 @@
         },
         {
           "source": "/resgate.html",
+          "headers": [
+            {
+              "key": "Cache-Control",
+              "value": "no-store, must-revalidate"
+            }
+          ]
+        },
+        {
+          "source": "404.html",
           "headers": [
             {
               "key": "Cache-Control",

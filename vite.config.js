@@ -63,7 +63,9 @@ export default defineConfig({
               !url.pathname.endsWith('.html'),
             handler: 'NetworkFirst',
             options: {
-              cacheName: 'paginas-v3',
+              // v4: abandona o estoque de navegacao anterior, que pode
+              // ter pagina velha guardada para /pais, /login e /demo.
+              cacheName: 'paginas-v4',
               networkTimeoutSeconds: 5,
               cacheableResponse: { statuses: [200] },
             },
@@ -71,16 +73,49 @@ export default defineConfig({
           {
             // Assets com hash no nome são imutáveis: cache-first longo.
             // É aqui que PaisPage/Admin/Firebase ficam depois do 1º uso.
+            // So guarda se o tipo for JavaScript de verdade: arquivo
+            // inexistente ja respondeu 200 com a pagina inicial
+            // (text/html) e o estoque guardou HTML no lugar do .js,
+            // quebrando estudante/painel/demo (28/12/2026). O nome do
+            // cache muda (assets-v2) para abandonar qualquer copia
+            // envenenada, e cache:'reload' ignora o estoque HTTP do
+            // navegador na primeira busca.
             urlPattern: ({ url, sameOrigin }) =>
-              sameOrigin && url.pathname.startsWith('/assets/'),
+              sameOrigin &&
+              url.pathname.startsWith('/assets/') &&
+              url.pathname.endsWith('.js'),
             handler: 'CacheFirst',
             options: {
-              cacheName: 'assets',
+              cacheName: 'assets-v2',
+              fetchOptions: { cache: 'reload' },
               expiration: {
                 maxEntries: 120,
                 maxAgeSeconds: 60 * 60 * 24 * 365,
               },
-              cacheableResponse: { statuses: [200] },
+              cacheableResponse: {
+                statuses: [200],
+                headers: { 'Content-Type': 'text/javascript; charset=utf-8' },
+              },
+            },
+          },
+          {
+            // Mesmo cuidado para o CSS: so guarda text/css de verdade.
+            urlPattern: ({ url, sameOrigin }) =>
+              sameOrigin &&
+              url.pathname.startsWith('/assets/') &&
+              url.pathname.endsWith('.css'),
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'assets-v2',
+              fetchOptions: { cache: 'reload' },
+              expiration: {
+                maxEntries: 120,
+                maxAgeSeconds: 60 * 60 * 24 * 365,
+              },
+              cacheableResponse: {
+                statuses: [200],
+                headers: { 'Content-Type': 'text/css; charset=utf-8' },
+              },
             },
           },
           {

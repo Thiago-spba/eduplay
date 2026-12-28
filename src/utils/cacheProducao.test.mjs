@@ -13,5 +13,5 @@ test("erro de chunk velho (MIME) dispara auto-recuperacao", () => {
 test("precache atomico de todos os chunks e cache de paginas novo", () => {
   const vite = ler("../../vite.config.js");
   assert.match(vite, /globPatterns: \['assets\/\*\.js', 'assets\/\*\.css'\]/);
-  assert.match(vite, /cacheName: 'paginas-v3'/);
+  assert.match(vite, /cacheName: 'paginas-v4'/);
 });
