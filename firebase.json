@@ -120,7 +120,25 @@
           "headers": [
             {
               "key": "Cache-Control",
-              "value": "no-cache, must-revalidate"
+              "value": "no-store, must-revalidate"
+            }
+          ]
+        },
+        {
+          "source": "/version.json",
+          "headers": [
+            {
+              "key": "Cache-Control",
+              "value": "no-store, must-revalidate"
+            }
+          ]
+        },
+        {
+          "source": "/atualizar.html",
+          "headers": [
+            {
+              "key": "Cache-Control",
+              "value": "no-store, must-revalidate"
             }
           ]
         }
