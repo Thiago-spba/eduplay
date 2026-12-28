@@ -78,7 +78,7 @@ test("ao rolar some por completo; só volta sem botão embaixo", () => {
   assert.ok(fonte.includes("tabIndex={visivel ? 0 : -1}"));
 });
 
-test("Azinho vale nos dois lados: global, sincronizado e guardado", () => {
+test("Azinho vale nos dois lados: global, unico e guardado", () => {
   // Montado uma vez na raiz: criança e responsável veem o mesmo.
   const main = ler("main.jsx");
   assert.ok(main.includes("<ControleFonte />"));
@@ -87,10 +87,12 @@ test("Azinho vale nos dois lados: global, sincronizado e guardado", () => {
   assert.ok(fonte.includes('const CHAVE = "eduplay_fonte_px"'));
   assert.ok(fonte.includes("document.documentElement.style.fontSize"));
   assert.ok(fonte.includes("localStorage.setItem(CHAVE"));
-  // Flutuante e card das Configurações sincronizam pelo evento.
-  assert.ok(fonte.includes('const EVENTO_FONTE = "eduplay:fonte"'));
-  assert.equal((fonte.match(/addEventListener\(EVENTO_FONTE/g) || []).length, 2);
-  assert.ok(fonte.includes("export function AjusteFonteInline"));
+  // Decisao do Thiago (28/12/2026): so o flutuante, sem card fixo
+  // nas Configuracoes do responsavel.
+  assert.ok(!fonte.includes("AjusteFonteInline"));
+  const pais = ler("pages/PaisPage.jsx");
+  assert.ok(!pais.includes("AjusteFonteInline"));
+  assert.ok(!pais.includes("Tamanho da letra"));
   // Faixa e passo do ajuste.
   assert.ok(fonte.includes("FONTE_MIN = 16"));
   assert.ok(fonte.includes("FONTE_MAX = 22"));

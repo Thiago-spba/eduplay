@@ -12,6 +12,10 @@ import { algumSobreposto } from "../utils/sobreposicao";
 // da barra inferior da criança (o assistente flutuante fica à
 // direita) — não cobre nenhum dos dois.
 //
+// Único controle de letra (decisão do Thiago em 28/12/2026: sem
+// card fixo nas Configurações — só o flutuante, no estudante e no
+// responsável, em todo momento; ele é montado uma vez na raiz).
+//
 // Visibilidade (reteste em produção: ele voltava translúcido sobre
 // o canto dos botões de ação — "Li, começar!", "Próxima", "Concluir",
 // "Enviar para meu responsável"):
@@ -37,7 +41,6 @@ export const FONTE_MIN = 16;
 export const FONTE_MAX = 22;
 const CHAVE = "eduplay_fonte_px";
 const TEMPO_ABERTO_MS = 6000;
-const EVENTO_FONTE = "eduplay:fonte";
 // Cantos candidatos na lateral esquerda (distância do rodapé, px).
 // 88 fica acima da barra inferior da criança; os demais sobem pela
 // lateral até achar um trecho livre em tela densa.
@@ -55,11 +58,6 @@ function aplicar(px) {
   document.documentElement.style.fontSize = `${px}px`;
   try {
     localStorage.setItem(CHAVE, String(px));
-  } catch (_) {}
-  // Flutuante e card das Configurações mostram o mesmo valor:
-  // mudar num reflete no outro sem recarregar.
-  try {
-    window.dispatchEvent(new CustomEvent(EVENTO_FONTE, { detail: px }));
   } catch (_) {}
 }
 
@@ -81,9 +79,6 @@ export default function ControleFonte() {
     const salvo = fonteSalva();
     setPx(salvo);
     document.documentElement.style.fontSize = `${salvo}px`;
-    const ouvir = (e) => { if (e.detail) setPx(e.detail); };
-    window.addEventListener(EVENTO_FONTE, ouvir);
-    return () => window.removeEventListener(EVENTO_FONTE, ouvir);
   }, []);
 
   // Retângulo que o controle recolhido ("Aa") ocuparia num canto.
@@ -319,52 +314,6 @@ export default function ControleFonte() {
           Aa
         </button>
       )}
-    </div>
-  );
-}
-
-// Versão fixa para as Configurações do responsável: o flutuante some
-// quando há botão/texto embaixo dele (no painel, quase sempre), então
-// quem procura o ajuste nas configurações não achava. Aqui fica sempre
-// visível, com o mesmo valor guardado no aparelho.
-export function AjusteFonteInline() {
-  const [px, setPx] = useState(FONTE_PADRAO);
-  useEffect(() => {
-    setPx(fonteSalva());
-    const ouvir = (e) => { if (e.detail) setPx(e.detail); };
-    window.addEventListener(EVENTO_FONTE, ouvir);
-    return () => window.removeEventListener(EVENTO_FONTE, ouvir);
-  }, []);
-  const mudar = (delta) => {
-    const novo = Math.min(FONTE_MAX, Math.max(FONTE_MIN, px + delta));
-    setPx(novo);
-    aplicar(novo);
-  };
-  const botao = (rotulo, delta, desabilitado) => (
-    <button
-      type="button"
-      aria-label={delta < 0 ? "Diminuir tamanho da letra" : "Aumentar tamanho da letra"}
-      disabled={desabilitado}
-      onClick={() => mudar(delta)}
-      style={{
-        width: 52, height: 48, borderRadius: 12, boxSizing: "border-box",
-        border: "2px solid var(--borda-forte)", background: "var(--bg-card)",
-        color: "var(--text-principal)", fontFamily: "'Nunito', sans-serif",
-        fontWeight: 800, fontSize: delta < 0 ? 15 : 19, lineHeight: 1.2,
-        cursor: desabilitado ? "default" : "pointer",
-        opacity: desabilitado ? 0.35 : 1, touchAction: "manipulation",
-      }}
-    >
-      {rotulo}
-    </button>
-  );
-  return (
-    <div role="group" aria-label="Tamanho da letra" style={{ display: "flex", alignItems: "center", gap: 10 }}>
-      {botao("A−", -1, px <= FONTE_MIN)}
-      <span aria-hidden="true" style={{ fontWeight: 800, fontSize: 14, color: "var(--text-principal)", minWidth: 44, textAlign: "center" }}>
-        {px}px
-      </span>
-      {botao("A+", 1, px >= FONTE_MAX)}
     </div>
   );
 }
