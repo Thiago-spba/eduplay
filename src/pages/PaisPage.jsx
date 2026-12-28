@@ -14,6 +14,7 @@ import { pinValido } from "../utils/pinParental";
 import { precoFamilia, precoTexto, rotuloFilhos, rotuloAdicionarFilhos, tabelaPrecosTexto, textoPorDia } from "../utils/precos";
 import { comprimirFoto, validarArquivoFoto, mensagemErroFoto } from "../utils/fotoUpload";
 import { textoChaveEntrada, textoPlano } from "../utils/textoAcesso";
+import { mensagemPaiParaPai } from "../utils/compartilhar";
 import { auth } from "../services/auth";
 import {
   getResponsavel,
@@ -3637,14 +3638,14 @@ export default function PaisPage({ userPai, timer }) {
       "_blank",
     );
   };
+  // Pai indicando para outro pai: mensagem própria (compartilhar.js),
+  // com o link do site — nunca o link/código da criança.
   const compartilharOrgulhoWhatsApp = () => {
-    const nome = filho?.nome?.split(" ")[0] || "meu filho";
-    const dias = sequenciaAtual(progresso);
-    const total = Object.values(missoesPorDisc).reduce((a, arr) => a + (arr?.length || 0), 0);
-    const link = `https://eduplay.olloapp.com.br/agente/${gerarSlug(filho?.nome, filho?.id)}`;
-    const msg = dias >= 3
-      ? `${nome} esta estudando ha ${dias} dias seguidos com o EduPlay! Juntos ja completamos ${total} missoes. Experimenta gratis: ${link}`
-      : `Descobri um app que faz meu filho estudar sem reclamar. ${nome} acabou de concluir as missoes de hoje pelo EduPlay. Experimenta gratis: eduplay.olloapp.com.br`;
+    const msg = mensagemPaiParaPai({
+      nomeFilho: filho?.nome,
+      diasSeguidos: sequenciaAtual(progresso),
+      totalMissoes: Object.values(missoesPorDisc).reduce((a, arr) => a + (arr?.length || 0), 0),
+    });
     window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, "_blank");
   };
 

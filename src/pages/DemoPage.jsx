@@ -9,6 +9,7 @@ import VideoAula from "../components/VideoAula";
 import { notaFinalMissao, mensagemResultado } from "../utils/notaMissao";
 import { buscaVideos, linkBuscaVideos } from "../utils/videos";
 import { mensagemParaResponsavel } from "../utils/compartilharDemo";
+import { mensagemCriancaParaColega } from "../utils/compartilhar";
 import { precoTexto } from "../utils/precos";
 import { httpsCallable } from "firebase/functions";
 import { functions } from "../services/firebaseFunctions";
@@ -241,7 +242,7 @@ function QuizDemo({ perguntas, onConcluir, cor, c, textoFinal = "🏁 Ver Result
 // A criança manda o resultado da amostra para quem pode liberar a versão
 // completa: WhatsApp com a mensagem pronta, compartilhar do aparelho ou
 // copiar. Sem alert(): alguns navegadores embutidos suprimem o diálogo.
-function EnviarResponsavel({ c, mensagem }) {
+function EnviarResponsavel({ c, mensagem, mensagemColega }) {
   const [retorno, setRetorno] = useState("");
   const [mostrarTexto, setMostrarTexto] = useState(false);
   const podeCompartilhar = typeof navigator !== "undefined" && typeof navigator.share === "function";
@@ -348,6 +349,30 @@ function EnviarResponsavel({ c, mensagem }) {
           📋 Copiar mensagem
         </button>
       </div>
+      {mensagemColega && (
+        <button
+          type="button"
+          onClick={() => {
+            const janela = window.open(
+              `https://wa.me/?text=${encodeURIComponent(mensagemColega)}`,
+              "_blank",
+            );
+            setRetorno(
+              janela
+                ? "Abrindo o WhatsApp com o desafio pronto — é só escolher seu colega e enviar."
+                : "Não consegui abrir o WhatsApp daqui. Use o botão de enviar para o responsável ou copie a mensagem.",
+            );
+          }}
+          style={{
+            width: "100%", minHeight: 48, padding: "11px", borderRadius: 14, marginTop: 8,
+            border: `2px solid ${c.borda}`, background: "transparent",
+            color: c.texto, fontWeight: 800, fontSize: "0.9rem",
+            cursor: "pointer", fontFamily: "'Nunito', sans-serif",
+          }}
+        >
+          🎯 Desafiar um colega
+        </button>
+      )}
       {retorno && (
         <p role="status" aria-live="polite" style={{ fontSize: "0.88rem", color: c.texto, lineHeight: 1.55, margin: "12px 0 0" }}>
           {retorno}
@@ -544,7 +569,7 @@ function TelaConversao({ c, e, alternarTema, demoInfo, resultadoInfo, navigate }
 
         {/* Enviar para o responsável liberar */}
         <div style={{ marginBottom: 16 }}>
-          <EnviarResponsavel c={c} mensagem={mensagem} />
+          <EnviarResponsavel c={c} mensagem={mensagem} mensagemColega={mensagemCriancaParaColega({ disciplina: demoInfo.disciplina, percentual: resultadoInfo?.percentual })} />
         </div>
 
         <button
@@ -1749,7 +1774,7 @@ export default function DemoPage() {
           </button>
 
           {/* Enviar o resultado para quem pode liberar a versão completa */}
-          <EnviarResponsavel c={c} mensagem={mensagemResponsavel} />
+          <EnviarResponsavel c={c} mensagem={mensagemResponsavel} mensagemColega={mensagemCriancaParaColega({ disciplina: disc.label, percentual: pct })} />
 
           <button
             onClick={() => {

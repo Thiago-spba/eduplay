@@ -14,7 +14,7 @@ function paleta(tema) {
     e,
     card: e ? "rgba(26,43,60,0.78)" : "rgba(255,255,255,0.9)",
     texto: e ? "#E8F4F8" : "#1A2B3C",
-    sub: e ? "#8BAFC0" : "#5A7A8A",
+    sub: e ? "#A8C4D4" : "#3E5C6B",
     borda: e ? "#1F3448" : "#DCE8F2",
     azul: "#3B82F6",
     verde: "#00C896",
@@ -76,7 +76,7 @@ export default function VendasResponsavel({ tema, onComecar, onDemo }) {
         {[
           ["1", "Cadastre seu filho", "Você recebe um link exclusivo para enviar a ele pelo WhatsApp."],
           ["2", "Ele faz 3 missões por dia", "Leitura ou áudio, quiz, uma atividade divertida e, no fim, explica com as próprias palavras."],
-          ["3", "Você acompanha tudo", "Painel em tempo real e resumo diário, semanal ou mensal — você escolhe."],
+          ["3", "Você acompanha tudo", "Painel em tempo real e resumo diário e de sexta — você escolhe quais receber."],
         ].map(([n, t, d]) => (
           <div key={n} style={{ display: "flex", gap: 12, alignItems: "flex-start", marginBottom: 10 }}>
             <span style={{ width: 28, height: 28, flexShrink: 0, borderRadius: "50%", background: p.azul, color: "#fff", fontWeight: 900, display: "flex", alignItems: "center", justifyContent: "center" }}>{n}</span>
