@@ -117,6 +117,8 @@ service cloud.firestore {
            (d.pushTokens.size() <= 4 || textoEntre(d.pushTokens[4], 20, 300)))) &&
         (!('ultimoPushChave' in campos) || texto(d.ultimoPushChave, 48)) &&
         (!('ultimoPushEm' in campos) || d.ultimoPushEm is timestamp) &&
+        (!('ultimoAcessoPainelEm' in campos) || d.ultimoAcessoPainelEm == request.time) &&
+        (!('pushLembrar' in campos) || d.pushLembrar == null) &&
         (!('migradoEm' in campos) || d.migradoEm is timestamp) &&
         (!('ultimoResumoEm' in campos) || d.ultimoResumoEm is timestamp) &&
         (!('desativadoEm' in campos) || d.desativadoEm is timestamp) &&
@@ -150,7 +152,7 @@ service cloud.firestore {
           'email', 'nomeResponsavel', 'photoURL', 'aceitouTermos', 'aceitouECA',
           'status', 'emailMarketing', 'serie', 'tempoEstudo', 'limiteMissoes',
           'autoMissoes', 'premio', 'premioImagemUrl', 'resumoFrequencia', 'resumoFrequencias',
-          'pushTokens',
+          'pushTokens', 'pushLembrar', 'ultimoAcessoPainelEm',
           'desativadoEm', 'reativadoEm', 'atualizadoEm'
         ]) &&
         responsavelCamposValidos(request.resource.data,

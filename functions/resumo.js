@@ -139,7 +139,7 @@ function periodoAnteriorDe(periodo) {
 
 const mediaDe = (sessoes) => {
   const validas = (sessoes || []).filter(s => typeof s.percentual === 'number' && Number.isFinite(s.percentual))
-  return validas.length ? Math.round(validas.reduce((a, s) => a + s.percentual, 0) / validas.length) : null
+  return validas.length ? Math.floor(validas.reduce((a, s) => a + s.percentual, 0) / validas.length) : null
 }
 
 // Tema curto e real da missão: tópico salvo, tema ou título — o que existir.
@@ -165,7 +165,7 @@ function montarResumo({ nome, periodo, missoes = [], sessoes = [], progresso, no
     return linhas
   }
   const tempos = sessoes.filter(s => typeof s.tempoSegundos === 'number')
-  const min = tempos.length ? Math.round(tempos.reduce((a, s) => a + s.tempoSegundos, 0) / 60) : null
+  const min = tempos.length ? Math.floor(tempos.reduce((a, s) => a + s.tempoSegundos, 0) / 60) : null
   const seq = progresso?.diasSeguidos || 0
   const cabeca = [`✅ ${n} ${n === 1 ? 'missão concluída' : 'missões concluídas'} ${quando}`]
   if (periodo.tipo !== 'diario') {
@@ -191,7 +191,8 @@ function montarResumo({ nome, periodo, missoes = [], sessoes = [], progresso, no
   const desempenho = ['📚 ' + partesDisc.join(' · ')]
   const comAcertos = sessoes.filter(s => Number(s.total) > 0 && Number.isFinite(Number(s.acertos)))
   if (comAcertos.length) {
-    const acertos = comAcertos.reduce((a, s) => a + Number(s.acertos), 0)
+    const acertos = Math.min(comAcertos.reduce((a, s) => a + Math.max(0, Number(s.acertos)), 0),
+      comAcertos.reduce((a, s) => a + Number(s.total), 0))
     const total = comAcertos.reduce((a, s) => a + Number(s.total), 0)
     desempenho.push(`🎯 acertos no quiz: ${acertos} de ${total}`)
   }
@@ -214,7 +215,7 @@ function montarResumo({ nome, periodo, missoes = [], sessoes = [], progresso, no
     if (tema && !d.temas.includes(tema)) d.temas.push(tema)
   })
   const medias = Object.entries(mediaPorDisc)
-    .map(([dsc, d]) => ({ dsc, media: Math.round(d.soma / d.q), temas: d.temas }))
+    .map(([dsc, d]) => ({ dsc, media: Math.floor(d.soma / d.q), temas: d.temas }))
     .sort((a, b) => b.media - a.media)
   const nomeDisc = (dsc) => nomesDisciplina[dsc] || dsc
   const melhor = medias.find(m => m.media >= 70)

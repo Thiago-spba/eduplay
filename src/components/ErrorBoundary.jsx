@@ -17,6 +17,13 @@ function ehErroDeArquivoDesatualizado(error) {
     msg.includes("Failed to fetch dynamically imported module") ||
     msg.includes("Importing a module script failed") ||
     msg.includes("error loading dynamically imported module") ||
+    // Chunk antigo que nao existe mais: o servidor devolve o index.html
+    // no lugar do .js e o navegador reclama do tipo (MIME) — foi o que
+    // deixou /pais, /login e /demo na tela de erro em 28/12/2026.
+    msg.includes("Failed to load module script") ||
+    msg.includes("MIME type") ||
+    msg.includes("Loading chunk") ||
+    msg.includes("Loading CSS chunk") ||
     (msg.includes("Unexpected token") && msg.includes("<"))
   );
 }
@@ -50,8 +57,15 @@ export default class ErrorBoundary extends Component {
   }
 
   componentDidMount() {
-    // Carregou com sucesso — libera a tentativa de auto-reload pra próxima vez
-    sessionStorage.removeItem(CHAVE_RELOAD);
+    // Só libera a trava depois de 15s sem erro: apagar no mount fazia
+    // o auto-reload repetir em loop (monta, apaga, quebra, recarrega).
+    this._liberarTrava = setTimeout(() => {
+      try { sessionStorage.removeItem(CHAVE_RELOAD); } catch (_) {}
+    }, 15000);
+  }
+
+  componentWillUnmount() {
+    clearTimeout(this._liberarTrava);
   }
 
   static getDerivedStateFromError() {

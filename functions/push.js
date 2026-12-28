@@ -1,6 +1,7 @@
 // Notificações push para o responsável (Firebase Cloud Messaging).
 // Lógica pura, sem Firestore, para poder testar. O agendamento e o envio
-// ficam em index.js (enviarPushPais, quarta e sexta às 20h SP).
+// ficam em index.js (quarta às 20h, sexta às 16h SP — pedido do
+// Thiago em 28/12/2026; o resumo semanal escrito continua às 20h).
 //
 // Pedido do Thiago (28/12/2026): push que o responsável aceita no site,
 // pelo menos duas por semana. Desenho: sexta junto do resumo da semana
@@ -67,7 +68,7 @@ function montarMensagemPush({ tipo, nome, missoesSemana, diasSemana }) {
   if (n > 0) {
     return {
       title: `Como vai a semana de ${quem}?`,
-      body: `Até aqui, ${quem} fez ${n} ${n === 1 ? 'missão' : 'missões'} nesta semana. O resumo completo chega na sexta, às 20h.`,
+      body: `Até aqui, ${quem} fez ${n} ${n === 1 ? 'missão' : 'missões'} nesta semana. O resumo completo chega na sexta, às 16h.`,
     }
   }
   return {
@@ -105,4 +106,52 @@ function tokenMorto(codigoErro) {
   ].includes(String(codigoErro || ''))
 }
 
-module.exports = { TIPOS_PUSH, decidirPush, montarMensagemPush, montarApresentacaoPush, tokenMorto }
+// Horários de envio (America/Sao_Paulo). Sexta 16h é só do push: o
+// resumo semanal escrito no painel continua sendo gerado às 20h.
+const HORARIOS_PUSH = { 'lembrete-quarta': '0 20 * * 3', 'resumo-sexta': '0 16 * * 5' }
+
+// Repetições (pedido do Thiago, 28/12/2026): original + até 2
+// repetições se tocar "receber depois" ou não abrir; para ao abrir o
+// painel. Textos AGUARDANDO APROVAÇÃO dele — envio real segue travado
+// por config/push. Importância sem culpa, sem promessa, número real.
+function montarMensagemRepeticao({ tipo, etapa, nome, missoesSemana }) {
+  const quem = (nome || 'Seu filho').trim() || 'Seu filho'
+  const n = Number.isFinite(missoesSemana) ? Math.max(0, Math.trunc(missoesSemana)) : 0
+  const fato = n > 0
+    ? `${quem} fez ${n} ${n === 1 ? 'missão' : 'missões'} nesta semana.`
+    : `${quem} ainda não fez missão nesta semana.`
+  if (etapa === 1) {
+    return {
+      title: `Só para não passar despercebido 🌱`,
+      body: `${fato} É importante: é o desenvolvimento do seu filho. Toque para ver o resumo.`,
+    }
+  }
+  return {
+    title: `Último lembrete sobre ${quem}`,
+    body: `${fato} Não deixe passar: acompanhar de perto faz diferença no desenvolvimento dele. Toque para ver.`,
+  }
+}
+
+// Horário de sono: repetição nunca cai de madrugada; empurra para 8h.
+function ajustarForaDoSono(data) {
+  const d = new Date(data)
+  const horaSP = Number(d.toLocaleString('en-US', { timeZone: 'America/Sao_Paulo', hour: 'numeric', hour12: false }))
+  if (horaSP >= 22 || horaSP < 8) {
+    // próximo dia 8h SP (UTC-3 fixo, sem horário de verão)
+    const diaSP = d.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
+    const base = new Date(`${diaSP}T08:00:00-03:00`)
+    if (base <= d) base.setUTCDate(base.getUTCDate() + 1)
+    return base
+  }
+  return d
+}
+
+// "Receber depois": repete até 3 avisos no ciclo (original + 2).
+const ADIAR_PUSH_HORAS = 2
+function validarPedidoAdiar({ token, tipo } = {}) {
+  if (typeof token !== 'string' || token.length < 20 || token.length > 4096) return null
+  if (!TIPOS_PUSH.includes(tipo)) return null
+  return { token, tipo }
+}
+
+module.exports = { TIPOS_PUSH, HORARIOS_PUSH, ADIAR_PUSH_HORAS, montarMensagemRepeticao, ajustarForaDoSono, validarPedidoAdiar, decidirPush, montarMensagemPush, montarApresentacaoPush, tokenMorto }

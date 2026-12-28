@@ -3160,6 +3160,21 @@ export default function PaisPage({ userPai, timer }) {
       ? pedida
       : "visao";
   });
+  // Abriu o painel: para as repetições do aviso push (máx. 3 no ciclo).
+  useEffect(() => {
+    if (!userPai?.uid) return;
+    (async () => {
+      try {
+        const [{ salvarResponsavel }, { serverTimestamp }] = await Promise.all([
+          import("../services/db"), import("firebase/firestore"),
+        ]);
+        await salvarResponsavel(userPai.uid, {
+          ultimoAcessoPainelEm: serverTimestamp(), pushLembrar: null,
+        });
+      } catch (_) { /* sem rede, o servidor confere a abertura depois */ }
+    })();
+  }, [userPai?.uid]);
+
   const [verDetalhesFilho, setVerDetalhesFilho] = useState(false);
   const [missoesExpandidas, setMissoesExpandidas] = useState({});
   const [config, setConfig] = useState({

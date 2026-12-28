@@ -19,7 +19,7 @@ const { exigirAppCheck } = require('./appcheck')
 const { estadoDescanso, ehFeriadoNacionalISO, ehSextaSP, hojeISO_SP, segundaDaSemanaISO, proximaSegundaISO } = require('./calendario')
 const { escolherPontoFraco, temaRevisao, relatorioDiagnostico } = require('./pontosFracos')
 const { periodosDosResumos, periodoAnteriorDe, montarResumo, normalizarFrequencias } = require('./resumo')
-const { decidirPush, montarMensagemPush, montarApresentacaoPush, tokenMorto } = require('./push')
+const { decidirPush, montarMensagemPush, montarMensagemRepeticao, ajustarForaDoSono, montarApresentacaoPush, tokenMorto, HORARIOS_PUSH, ADIAR_PUSH_HORAS, validarPedidoAdiar } = require('./push')
 const { montarGabarito } = require('./diagnostico')
 const {
   MAX_TOKENS_MENSAGEM_PAIS, MAX_TOKENS_ORIENTACAO_PAIS,
@@ -1746,12 +1746,17 @@ async function processarResumos(agora = new Date()) {
       const nome = (crianca.data().nome || 'Seu filho').split(' ')[0]
 
       // Mesmo formato de consulta da pausa automática (índice já existente); o período é filtrado abaixo
+      // Busca a partir do período mais antigo devido (inclui o anterior
+      // da comparação): sem teto de quantidade, para nunca subcontar
+      // quem fez muitas missões. Só missão concluída (feita) entra.
+      const antMaisAntigo = periodos.map(per => periodoAnteriorDe(per)?.inicio || per.inicio).sort()[0]
+      const desdeBusca = new Date(`${antMaisAntigo}T00:00:00-03:00`)
       const missoesSnap = await db.collection('missoes').doc(crianca.id).collection('geradas')
-        .where('feita', '==', true).orderBy('feitaEm', 'desc').limit(150).get()
+        .where('feita', '==', true).where('feitaEm', '>=', desdeBusca).orderBy('feitaEm', 'desc').get()
       const todasMissoes = missoesSnap.docs.map(d => d.data())
         .map(m => ({ ...m, dia: m.feitaEm?.toDate ? fmtDataSPServ(m.feitaEm.toDate()) : '' }))
       const sessSnap = await db.collection('quizSessions').where('codigoAcesso', '==', crianca.id)
-        .orderBy('criadoEm', 'desc').limit(120).get()
+        .where('criadoEm', '>=', desdeBusca).orderBy('criadoEm', 'desc').get()
       const todasSessoes = sessSnap.docs.map(d => d.data())
         .map(x => ({ ...x, dia: x.criadoEm?.toDate ? fmtDataSPServ(x.criadoEm.toDate()) : '' }))
       const progSnap = await db.collection('progresso').doc(crianca.id).get()
@@ -1770,9 +1775,7 @@ async function processarResumos(agora = new Date()) {
         let anterior = null
         const ant = periodoAnteriorDe(periodo)
         if (ant && (!desde || desde <= ant.inicio)) {
-          const cobre = (lista, limite) => lista.length < limite ||
-            (lista[lista.length - 1].dia && lista[lista.length - 1].dia <= ant.inicio)
-          if (cobre(todasMissoes, 150) && cobre(todasSessoes, 120)) {
+          if (ant.inicio >= antMaisAntigo) {
             anterior = {
               missoes: todasMissoes.filter(m => m.dia && m.dia >= ant.inicio && m.dia <= ant.fim),
               sessoes: todasSessoes.filter(x => x.dia >= ant.inicio && x.dia <= ant.fim),
@@ -1860,8 +1863,12 @@ async function processarPushPais(agora = new Date()) {
       if (criancaSnap.empty) continue
       const crianca = criancaSnap.docs[0]
       const nome = (crianca.data().nome || 'Seu filho').split(' ')[0]
+      // Só concluídas desta semana, sem teto: número exato, nunca
+      // missão gerada contada como feita, nunca subcontagem por limite.
       const missoesSnap = await db.collection('missoes').doc(crianca.id).collection('geradas')
-        .where('feita', '==', true).orderBy('feitaEm', 'desc').limit(60).get()
+        .where('feita', '==', true)
+        .where('feitaEm', '>=', new Date(`${segundaISO}T00:00:00-03:00`))
+        .orderBy('feitaEm', 'desc').get()
       const dias = new Set()
       let missoesSemana = 0
       for (const d of missoesSnap.docs) {
@@ -1882,7 +1889,7 @@ async function processarPushPais(agora = new Date()) {
       const resultado = await admin.messaging().sendEachForMulticast({
         tokens,
         data: {
-          title: msg.title, body: msg.body,
+          title: msg.title, body: msg.body, tipo: decisao.tipo,
           url: visual.url, icon: visual.icon, badge: visual.badge,
           image: visual.image, tag: visual.tag,
         },
@@ -1896,6 +1903,12 @@ async function processarPushPais(agora = new Date()) {
       const atualizacao = {
         ultimoPushChave: decisao.chave,
         ultimoPushEm: admin.firestore.FieldValue.serverTimestamp(),
+        // Repetição 1 em +2h se não abrir o painel (máx. 3 no ciclo).
+        pushLembrar: {
+          tipo: decisao.tipo, etapa: 1,
+          em: admin.firestore.Timestamp.fromDate(
+            ajustarForaDoSono(new Date(Date.now() + ADIAR_PUSH_HORAS * 3600 * 1000))),
+        },
       }
       if (vivos.length !== tokens.length) atualizacao.pushTokens = vivos
       await respDoc.ref.set(atualizacao, { merge: true })
@@ -1908,9 +1921,107 @@ async function processarPushPais(agora = new Date()) {
   return { enviados, desativado: false }
 }
 
-exports.enviarPushPais = onSchedule(
-  { schedule: '0 20 * * 3,5', timeZone: 'America/Sao_Paulo', region: 'us-central1', timeoutSeconds: 540 },
+// Quarta 20h e sexta 16h (pedido do Thiago, 28/12/2026). O resumo
+// semanal escrito continua gerado às 20h por enviarResumos — só o
+// aviso push de sexta mudou de horário.
+exports.enviarPushQuarta = onSchedule(
+  { schedule: HORARIOS_PUSH['lembrete-quarta'], timeZone: 'America/Sao_Paulo', region: 'us-central1', timeoutSeconds: 540 },
   async () => processarPushPais()
+)
+exports.enviarPushSexta = onSchedule(
+  { schedule: HORARIOS_PUSH['resumo-sexta'], timeZone: 'America/Sao_Paulo', region: 'us-central1', timeoutSeconds: 540 },
+  async () => processarPushPais()
+)
+
+// "Receber depois": o service worker manda o token do aparelho; quem
+// tem o token é o aparelho que recebeu. Agenda UM lembrete em 2 horas.
+exports.adiarPush = onRequest({ region: 'us-central1', cors: true, timeoutSeconds: 30 }, async (req, res) => {
+  try {
+    if (req.method !== 'POST') return res.status(405).json({ ok: false })
+    const pedido = validarPedidoAdiar(req.body || {})
+    if (!pedido) return res.status(400).json({ ok: false })
+    const snap = await db.collection('responsaveis')
+      .where('pushTokens', 'array-contains', pedido.token).limit(1).get()
+    if (snap.empty) return res.status(404).json({ ok: false })
+    const atual = snap.docs[0].data().pushLembrar
+    await snap.docs[0].ref.set({
+      pushLembrar: {
+        tipo: pedido.tipo,
+        etapa: Math.min(2, Math.max(1, Number(atual?.etapa) || 1)),
+        em: admin.firestore.Timestamp.fromDate(
+          ajustarForaDoSono(new Date(Date.now() + ADIAR_PUSH_HORAS * 3600 * 1000))),
+      },
+    }, { merge: true })
+    return res.json({ ok: true, horas: ADIAR_PUSH_HORAS })
+  } catch (err) {
+    console.error('[push] adiar falhou', err.message)
+    return res.status(500).json({ ok: false })
+  }
+})
+
+// De hora em hora: reenvia uma única vez quem pediu "receber depois",
+// com os números recalculados na hora (sempre dados reais). Limpa o
+// pedido antes de enviar para nunca repetir em loop.
+exports.enviarLembretesPush = onSchedule(
+  { schedule: '5 * * * *', timeZone: 'America/Sao_Paulo', region: 'us-central1', timeoutSeconds: 540 },
+  async () => {
+    const cfgSnap = await db.collection('config').doc('push').get()
+    if (!cfgSnap.exists || cfgSnap.data().ativado !== true) return
+    const agora = admin.firestore.Timestamp.now()
+    const snap = await db.collection('responsaveis').where('pushLembrar.em', '<=', agora).get()
+    for (const respDoc of snap.docs) {
+      try {
+        const resp = respDoc.data()
+        const tipo = resp.pushLembrar?.tipo
+        const etapa = Math.min(2, Math.max(1, Number(resp.pushLembrar?.etapa) || 1))
+        // Abriu o painel depois do aviso: para de repetir.
+        const abriuEm = resp.ultimoAcessoPainelEm?.toMillis ? resp.ultimoAcessoPainelEm.toMillis() : 0
+        const ultimoEm = resp.ultimoPushEm?.toMillis ? resp.ultimoPushEm.toMillis() : 0
+        if (abriuEm > ultimoEm) {
+          await respDoc.ref.set({ pushLembrar: admin.firestore.FieldValue.delete() }, { merge: true })
+          continue
+        }
+        // Próxima repetição amanhã de manhã, ou encerra (máx. 3 no ciclo).
+        if (etapa < 2) {
+          await respDoc.ref.set({ pushLembrar: {
+            tipo, etapa: etapa + 1,
+            em: admin.firestore.Timestamp.fromDate(
+              ajustarForaDoSono(new Date(Date.now() + 14 * 3600 * 1000))),
+          } }, { merge: true })
+        } else {
+          await respDoc.ref.set({ pushLembrar: admin.firestore.FieldValue.delete() }, { merge: true })
+        }
+        if (resp.status === 'inativo' || !tipo) continue
+        const tokens = Array.isArray(resp.pushTokens)
+          ? resp.pushTokens.filter(tk => typeof tk === 'string' && tk.length >= 20) : []
+        if (!tokens.length) continue
+        const criancaSnap = await db.collection('criancas').where('parentId', '==', respDoc.id).limit(1).get()
+        if (criancaSnap.empty) continue
+        const crianca = criancaSnap.docs[0]
+        const nome = (crianca.data().nome || 'Seu filho').split(' ')[0]
+        const hojeISO = fmtDataSPServ(new Date())
+        const segundaISO = segundaDaSemanaISO(hojeISO)
+        const missoesSnap = await db.collection('missoes').doc(crianca.id).collection('geradas')
+          .where('feita', '==', true)
+          .where('feitaEm', '>=', new Date(`${segundaISO}T00:00:00-03:00`))
+          .orderBy('feitaEm', 'desc').get()
+        const dias = new Set(); let missoesSemana = 0
+        for (const d of missoesSnap.docs) {
+          const dia = d.data().feitaEm?.toDate ? fmtDataSPServ(d.data().feitaEm.toDate()) : ''
+          if (dia && dia >= segundaISO && dia <= hojeISO) { missoesSemana++; dias.add(dia) }
+        }
+        const msg = montarMensagemRepeticao({ tipo, etapa, nome, missoesSemana })
+        const visual = montarApresentacaoPush(tipo)
+        await admin.messaging().sendEachForMulticast({
+          tokens,
+          data: { title: msg.title, body: msg.body, tipo, url: visual.url, icon: visual.icon, badge: visual.badge, image: visual.image, tag: visual.tag },
+          webpush: { headers: { Urgency: 'normal', TTL: '86400' }, fcmOptions: { link: visual.link } },
+        })
+      } catch (err) {
+        console.error('[push] lembrete falhou', refMascarada(respDoc.id), err.message)
+      }
+    }
+  }
 )
 
 // ═══════════════════════════════════════════════════════════════════════

@@ -94,7 +94,7 @@ test('montarResumo rico fica curto: no máximo 5 linhas, sem perder o essencial'
   assert.ok(linhas.length <= 5, `resumo com ${linhas.length} linhas`)
   const texto = linhas.join('\n')
   assert.match(texto, /10 missões concluídas/) // desempenho
-  assert.match(texto, /média 74%/)
+  assert.match(texto, /média 73%/)
   assert.match(texto, /Atenção: 2 missões muito rápidas/) // onde precisa de atenção
   assert.match(texto, /Para conversar:/) // próximo passo
 })
@@ -194,4 +194,17 @@ test('comparação sem dado anterior não é inventada; período anterior calcul
     progresso: null, nomesDisciplina: { ciencias: 'Ciências' },
   })
   assert.doesNotMatch(linhas.join('\n'), /Comparando/)
+})
+
+test('veracidade: media nunca arredonda para cima', () => {
+  const linhas = montarResumo({
+    nome: 'Onze', periodo: { tipo: 'semanal' },
+    missoes: [{ disciplina: 'matematica', dia: '2026-12-28', tema: 'Frações' }],
+    sessoes: [{ disciplina: 'matematica', percentual: 69.9, acertos: 7, total: 10, tempoSegundos: 119 }],
+    progresso: {}, nomesDisciplina: { matematica: 'Matemática' },
+  })
+  const tudo = linhas.join(' ')
+  assert.match(tudo, /média 69%/)
+  assert.doesNotMatch(tudo, /70%|Foi bem/)
+  assert.match(tudo, /~1 min/)
 })

@@ -56,13 +56,42 @@ messaging.onBackgroundMessage((payload) => {
     lang: "pt-BR",
     dir: "ltr",
     vibrate: [120, 60, 120],
-    actions: [{ action: "abrir", title: "Ver no EduPlay" }],
-    data: { url: dados.url || "/pais?secao=visao" },
+    actions: [{ action: "abrir", title: "Ver no EduPlay" }, { action: "adiar", title: "Receber depois" }],
+    data: { url: dados.url || "/pais?secao=visao", tipo: dados.tipo || "" },
   });
 });
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
+  // "Receber depois": agenda UM lembrete em 2 horas no servidor.
+  // O token sai da inscrição push deste aparelho (prova de posse).
+  if (event.action === "adiar") {
+    const tipo = (event.notification.data && event.notification.data.tipo) || "";
+    event.waitUntil(
+      self.registration.pushManager.getSubscription().then((inscricao) => {
+        const endpoint = inscricao && inscricao.endpoint ? inscricao.endpoint : "";
+        const token = endpoint.split("/").pop();
+        return fetch("https://us-central1-eduplay-saber.cloudfunctions.net/adiarPush", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ token: token, tipo: tipo }),
+        });
+      }).then((r) => {
+        if (r && r.ok) {
+          return self.registration.showNotification("Combinado 🌱", {
+            body: "Te lembro de novo em 2 horas.",
+            icon: "/icons/icon-512.png", tag: "eduplay-adiado", lang: "pt-BR",
+          });
+        }
+        return self.registration.showNotification("Não consegui adiar", {
+          body: "Toque para abrir o EduPlay e ver agora.",
+          icon: "/icons/icon-512.png", tag: "eduplay-adiado", lang: "pt-BR",
+          data: { url: "/pais?secao=visao" },
+        });
+      }).catch(() => {}),
+    );
+    return;
+  }
   const destino = (event.notification.data && event.notification.data.url) || "/pais?secao=visao";
   event.waitUntil(
     clients.matchAll({ type: "window", includeUncontrolled: true }).then((janelas) => {

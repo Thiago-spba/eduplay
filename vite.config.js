@@ -35,11 +35,12 @@ export default defineConfig({
         // og-image...): ~1,5 MB baixados na primeira visita de quem só veio
         // conhecer a página. Chunks lazy entram no cache de runtime abaixo
         // quando a tela é usada de verdade — e ficam para as próximas visitas.
-        globPatterns: [
-          'assets/index-*.js',
-          'assets/index-*.css',
-          'assets/vendor-core-*.js',
-        ],
+        // Todos os chunks entram no precache: a versao nova so assume
+        // depois de baixar o conjunto inteiro, sem misturar index novo
+        // com chunk velho (ou o contrario) — mistura que quebrou
+        // /pais, /login e /demo em 28/12/2026. Custo: ~1,5 MB na
+        // primeira visita, em segundo plano.
+        globPatterns: ['assets/*.js', 'assets/*.css'],
         navigateFallback: null,
         skipWaiting: true,
         clientsClaim: true,
@@ -56,8 +57,8 @@ export default defineConfig({
             urlPattern: ({ request }) => request.mode === 'navigate',
             handler: 'NetworkFirst',
             options: {
-              cacheName: 'paginas-v2',
-              networkTimeoutSeconds: 3,
+              cacheName: 'paginas-v3',
+              networkTimeoutSeconds: 5,
               cacheableResponse: { statuses: [200] },
             },
           },
