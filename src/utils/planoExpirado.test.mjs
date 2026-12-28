@@ -100,17 +100,17 @@ test("currículo da prévia continua igual ao currículo do servidor", () => {
 test("tela expirada é clara, honesta e só oferece as saídas permitidas", () => {
   const tela = ler("components/PlanoExpiradoCrianca.jsx");
   for (const trecho of [
-    "PLANO EXPIRADO — MISSÕES EM PAUSA",
-    "Os 5 dias grátis terminaram",
+    "Missões em pausa",
+    "Os 5 dias úteis grátis terminaram",
     "não começam de novo nesta conta",
     "Depois que o pagamento for confirmado",
     "O que",
     "já aprendeu",
     "pode aprender",
     "Vídeos do assunto, dentro do EduPlay",
-    "proteção rigorosa e filtro pela série",
+    "Os vídeos são escolhidos para a sua série",
     "assistir com um adulto por perto",
-    "Sou o responsável — assinar e liberar",
+    "Sou responsável — assinar e liberar",
     "Avisar meu responsável pelo WhatsApp",
     "Sair / trocar de usuário",
     "prefers-reduced-motion",

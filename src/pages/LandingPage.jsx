@@ -10,9 +10,9 @@ import { precoTexto } from "../utils/precos";
 // frase digitando e trocando.
 const PROMESSA = {
   responsavel:
-    "Missões diárias do 6º ao 9º ano, no celular — e você recebe o resumo do que ele aprendeu.",
+    "Missões em dias de aula, do 6º ao 9º ano, no celular — e você recebe o resumo do que seu filho fez.",
   estudante:
-    "Missões diárias do 6º ao 9º ano: leitura, quiz e desafio, com XP e medalhas.",
+    "Missões em dias de aula, do 6º ao 9º ano: leitura, quiz e desafio, com pontos (XP) e medalhas.",
 };
 
 /* ── Planta mascote ── */
@@ -192,13 +192,13 @@ const BENEFICIOS = [
   },
   {
     icone: "🤖",
-    titulo: "Missões geradas por IA",
-    desc: "Conteúdo exclusivo baseado no Currículo Paulista, gerado sob medida.",
+    titulo: "Missões criadas com inteligência artificial (IA)",
+    desc: "Conteúdo do Currículo Paulista da série e do bimestre, com revisão de professores especialistas e pedagogos nos itens sinalizados.",
   },
   {
     icone: "🏫",
-    titulo: "Caminho para escolas de excelência",
-    desc: "ETEC, IFSP, ISMART e colégios de prestígio — o EduPlay prepara para todos.",
+    titulo: "Base para os próximos passos",
+    desc: "Reforço do conteúdo do 6º ao 9º ano, que também ajuda na preparação para processos seletivos como os da ETEC e do IFSP.",
   },
 ];
 
@@ -226,7 +226,7 @@ function CardBeneficios({ tema }) {
           margin: "0 0 12px",
         }}
       >
-        O que você encontra no painel
+        O que o EduPlay oferece
       </p>
       <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
         {BENEFICIOS.map((b) => (
@@ -510,7 +510,7 @@ export default function LandingPage({ onComecar, onResponsavel, mostrarDemo = tr
             }}
           >
             {publico === "estudante" ? (
-              "Começar minha aventura →"
+              "Entrar com meu código →"
             ) : (
               "Testar 5 dias úteis grátis →"
             )}
@@ -537,7 +537,7 @@ export default function LandingPage({ onComecar, onResponsavel, mostrarDemo = tr
           >
             🎁 Testar uma mini-missão grátis — sem cadastro
             <span style={{ display: "block", fontSize: "0.78rem", fontWeight: 700, marginTop: 2 }}>
-              Escolha série, bimestre e disciplina · depois, 5 dias úteis grátis · a partir de {precoTexto(1)}
+              Escolha série, bimestre e disciplina · Teste completo: 5 dias úteis grátis, sem cartão · Depois, a partir de {precoTexto(1)}
             </span>
           </button>
           )}
@@ -550,7 +550,7 @@ export default function LandingPage({ onComecar, onResponsavel, mostrarDemo = tr
               textAlign: "center",
             }}
           >
-            5 dias úteis grátis · Sem compromisso · Cancele quando quiser
+            5 dias úteis grátis, sem cartão · Sem fidelidade
           </p>
 
           {/* Benefícios depois dos botões: no celular, o próximo passo

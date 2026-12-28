@@ -111,7 +111,7 @@ test("as mensagens dos três públicos são diferentes entre si", () => {
 test("guarda: página inicial abre no responsável, promessa fixa e clara", () => {
   const landing = readFileSync(new URL("../pages/LandingPage.jsx", import.meta.url), "utf8");
   assert.match(landing, /useState\("responsavel"\)/);
-  assert.match(landing, /Missões diárias do 6º ao 9º ano/);
+  assert.match(landing, /Missões em dias de aula, do 6º ao 9º ano/);
   assert.match(landing, /Testar 5 dias úteis grátis/);
   assert.doesNotMatch(landing, /Typewriter|máquina de escrever/i);
   assert.doesNotMatch(landing, /#8A9BAA/);
@@ -135,6 +135,6 @@ test("guarda: compartilhamento no HTML sem promessa proibida", () => {
 
 test("guarda: texto dos resumos diz diário e de sexta juntos", () => {
   const vendas = readFileSync(new URL("../components/VendasResponsavel.jsx", import.meta.url), "utf8");
-  assert.match(vendas, /resumo diário e de sexta/);
+  assert.match(vendas, /resumo do dia e resumo da semana/);
   assert.doesNotMatch(vendas, /resumo diário, semanal ou mensal/);
 });

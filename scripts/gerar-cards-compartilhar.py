@@ -370,7 +370,7 @@ def rodape(d, cta, linha_preco):
 
 CTA_PAI = "5 dias úteis grátis · sem cartão"
 PRECO_PAI = "depois, a partir de R$ 20/mês · eduplay.olloapp.com.br"
-CTA_CRIANCA = "5 dias úteis grátis para testar"
+CTA_CRIANCA = "5 dias úteis grátis · sem cartão"
 PRECO_CRIANCA = "depois, a partir de R$ 20/mês · eduplay.olloapp.com.br"
 CTA_COLEGA = "Mini-missão grátis · sem cadastro"
 PRECO_COLEGA = "eduplay.olloapp.com.br/demo"
@@ -416,7 +416,7 @@ def cena_pai_celular(d):
     planta(d, (540, 688), altura=228, folhas=4, com_flor=True)
     livro(d, 540, 682, 300)
     # chips de missão na tela
-    for i, (rotulo, cor) in enumerate([("Matemática", (0, 200, 150)), ("Português", (59, 130, 246)), ("Ciências · hoje", (245, 158, 11))]):
+    for i, (rotulo, cor) in enumerate([("Matemática", (0, 200, 150)), ("Português", (59, 130, 246)), ("Ciências", (245, 158, 11))]):
         cy = 712 + i * 44
         f = fonte_texto(27, negrito=True)
         larg = d.textlength(rotulo, font=f) / SS
@@ -586,8 +586,8 @@ CARDS = [
     {
         "arquivo": "pai-celular.jpg",
         "publico": "pai -> pai",
-        "titulo": [[("O celular dele,", BRANCO)], [("aprendendo ", VERDE_CLARO), ("de verdade.", BRANCO)]],
-        "sub": "Missões diárias do 6º ao 9º ano, no conteúdo da série.",
+        "titulo": [[("O celular dele,", BRANCO)], [("agora para aprender ", VERDE_CLARO), ("de verdade.", BRANCO)]],
+        "sub": "Missões em dias de aula, do 6º ao 9º ano, no conteúdo da série.",
         "cena": cena_pai_celular,
         "cta": CTA_PAI,
         "preco": PRECO_PAI,
@@ -606,7 +606,7 @@ CARDS = [
         "arquivo": "pai-ja-estudou.jpg",
         "publico": "pai -> pai",
         "titulo": [[("“Já estudou?”", BRANCO)], [("O resumo ", VERDE_CLARO), ("responde.", BRANCO)]],
-        "sub": "Resumo do dia e de sexta para você acompanhar.",
+        "sub": "Resumo do dia e da semana para você acompanhar.",
         "cena": cena_pai_ja_estudou,
         "cta": CTA_PAI,
         "preco": PRECO_PAI,
@@ -616,7 +616,7 @@ CARDS = [
         "arquivo": "crianca-conquista.jpg",
         "publico": "criança -> pais",
         "titulo": [[("Olha o que eu", BRANCO)], [("aprendi ", AMARELO), ("hoje!", BRANCO)]],
-        "sub": "Missões, XP e medalhas — e você acompanha tudo.",
+        "sub": "Missões, XP e medalhas — e você acompanha pelo resumo.",
         "cena": cena_crianca_conquista,
         "cta": CTA_CRIANCA,
         "preco": PRECO_CRIANCA,
@@ -644,7 +644,7 @@ CARDS = [
     {
         "arquivo": "colega-xp.jpg",
         "publico": "criança -> colega",
-        "titulo": [[("Bora juntar ", BRANCO), ("XP?", AMARELO)], [("E você, ", VERDE_CLARO), ("já começou?", BRANCO)]],
+        "titulo": [[("Bora juntar ", BRANCO), ("XP?", AMARELO)], [("Já começou?", BRANCO)]],
         "sub": "Missões, XP e medalhas fazem a planta florescer.",
         "cena": cena_colega_xp,
         "cta": CTA_COLEGA,

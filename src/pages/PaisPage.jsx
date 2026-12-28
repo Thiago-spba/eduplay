@@ -95,7 +95,7 @@ const FRASES_LOADING = [
   "Analisando o currículo escolar do seu filho...",
   "Preparando um plano pedagógico personalizado...",
   "Construindo atividades que desafiam e ensinam...",
-  "Cada missão é única — feita sob medida para ele...",
+  "Montando a missão para a série da sua criança...",
   "Transformando conhecimento em aventura...",
   "Quase pronto — seu filho vai se surpreender...",
 ];
@@ -378,7 +378,7 @@ const CATEGORIAS_ESCOLAS = [
           info: "Olimpíada Brasileira de Astronomia — aplicada em abril",
           custo: "Gratuito",
           detalhe:
-            "Participar já destaca o aluno. Medalha de ouro = bolsa ISMART automática.",
+            "Participar já destaca o aluno. Medalha de ouro pode ajudar em bolsas — confira as regras de cada programa.",
         },
         {
           nome: "OBPC",
@@ -393,7 +393,7 @@ const CATEGORIAS_ESCOLAS = [
           info: "Nível 1 — alunos do 6º e 7º ano",
           custo: "Gratuito",
           detalhe:
-            "Medalha de ouro garante bolsa de iniciação científica pelo CNPq.",
+            "Medalha de ouro pode ajudar em bolsas de iniciação científica — confira as regras do programa.",
         },
         {
           nome: "OBF",
@@ -1027,7 +1027,7 @@ function RelatorioTab({ c, e, filho, getMissoesConcluidas, getProgresso, missoes
         setProgresso(p);
         // Histórico antigo não pode parecer "sem relatório": se nada
         // caiu nos últimos 30 dias mas há missões anteriores, abre
-        // direto em "Todo histórico".
+        // direto em "Todo o histórico".
         if (lista.length > 0) {
           const limite = Date.now() - 30 * 24 * 60 * 60 * 1000;
           const temRecente = lista.some((sessao) => {
@@ -1097,7 +1097,7 @@ function RelatorioTab({ c, e, filho, getMissoesConcluidas, getProgresso, missoes
         ? "Últimos 7 dias"
         : periodo === "30dias"
           ? "Últimos 30 dias"
-          : "Todo histórico";
+          : "Todo o histórico";
 
     const linhas = sessoesFiltradas
       .map((s, i) => {
@@ -1200,7 +1200,7 @@ function RelatorioTab({ c, e, filho, getMissoesConcluidas, getProgresso, missoes
         {[
           { id: "7dias", label: "📅 Últimos 7 dias", dias: 7 },
           { id: "30dias", label: "📆 Últimos 30 dias", dias: 30 },
-          { id: "todo", label: "📚 Todo histórico", dias: "todo" },
+          { id: "todo", label: "📚 Todo o histórico", dias: "todo" },
         ].map((opcao) => (
           <button
             key={opcao.id}
@@ -1678,7 +1678,7 @@ const SUGESTOES_ORIENTACAO = [
   "Como lidar com notas baixas sem criar conflito?",
   "Como saber se meu filho tem dificuldade de aprendizagem?",
   "Como equilibrar tempo de tela e estudos?",
-  "Como conversar com meu filho sobre a escola sem que ele feche?",
+  "Como conversar com meu filho sobre a escola sem que meu filho se feche?",
 ];
 
 function OrientacaoTab({ c, e, filho, getMissoesConcluidas, totalConcluidas }) {
@@ -2603,7 +2603,7 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
         const r = await fn({
           codigoAcesso: filho.id,
           emailResponsavel: emailFinal,
-          nomeResponsavel: userPai?.displayName || "Responsavel",
+          nomeResponsavel: userPai?.displayName || "Responsável",
           periodo,
         });
         if (r.data?.qrCode) {
@@ -2616,7 +2616,7 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
         const r = await fn({
           codigoAcesso: filho.id,
           emailResponsavel: emailFinal,
-          nomeResponsavel: userPai?.displayName || "Responsavel",
+          nomeResponsavel: userPai?.displayName || "Responsável",
           periodo,
         });
         if (r.data?.checkoutUrl) {
@@ -2804,12 +2804,12 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
               letterSpacing: 1,
             }}
           >
-            ⚡ PIX gerado — pague agora
+            ⚡ Pix gerado — pague agora
           </p>
           {pixData.qrCodeBase64 && (
             <img
               src={`data:image/png;base64,${pixData.qrCodeBase64}`}
-              alt="QR Code PIX"
+              alt="QR Code Pix"
               style={{
                 width: 160,
                 height: 160,
@@ -2866,7 +2866,7 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
                 setPixCopiado(true);
                 setTimeout(() => setPixCopiado(false), 2500);
               } catch {
-                setErro("Não consegui copiar o código PIX automaticamente. Segure o dedo sobre o código e copie manualmente, ou pague pelo QR Code.");
+                setErro("Não consegui copiar o código Pix automaticamente. Segure o dedo sobre o código e copie manualmente, ou pague pelo QR Code.");
               }
             }}
             style={{
@@ -2882,7 +2882,7 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
               fontFamily: "'Nunito', sans-serif",
             }}
           >
-            {pixCopiado ? "✅ Copiado!" : "📋 Copiar código PIX"}
+            {pixCopiado ? "✅ Copiado!" : "📋 Copiar código Pix"}
           </button>
         </div>
       )}
@@ -2948,8 +2948,8 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
         {carregando
           ? "Aguarde..."
           : metodo === "pix"
-            ? `⚡ Gerar QR Code PIX — R$${precoFamilia(qtdFilhos, periodo)}`
-            : `🚀 Garantir acesso — R$${precoFamilia(qtdFilhos, periodo)}/${periodo === "anual" ? "ano" : "mês"}`}
+            ? `⚡ Gerar QR Code Pix — R$ ${precoFamilia(qtdFilhos, periodo)}`
+            : `🚀 Assinar — R$ ${precoFamilia(qtdFilhos, periodo)}/${periodo === "anual" ? "ano" : "mês"}`}
       </button>
 
       <p
@@ -3008,38 +3008,38 @@ export default function PaisPage({ userPai, timer }) {
   const [frasesIdx, setFrasesIdx] = useState(0);
   const FRASES_ASSINAR = [
     {
-      t: "O EduPlay é um ",
-      accent: "professor particular no celular",
-      end: " — todos os dias, no horário que seu filho quiser.",
+      t: "Missões de estudo no celular, ",
+      accent: "nos dias de aula",
+      end: " — leitura, quiz, atividade e explicação com as próprias palavras.",
     },
     {
-      t: "Uma vaga na ETEC custa zero reais. ",
-      accent: `O preparo custa ${precoTexto(filhos.length || 1)} para ${rotuloFilhos(filhos.length || 1)}.`,
+      t: "Reforço nas matérias da escola, ",
+      accent: `a partir de ${precoTexto(filhos.length || 1)} para ${rotuloFilhos(filhos.length || 1)}.`,
       end: "",
     },
     {
-      t: "Enquanto outros pais pagam R$400 em cursinho, ",
-      accent: `você investe ${textoPorDia(filhos.length || 1)}.`,
+      t: "Você acompanha pelo resumo ",
+      accent: "o que foi estudado, onde foi bem e onde precisa de atenção.",
       end: "",
     },
     {
       t: "Você sabe o que seu filho estudou hoje? ",
-      accent: "Com o EduPlay, você sabe.",
+      accent: "O resumo do dia mostra.",
       end: "",
     },
     {
-      t: "Um ",
-      accent: "orientador especializado em comportamento educacional",
-      end: " no seu celular, a qualquer hora.",
+      t: "Um assistente para tirar dúvidas ",
+      accent: "sobre rotina e estudos",
+      end: ", direto no painel.",
     },
     {
-      t: "O hábito de estudar leva 21 dias para se formar. ",
-      accent: "Não pare agora.",
+      t: "Estudar um pouco por dia de aula ",
+      accent: "ajuda a criar o hábito.",
       end: "",
     },
     {
-      t: "Consistência é o que separa ",
-      accent: "quem sonha de quem conquista a vaga.",
+      t: "Garantia de 30 dias, ",
+      accent: "nas condições dos Termos de Uso.",
       end: "",
     },
   ];
@@ -3609,7 +3609,7 @@ export default function PaisPage({ userPai, timer }) {
               ? "Fim de semana e feriado são de descanso: as missões voltam no próximo dia de aula, às 6h."
               : err?.message === "LIMITE_PENDENTES"
               ? "Seu filho ainda tem missões pendentes. Novas missões são liberadas quando ele concluir as atuais com pelo menos 60% de acertos."
-              : "Erro ao gerar missao.",
+              : "Não consegui gerar a missão agora. Confira a conexão e tente de novo.",
         topicos: [],
       });
     } finally {
@@ -3839,7 +3839,7 @@ export default function PaisPage({ userPai, timer }) {
                 margin: "0 0 6px",
               }}
             >
-              Bem-vindo ao EduPlay
+              Boas-vindas ao EduPlay
             </h1>
             <p style={{ fontSize: "0.85rem", color: c.textoSub, margin: 0 }}>
               Olá,{" "}
@@ -4015,7 +4015,7 @@ export default function PaisPage({ userPai, timer }) {
                 fontFamily: "'Nunito', sans-serif",
               }}
             >
-              {salvandoECA ? "Salvando..." : "Confirmar e Continuar →"}
+              {salvandoECA ? "Salvando..." : "Confirmar e continuar →"}
             </button>
           </div>
         </div>
@@ -4509,7 +4509,7 @@ export default function PaisPage({ userPai, timer }) {
                     lineHeight: 1.4,
                   }}
                 >
-                  {filho?.nome?.split(" ")[0]} tem 1 dia de estudo gratuito
+                  {filho?.nome?.split(" ")[0]} tem 1 dia útil grátis
                   restante.
                 </p>
                 <p
@@ -4540,7 +4540,7 @@ export default function PaisPage({ userPai, timer }) {
                 fontFamily: "'Nunito', sans-serif",
               }}
             >
-              Garantir acesso agora
+              Assinar agora
             </button>
           </div>
         )}
@@ -4571,7 +4571,7 @@ export default function PaisPage({ userPai, timer }) {
                     lineHeight: 1.4,
                   }}
                 >
-                  Os 5 dias grátis já foram usados neste e-mail ou neste aparelho.
+                  Os 5 dias úteis grátis já foram usados neste e-mail ou neste aparelho.
                 </p>
                 <p
                   style={{
@@ -4639,7 +4639,7 @@ export default function PaisPage({ userPai, timer }) {
                       lineHeight: 1.4,
                     }}
                   >
-                    Seu PIX vence em {pixDiasRestantes}{" "}
+                    Seu acesso pago via Pix termina em {pixDiasRestantes}{" "}
                     {pixDiasRestantes === 1 ? "dia" : "dias"}.
                   </p>
                   <p
@@ -5637,7 +5637,7 @@ export default function PaisPage({ userPai, timer }) {
                   boxShadow: "0 4px 14px rgba(37,211,102,0.35)",
                 }}
               >
-                📲 Compartilhar progresso com outro pai
+                📲 Compartilhar progresso com outro responsável
               </button>
             )}
 
@@ -5724,7 +5724,7 @@ export default function PaisPage({ userPai, timer }) {
                           margin: 0,
                         }}
                       >
-                        📋 Missões Pendentes
+                        📋 Missões pendentes
                       </p>
                       <span
                         style={{
@@ -5769,7 +5769,7 @@ export default function PaisPage({ userPai, timer }) {
                                 margin: "0 0 12px",
                               }}
                             >
-                              Vá na aba Missões e gere a primeira missão do dia
+                              Vá à aba Missões e gere a primeira missão do dia
                               para seu filho.
                             </p>
                             <button
@@ -5923,7 +5923,7 @@ export default function PaisPage({ userPai, timer }) {
                           margin: 0,
                         }}
                       >
-                        ✅ Feitas Hoje
+                        ✅ Feitas hoje
                       </p>
                       <span
                         style={{
@@ -6522,7 +6522,7 @@ export default function PaisPage({ userPai, timer }) {
             </p>
             <p style={{ margin: "0 0 12px", fontSize: "0.82rem", color: c.textoSub, lineHeight: 1.55 }}>
               Avaliação curta das 5 disciplinas, no nível da série e do bimestre de {filho?.nome?.split(" ")[0] || "seu filho"}.
-              Você recebe um relatório breve e decide se quer a revisão na segunda-feira.
+              Você recebe um resumo curto e pode agendar uma revisão na segunda-feira.
             </p>
             {filho?.diagnostico?.status === "concluido" && filho.diagnostico.relatorio ? (
               <>
@@ -6583,7 +6583,7 @@ export default function PaisPage({ userPai, timer }) {
             ) : (
               <button onClick={pedirDiagnostico} disabled={diagCarregando}
                 style={{ width: "100%", padding: "12px", borderRadius: 12, border: "none", background: "#0F6E56", color: "#E1F5EE", fontWeight: 800, fontSize: "0.88rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", boxSizing: "border-box" }}>
-                {diagCarregando ? "Pedindo..." : "Pedir avaliação diagnóstica"}
+                {diagCarregando ? "Pedindo..." : "Pedir avaliação rápida"}
               </button>
             )}
             {diagMsg && (
@@ -6753,7 +6753,7 @@ export default function PaisPage({ userPai, timer }) {
                     ? pendentesAtingido
                       ? `${pendentes} pendente(s) de ${limiteMissoes}. Novas missões liberam quando ele concluir com pelo menos 60% de acertos.`
                       : "Volte amanhã."
-                    : "Cada missão é única e personalizada."}
+                    : "Cada missão é montada para a série e o bimestre da criança."}
                 </p>
               </div>
               <div style={{ display: "flex", gap: 4 }}>
@@ -7252,7 +7252,7 @@ export default function PaisPage({ userPai, timer }) {
             <p style={{ fontSize: "0.88rem", color: c.textoSub, margin: "0 0 12px", lineHeight: 1.6 }}>
               {filho?.nome?.split(" ")[0] || "Seu filho"} tem acesso completo ao EduPlay.
               {planoAtivoCliente(filho).tipo === "pix"
-                ? ` Seu PIX vale por mais ${planoAtivoCliente(filho).diasRestantes} ${planoAtivoCliente(filho).diasRestantes === 1 ? "dia" : "dias"} — renove antes de acabar.`
+                ? ` Seu acesso pago via Pix vale por mais ${planoAtivoCliente(filho).diasRestantes} ${planoAtivoCliente(filho).diasRestantes === 1 ? "dia" : "dias"} — renove antes de acabar.`
                 : " A renovação é automática no cartão."}
             </p>
             <p style={{ fontSize: "0.78rem", color: c.textoSub, margin: 0 }}>
@@ -7497,12 +7497,12 @@ export default function PaisPage({ userPai, timer }) {
                 {
                   icone: "🏫",
                   titulo: "Professor particular no celular",
-                  sub: "Missões diárias alinhadas ao currículo da escola — sem precisar sair de casa.",
+                  sub: "Missões nos dias de aula, seguindo os assuntos da série e do bimestre.",
                 },
                 {
                   icone: "📱",
                   titulo: "O controle nas suas mãos",
-                  sub: "Você acompanha tudo — matérias, acertos, progresso e dias de estudo.",
+                  sub: "Você vê as missões feitas, as matérias, os acertos e os dias de estudo.",
                 },
                 {
                   icone: "🧠",
@@ -7511,18 +7511,18 @@ export default function PaisPage({ userPai, timer }) {
                 },
                 {
                   icone: "🏆",
-                  titulo: "Preparação para ETEC, IFSP e colégios federais",
-                  sub: `Uma vaga na ETEC custa zero reais. O preparo custa ${precoTexto(filhos.length || 1)} para ${rotuloFilhos(filhos.length || 1)}.`,
+                  titulo: "Reforço para os próximos passos",
+                  sub: "Base nas matérias do 6º ao 9º ano, que também ajuda em vestibulinhos como o da ETEC.",
                 },
                 {
                   icone: "📊",
                   titulo: "Relatório completo de progresso",
-                  sub: "Veja exatamente o que seu filho aprendeu, com histórico e PDF para guardar.",
+                  sub: "Veja as missões, os acertos e o progresso, com histórico e PDF para guardar.",
                 },
                 {
                   icone: "🔄",
-                  titulo: "Missões únicas, nunca repetidas",
-                  sub: "A IA cria atividades diferentes a cada vez — sempre alinhadas ao currículo.",
+                  titulo: "Missões montadas a cada dia",
+                  sub: "Criadas com inteligência artificial para a série e o bimestre da criança.",
                 },
               ].map((b, i) => (
                 <div
@@ -7597,11 +7597,11 @@ export default function PaisPage({ userPai, timer }) {
                   fontWeight: 600,
                 }}
               >
-                Enquanto outros pais pagam{" "}
                 <strong style={{ color: "#0F6E56" }}>
-                  R$400/mês em cursinho
+                  Garantia de 30 dias
                 </strong>
-                , você investe {textoPorDia(filhos.length || 1)}.
+                , nas condições dos Termos de Uso — e 5 dias úteis grátis,
+                sem cartão, para testar antes de pagar.
               </p>
             </div>
 

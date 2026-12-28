@@ -37,7 +37,7 @@ test("sessão do responsável sobrevive à tela da criança", () => {
 test("garantia de 30 dias aparece uma vez só na página do responsável", () => {
   const landing = ler("pages/LandingPage.jsx");
   const vendas = ler("components/VendasResponsavel.jsx");
-  const blocos = (landing + vendas).match(/<strong>Garantia de 30 dias:<\/strong>/g) || [];
+  const blocos = (landing + vendas).match(/<strong>Garantia de 30 dias, com condições:<\/strong>/g) || [];
   assert.equal(blocos.length, 1);
   // Fora do FAQ (que pode responder sobre a garantia), a frase aparece
   // uma vez só: bloco do plano. Selo/frase solta duplicada não volta.

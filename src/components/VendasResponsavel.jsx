@@ -52,19 +52,19 @@ const linha = (cor, w = "100%") => <div style={{ height: 5, width: w, background
 
 const PERGUNTAS = [
   ["Para qual série é o EduPlay?", "Do 6º ao 9º ano do Ensino Fundamental, seguindo o Currículo Paulista de cada série e bimestre — o bimestre muda sozinho pelo calendário escolar."],
-  ["Quanto tempo por dia?", "Cerca de 30 minutos: 3 missões de ~10 minutos, de segunda a sexta. Sexta a partir das 18h, no fim de semana e em feriado nacional o app pausa para descanso e convivência em família, e volta no próximo dia de aula às 6h. Na sexta, uma missão revisa os pontos fracos da semana."],
-  ["Preciso montar as missões?", "Não. O sistema gera as missões automaticamente todo dia útil. Você pode gerar outras quando quiser pelo Painel dos Pais."],
-  ["Como sei que meu filho aprendeu de verdade?", "Além do quiz, ele explica com as próprias palavras (escrevendo ou falando) e a IA dá uma nota. No painel você vê o tempo, as tentativas e a explicação dele."],
-  ["Funciona no celular?", "Sim. Funciona no navegador de qualquer celular, tablet ou computador, e pode ser instalado como aplicativo — sem loja."],
+  ["Quanto tempo por dia?", "Cerca de 30 minutos por dia de aula: 3 missões de aproximadamente 10 minutos. Na sexta, uma delas revisa os pontos fracos da semana. A partir das 18h de sexta, no fim de semana e em feriados nacionais, o EduPlay pausa para descanso e volta às 6h do próximo dia de aula."],
+  ["Preciso montar as missões?", "Não. As missões são geradas automaticamente em cada dia de aula. Você também pode gerar outras pelo painel do responsável."],
+  ["Como acompanho se meu filho está aprendendo?", "Além do quiz, ele explica o conteúdo escrevendo ou falando, e a inteligência artificial (IA) avalia essa explicação. No painel, você vê o tempo, as tentativas, a nota e o que ele escreveu ou falou."],
+  ["Funciona no celular?", "Sim. Funciona no navegador do celular, do tablet ou do computador. Também dá para colocar um atalho na tela inicial, como um aplicativo, sem baixar de uma loja de aplicativos."],
   ["Tenho mais de um filho. E agora?", `O plano é da família: ${tabelaPrecosTexto()}. No cadastro você escolhe quantos filhos e cada um recebe o próprio link, num painel só.`],
-  ["Como cancelo?", "Quando quiser, sem fidelidade e sem multa, pelo Mercado Pago ou pelo e-mail contato@olloapp.com.br. Cancelando o cartão, não há nova cobrança e o acesso continua até o fim do período já pago — depois disso, bloqueia. No Pix não há renovação automática: o acesso vale pelo período pago (30 dias no mensal) e você renova se quiser."],
+  ["Como cancelo?", "Você pode cancelar quando quiser, sem fidelidade e sem multa, pelo Mercado Pago ou pelo e-mail contato@olloapp.com.br. No cartão, não há nova cobrança e o acesso continua até o fim do período já pago. No Pix, não há renovação automática: o acesso vale pelo período pago — 30 dias no plano mensal — e você renova somente se quiser."],
   ["Renovei a chave de entrada por 180 dias. Já está liberado para estudar?", "Não. A chave de entrada é só o código/link que abre o aplicativo, por segurança — ela não libera missões. Quem libera missões novas é o plano: o período grátis de 5 dias úteis ou a assinatura. Sem plano ativo, as missões novas ficam bloqueadas até assinar, mesmo com a chave válida."],
   ["Como funciona a garantia?", "Se seu filho fizer as 3 missões diárias em todos os dias úteis dos primeiros 30 dias após o primeiro pagamento e você não notar evolução, peça o reembolso em até 7 dias após o fim desse período: devolvemos o valor pago em até 10 dias úteis, pelo mesmo meio de pagamento. Condições completas nos Termos de Uso."],
 ];
 
 const EM_BREVE = [
-  ["📝", "Simulado ETEC e IFSP", "Para quem está no 9º ano: provas no estilo do vestibulinho, rumo ao ensino médio técnico, com nota e evolução mês a mês."],
-  ["🎨", "Desenhos interativos", "Figuras, mapas e linhas do tempo que se mexem para explicar o conteúdo."],
+  ["📝", "Simulado ETEC e IFSP", "Para quem está no 9º ano: questões no formato das provas de entrada do ensino médio técnico, com nota para acompanhar a evolução."],
+  ["🎨", "Desenhos interativos", "Figuras, mapas e linhas do tempo interativos para ajudar a visualizar o conteúdo."],
 ];
 
 export default function VendasResponsavel({ tema, onComecar, onDemo }) {
@@ -75,8 +75,8 @@ export default function VendasResponsavel({ tema, onComecar, onDemo }) {
       <Secao titulo="Como funciona" p={p}>
         {[
           ["1", "Cadastre seu filho", "Você recebe um link exclusivo para enviar a ele pelo WhatsApp."],
-          ["2", "Ele faz 3 missões por dia", "Leitura ou áudio, quiz, uma atividade divertida e, no fim, explica com as próprias palavras."],
-          ["3", "Você acompanha tudo", "Painel em tempo real e resumo diário e de sexta — você escolhe quais receber."],
+          ["2", "Seu filho faz 3 missões por dia de aula", "Leitura ou áudio, quiz, uma atividade e, no fim, ele explica o conteúdo com as próprias palavras."],
+          ["3", "Você acompanha o progresso", "Painel para acompanhar na hora, resumo do dia e resumo da semana — você escolhe quais receber."],
         ].map(([n, t, d]) => (
           <div key={n} style={{ display: "flex", gap: 12, alignItems: "flex-start", marginBottom: 10 }}>
             <span style={{ width: 28, height: 28, flexShrink: 0, borderRadius: "50%", background: p.azul, color: "#fff", fontWeight: 900, display: "flex", alignItems: "center", justifyContent: "center" }}>{n}</span>
@@ -116,13 +116,13 @@ export default function VendasResponsavel({ tema, onComecar, onDemo }) {
       {/* Preço + garantia */}
       <Secao titulo="Plano" p={p}>
         <div style={{ textAlign: "center" }}>
-          <p style={{ margin: 0, fontSize: "0.8rem", color: p.sub }}>Depois de 5 dias úteis grátis, só</p>
+          <p style={{ margin: 0, fontSize: "0.8rem", color: p.sub }}>5 dias úteis grátis, sem cartão. Depois, a partir de</p>
           <p style={{ margin: "2px 0", fontSize: "2.2rem", fontWeight: 900, color: p.texto, fontFamily: "'Fredoka', sans-serif" }}>
             R$ {precoFamilia(1)}<span style={{ fontSize: "1rem", color: p.sub }}>/mês</span>
           </p>
           <p style={{ margin: "0 0 10px", fontSize: "0.8rem", color: p.sub, lineHeight: 1.55 }}>Para 1 filho · Cartão ou Pix · Sem fidelidade<br />Plano família: 2 filhos {precoTexto(2)} · 3 filhos {precoTexto(3)}<br />Anual: {precoTexto(1, "anual")} (1 filho) · {precoTexto(2, "anual")} (2) · {precoTexto(3, "anual")} (3)</p>
           <div style={{ background: "#FFD70018", border: "1.5px solid #FFD70066", borderRadius: 12, padding: "8px 10px", fontSize: "0.78rem", color: p.texto, lineHeight: 1.5 }}>
-            🛡️ <strong>Garantia de 30 dias:</strong> se seu filho fizer as 3
+            🛡️ <strong>Garantia de 30 dias, com condições:</strong> se seu filho fizer as 3
             missões diárias em todos os dias úteis dos primeiros 30 dias após
             o primeiro pagamento e você não notar evolução, peça o reembolso
             em até 7 dias após o fim desse período e devolvemos o valor pago
@@ -140,7 +140,7 @@ export default function VendasResponsavel({ tema, onComecar, onDemo }) {
         <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
           <span style={{ fontSize: "2rem" }}>👩‍🏫</span>
           <p style={{ margin: 0, fontSize: "0.82rem", color: p.texto, lineHeight: 1.5 }}>
-            As missões são <strong>elaboradas e revisadas por professores especialistas e pedagogos</strong>, com a revisão pedagógica focada nos itens que a validação automática sinaliza.
+            As missões são criadas com inteligência artificial e passam por revisão de <strong>professores especialistas e pedagogos</strong> nos itens que o sistema marca para conferir.
           </p>
         </div>
       </Secao>
@@ -154,7 +154,7 @@ export default function VendasResponsavel({ tema, onComecar, onDemo }) {
             color: p.verde, fontWeight: 900, fontSize: "0.95rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif",
           }}
         >
-          🎮 Experimentar uma missão agora — sem cadastro
+          🎮 Experimentar uma mini-missão agora — sem cadastro
         </button>
       )}
 
@@ -193,10 +193,10 @@ export default function VendasResponsavel({ tema, onComecar, onDemo }) {
           color: "#fff", fontWeight: 900, fontSize: "1rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", boxShadow: `0 6px 24px ${p.azul}40`,
         }}
       >
-        Começar 5 dias úteis grátis →
+        Começar 5 dias úteis grátis, sem cartão →
       </button>
       <p style={{ margin: "0 0 70px", fontSize: "0.74rem", color: p.sub, textAlign: "center" }}>
-        Dúvidas? {CONTATO_EMAIL}
+        Dúvidas? Escreva para {CONTATO_EMAIL}
       </p>
     </div>
   );

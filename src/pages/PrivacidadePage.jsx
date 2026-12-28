@@ -212,7 +212,7 @@ export default function PrivacidadePage() {
         <Section titulo="1. Quem somos">
           <P>
             O EduPlay &#233; uma plataforma educacional gamificada do Instituto
-            do Saber. As miss&#245;es s&#227;o elaboradas e revisadas por
+            do Saber. As miss&#245;es s&#227;o criadas com ajuda de Intelig&#234;ncia Artificial, a partir do Curr&#237;culo Paulista, e os itens sinalizados pela valida&#231;&#227;o autom&#225;tica s&#227;o revisados por
             professores especialistas e pedagogos, nas disciplinas de{" "}
             <strong style={{ color: cor.titulo }}>
               Hist&#243;ria, Geografia, Matem&#225;tica, Ci&#234;ncias e
@@ -324,7 +324,7 @@ Thiago Fernando, respons&#225;vel pelo EduPlay (eduplay.olloapp.com.br)
             </Li>
             <Li>
               <strong style={{ color: cor.titulo }}>
-                Progresso nas atividades
+                Progresso nas miss&#245;es
               </strong>{" "}
               &#8212; armazenado com seguran&#231;a na nuvem (
               <strong style={{ color: cor.titulo }}>Firebase Firestore</strong>
@@ -332,30 +332,30 @@ Thiago Fernando, respons&#225;vel pelo EduPlay (eduplay.olloapp.com.br)
             </Li>
             <Li>
               <strong style={{ color: cor.titulo }}>
-                Dados de uso an&#244;nimos
+                Dados de uso sem identifica&#231;&#227;o
               </strong>{" "}
-              &#8212; m&#243;dulos acessados, sem identifica&#231;&#227;o
+              &#8212; quais partes da plataforma foram acessadas, sem identifica&#231;&#227;o
               pessoal.
             </Li>
           </ul>
           <P>
             <strong style={{ color: cor.titulo }}>N&#227;o coletamos</strong> do
-            aluno: e-mail, localiza&#231;&#227;o, imagens, voz, dados
-            biom&#233;tricos ou qualquer informa&#231;&#227;o sens&#237;vel.
+            aluno: e-mail, localiza&#231;&#227;o, voz ou dados
+            biom&#233;tricos. A &#250;nica imagem &#233; a foto que o respons&#225;vel pode enviar, se quiser, para aparecer como avatar da crian&#231;a.
           </P>
         </Section>
 
         {/* Seção 4 — inalterada */}
-        <Section titulo="4. Assinatura e Freemium">
+        <Section titulo="4. Assinatura e per&#237;odo gratuito">
           <P>
             O EduPlay oferece{" "}
             <strong style={{ color: cor.titulo }}>5 dias &#250;teis gratuitos</strong>{" "}
-            (freemium) para que o respons&#225;vel avalie a plataforma antes de
+            para que o respons&#225;vel avalie a plataforma antes de
             contratar.
           </P>
           <P>
             Ap&#243;s o per&#237;odo gratuito, o acesso completo requer{" "}
-            <strong style={{ color: cor.titulo }}>assinatura mensal</strong>,
+            <strong style={{ color: cor.titulo }}>assinatura mensal ou anual</strong>,
             contratada e gerenciada exclusivamente pelo respons&#225;vel legal.
             &#201; responsabilidade do respons&#225;vel realizar o cancelamento
             antes da renova&#231;&#227;o, caso n&#227;o deseje continuar. O

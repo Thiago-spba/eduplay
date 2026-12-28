@@ -382,7 +382,7 @@ export default function CodigoPage({ mostrarDemo = true }) {
             }}
           />
           <p style={{ fontSize: "0.8rem", color: c.textoSub, margin: 0, lineHeight: 1.5, textAlign: "center" }}>
-            Exemplo: <strong>NOME-PALAVRA-XXXXXX</strong> — do jeito que seu responsável enviou.
+            Use o código exatamente como seu responsável enviou, com os hífens.
           </p>
           {erro && (
             <div
@@ -421,7 +421,7 @@ export default function CodigoPage({ mostrarDemo = true }) {
               transition: "all 0.2s",
             }}
           >
-            {carregando ? "Verificando..." : "Entrar na minha conta →"}
+            {carregando ? "Verificando..." : "Entrar com meu código →"}
           </button>
         </div>
 
@@ -474,8 +474,8 @@ export default function CodigoPage({ mostrarDemo = true }) {
               lineHeight: 1.5,
             }}
           >
-            Experimente grátis! Jogue 1 missão gratuita em uma das 5
-            disciplinas e veja como o EduPlay funciona. 🌱
+            Faça uma mini-missão de exemplo em uma das 5 disciplinas e veja
+            como o EduPlay funciona. 🌱
           </p>
           <button
             onClick={() => navigate("/demo")}
@@ -502,7 +502,7 @@ export default function CodigoPage({ mostrarDemo = true }) {
               lineHeight: 1.4,
             }}
           >
-            Sem cadastro · Sem cartão · Sem compromisso
+            Mini-missão de exemplo sem cadastro
           </p>
         </div>
         )}

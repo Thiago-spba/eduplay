@@ -28,15 +28,15 @@ test("demo: aviso de falha rola para a tela e missao invalida nao some", () => {
   assert.ok(demo.includes("avisoDemoRef.current?.scrollIntoView"));
   assert.ok(demo.includes('throw new Error("DEMO_QUALIDADE")'));
   // Limite do dia explica o que fazer, por modo, sem parecer quebrado.
-  assert.ok(demo.includes("Seu e-mail NÃO foi consumido"));
-  assert.ok(demo.includes("Escolha outra disciplina, série ou bimestre"));
+  assert.ok(demo.includes("seu e-mail não foi usado"));
+  assert.ok(demo.includes("Escolha outra opção ou tente esta amanhã"));
 });
 
 test("demo: erro do e-mail aparece junto ao campo", () => {
   const demo = ler("pages/DemoPage.jsx");
   const campo = demo.indexOf('id="email-demo"');
   const erro = demo.indexOf("ref={avisoEmailRef}");
-  const consentimento = demo.indexOf("Ao deixar meu e-mail");
+  const consentimento = demo.indexOf("Sou o responsável e aceito receber novidades");
   assert.ok(campo > 0 && erro > campo && erro < consentimento);
   assert.ok(demo.includes("avisosEmail[codigo]"));
 });
@@ -57,7 +57,7 @@ test("codigo invalido nao culpa a conexao; exemplo nao corta", () => {
   assert.ok(codigo.includes('codigoErro.includes("permission-denied")'));
   assert.ok(codigo.includes("Código não encontrado. Confira se digitou igualzinho"));
   assert.ok(codigo.includes("Sem conexão para verificar o código agora"));
-  assert.ok(codigo.includes("Exemplo: <strong>NOME-PALAVRA-XXXXXX</strong>"));
+  assert.ok(codigo.includes("Use o código exatamente como seu responsável enviou"));
   assert.ok(!codigo.includes('letterSpacing: "0.1em"'));
 });
 

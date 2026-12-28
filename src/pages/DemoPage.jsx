@@ -50,13 +50,13 @@ function bimestreAtual() {
 const VERSAO_COMPLETA = [
   "🎯 Missões novas todo dia de aula, no conteúdo da série e do bimestre",
   "🔊 Leitura em áudio e assistente para tirar dúvidas da missão",
-  "🗺️ Trilha do Saber: mundos por matéria, XP, medalhas e sequência de dias",
-  "👨‍👩‍👧 Painel do responsável com relatório de notas e evolução",
-  "⏰ Bloqueio por tempo com PIN e prêmio combinado com a família",
+  "🗺️ Trilha do Saber: mundos por disciplina, pontos (XP), medalhas e dias seguidos de estudo",
+  "👨‍👩‍👧 Painel do responsável com resumo de notas e evolução",
+  "⏰ Limite de tempo de uso protegido por senha (PIN) e prêmio combinado com a família",
 ];
 
 // ── Quiz ──
-function QuizDemo({ perguntas, onConcluir, cor, c, textoFinal = "🏁 Ver Resultado" }) {
+function QuizDemo({ perguntas, onConcluir, cor, c, textoFinal = "🏁 Ver resultado" }) {
   // A IA devolve a certa na opção 0: embaralha as alternativas uma vez,
   // senão a resposta certa é sempre a primeira (como era na demo).
   const [perguntasEmbaralhadas] = useState(() =>
@@ -493,7 +493,7 @@ function TelaConversao({ c, e, alternarTema, demoInfo, resultadoInfo, navigate }
               lineHeight: 1.3,
             }}
           >
-            Você provou que consegue. 🎓
+            Você fez a mini-missão de exemplo. 🎓
           </h1>
           <p
             style={{
@@ -504,7 +504,7 @@ function TelaConversao({ c, e, alternarTema, demoInfo, resultadoInfo, navigate }
               fontWeight: 700,
             }}
           >
-            Envie para seu responsável liberar a versão completa — ou comece agora os dias grátis.
+            Envie o resultado para seu responsável. É ele quem cria a conta e libera os 5 dias úteis grátis.
           </p>
 
           <div
@@ -544,7 +544,7 @@ function TelaConversao({ c, e, alternarTema, demoInfo, resultadoInfo, navigate }
                 fontStyle: "italic",
               }}
             >
-              5 dias úteis para testar antes de pagar qualquer coisa.
+              5 dias úteis grátis, sem cartão, para testar antes de pagar.
             </p>
           </div>
 
@@ -576,7 +576,7 @@ function TelaConversao({ c, e, alternarTema, demoInfo, resultadoInfo, navigate }
               marginBottom: 10,
             }}
           >
-            Começar agora →
+            Sou responsável: criar conta e começar →
           </button>
         </div>
 
@@ -692,7 +692,7 @@ export default function DemoPage() {
         return;
       }
       if (!consentimentoNovidades) {
-        setAvisoEmail("Marque a caixinha de consentimento, logo abaixo do e-mail, para continuar.");
+        setAvisoEmail("Marque a caixinha abaixo do e-mail, aceitando receber novidades, para continuar.");
         return;
       }
     }
@@ -732,11 +732,11 @@ export default function DemoPage() {
       const codigo = String(err.message || "");
       const avisosEmail = {
         EMAIL_INVALIDO: "Esse e-mail não parece válido. Confira o endereço digitado acima e tente de novo.",
-        EMAIL_DESCARTAVEL: "Use um e-mail de verdade, não um endereço temporário/descartável.",
-        EMAIL_SEM_MX: "Esse domínio não recebe e-mail. Confira o endereço acima e tente de novo.",
+        EMAIL_DESCARTAVEL: "Use um e-mail permanente do responsável, não um endereço temporário.",
+        EMAIL_SEM_MX: "O endereço depois do @ não parece receber e-mails. Confira o e-mail digitado e tente de novo.",
         EMAIL_SEM_CONSENTIMENTO: "Marque a caixinha de consentimento, logo abaixo do e-mail, para continuar.",
-        EMAIL_JA_USADO: "Este e-mail já gerou a mini-missão nova (é 1 por e-mail). Você ainda pode fazer a amostra guardada, sem e-mail, no botão acima.",
-        EMAIL_DNS_INDISPONIVEL: "Não consegui conferir esse e-mail agora. Aguarde alguns instantes e toque em gerar de novo — nada foi consumido.",
+        EMAIL_JA_USADO: "Este e-mail já gerou uma mini-missão nova; é 1 por e-mail. Você ainda pode fazer a mini-missão de exemplo, sem e-mail, no botão acima.",
+        EMAIL_DNS_INDISPONIVEL: "Não consegui conferir esse e-mail agora. Aguarde alguns instantes e toque em gerar de novo — seu e-mail não foi usado.",
       };
       if (avisosEmail[codigo]) {
         setMostrarEmail(true);
@@ -746,16 +746,16 @@ export default function DemoPage() {
         // amostra, a combinacao ainda nao guardada e que nao pode ser
         // preparada hoje; as ja guardadas continuam abrindo.
         setAvisoDemo(modo === "nova_email"
-          ? "O limite de mini-missões novas de hoje acabou nesta rede. Seu e-mail NÃO foi consumido: faça a amostra guardada agora (sem e-mail) ou volte amanhã para gerar a sua."
-          : "Esta combinação ainda não tem amostra guardada e o limite de preparo de hoje nesta rede acabou. Escolha outra disciplina, série ou bimestre para fazer uma amostra já pronta, ou tente esta amanhã.");
+          ? "Hoje já foram geradas muitas mini-missões novas nesta conexão. E-mail do responsável não foi usado: faça a mini-missão de exemplo agora, sem e-mail, ou volte amanhã para gerar a sua."
+          : "Ainda não há uma mini-missão de exemplo pronta para esta série, bimestre e disciplina, e hoje não é possível preparar outra nesta conexão. Escolha outra opção ou tente esta amanhã.");
       } else if (codigo === "DEMO_GERANDO") {
         setAvisoDemo("Esta amostra está sendo preparada agora para todo mundo. Aguarde alguns instantes e toque de novo.");
       } else if (codigo === "DEMO_QUALIDADE") {
         setAvisoDemo(modo === "nova_email"
-          ? "A mini-missão gerada não passou no controle de qualidade, então não foi entregue — e seu e-mail não foi consumido. Toque em gerar de novo ou faça a amostra guardada."
-          : "A amostra desta combinação não passou no controle de qualidade e não foi guardada. Toque de novo para tentar outra vez ou escolha outra disciplina, série ou bimestre.");
+          ? "A mini-missão gerada não ficou boa o bastante para usar, e seu e-mail não foi usado. Toque em gerar de novo ou faça a mini-missão de exemplo."
+          : "A mini-missão de exemplo não ficou boa o bastante para usar. Toque de novo ou escolha outra disciplina, série ou bimestre.");
       } else {
-        setAvisoDemo("Não consegui preparar a demonstração agora. Confira sua conexão e toque de novo — nada foi consumido. Se continuar, escolha outra disciplina, série ou bimestre.");
+        setAvisoDemo("Não consegui preparar a mini-missão agora. Confira sua conexão e toque de novo. Se continuar, escolha outra disciplina, série ou bimestre.");
       }
       setEtapa("escolha");
     }
@@ -848,7 +848,7 @@ export default function DemoPage() {
             🔬
           </div>
           <p role="status" style={{ color: c.textoSub, fontWeight: 700, fontSize: "0.9rem" }}>
-            Carregando a demonstração...
+            Carregando a mini-missão...
           </p>
         </div>
         <style>{`
@@ -954,7 +954,7 @@ export default function DemoPage() {
                 margin: "0 0 6px",
               }}
             >
-              Missão Demonstração
+              Mini-missão de exemplo
             </h1>
             <p
               style={{
@@ -965,7 +965,7 @@ export default function DemoPage() {
               }}
             >
               Escolha série, bimestre e disciplina.
-              <br />Faça a amostra guardada sem cadastro — ou peça uma mini-missão nova, gerada só para você.
+              <br />Faça a mini-missão de exemplo sem cadastro — ou peça uma mini-missão nova, gerada só para você.
             </p>
           </div>
 
@@ -1181,11 +1181,11 @@ export default function DemoPage() {
               }}
             >
               {disciplinaSel
-                ? `Fazer a amostra de ${DISCIPLINAS.find((d) => d.id === disciplinaSel)?.label} →`
+                ? `Fazer a mini-missão de exemplo de ${DISCIPLINAS.find((d) => d.id === disciplinaSel)?.label} →`
                 : "Selecione uma disciplina"}
             </button>
             <p style={{ fontSize: "0.78rem", color: c.textoSub, lineHeight: 1.5, margin: "10px 0 0", textAlign: "center" }}>
-              Amostra guardada da série, do bimestre e da disciplina escolhidos. Sem cadastro e sem e-mail.
+              Mini-missão de exemplo da série, do bimestre e da disciplina escolhidos. Sem cadastro e sem e-mail.
             </p>
 
             <div style={{ borderTop: `2px solid ${c.borda}`, marginTop: 18, paddingTop: 18 }}>
@@ -1205,7 +1205,7 @@ export default function DemoPage() {
               {mostrarEmail && (
                 <div style={{ marginTop: 14 }}>
                   <p style={{ fontSize: "0.85rem", color: c.textoSub, lineHeight: 1.55, margin: "0 0 12px" }}>
-                    Deixe o e-mail do responsável e a IA gera uma mini-missão nova
+                    Informe o e-mail do responsável e a inteligência artificial (IA) gera uma mini-missão nova
                     na hora, na série, no bimestre e na disciplina escolhidos.
                     É <strong style={{ color: c.texto }}>1 mini-missão nova por e-mail</strong>.
                   </p>
@@ -1249,8 +1249,8 @@ export default function DemoPage() {
                       style={{ width: 22, height: 22, flexShrink: 0, marginTop: 1, accentColor: "#00D4AA" }}
                     />
                     <span style={{ fontSize: "0.85rem", color: c.texto, lineHeight: 1.55 }}>
-                      Ao deixar meu e-mail, aceito receber novidades do EduPlay.
-                      Ele fica guardado na lista de interessados.
+                      Sou o responsável e aceito receber novidades do EduPlay neste e-mail.
+                      
                     </span>
                   </label>
                   <button
@@ -1286,7 +1286,7 @@ export default function DemoPage() {
           >
             📖 Leitura · 🎯 Quiz · 🕵️ Atividade · ✍️ Explique falando ou escrevendo · 🎬 Vídeos do tema
             <br />
-            🎯 Amostra guardada sem cadastro · Mini-missão nova com e-mail
+            🎯 Mini-missão de exemplo sem cadastro · Mini-missão nova com e-mail
             <br />
             Quando uma mini-missão é gerada, pode levar até 1 minuto.
           </p>
@@ -1379,7 +1379,7 @@ export default function DemoPage() {
             <div
               style={{ fontSize: "0.72rem", color: corDisc, fontWeight: 700 }}
             >
-              🎯 AMOSTRA GRÁTIS · {SERIES.find((x) => x.id === (missao.serie || serieSel))?.label} · {BIMESTRES.find((x) => x.id === (missao.bimestre || bimestreSel))?.nome}
+              🎯 MINI-MISSÃO DE EXEMPLO · {SERIES.find((x) => x.id === (missao.serie || serieSel))?.label} · {BIMESTRES.find((x) => x.id === (missao.bimestre || bimestreSel))?.nome}
             </div>
           </div>
           <button
@@ -1727,7 +1727,7 @@ export default function DemoPage() {
             }}
           >
             <p style={{ fontFamily: "'Fredoka', sans-serif", fontSize: "1.15rem", color: c.texto, margin: "0 0 4px" }}>
-              Isso foi só a amostra. 🎓
+              Isso foi só a mini-missão de exemplo. 🎓
             </p>
             <p style={{ fontSize: "0.88rem", color: c.textoSub, margin: "0 0 14px", lineHeight: 1.55 }}>
               Com cadastro, são <strong style={{ color: c.texto }}>5 dias úteis grátis</strong> de missões completas — depois, a partir de {precoTexto(1)} (plano família: 2 filhos {precoTexto(2)}, 3 filhos {precoTexto(3)}). Na versão completa tem ainda:
@@ -1754,7 +1754,7 @@ export default function DemoPage() {
                 marginTop: 8,
               }}
             >
-              Começar os 5 dias úteis grátis →
+              Ver como começar os 5 dias úteis grátis →
             </button>
           </div>
 
@@ -1776,7 +1776,7 @@ export default function DemoPage() {
               fontFamily: "'Nunito', sans-serif", lineHeight: 1.4,
             }}
           >
-            🔁 Fazer outra amostra guardada
+            🔁 Fazer outra mini-missão de exemplo
           </button>
 
           {/* Enviar o resultado para quem pode liberar a versão completa */}

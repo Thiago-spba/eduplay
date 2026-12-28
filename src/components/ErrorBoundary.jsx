@@ -94,7 +94,7 @@ export default class ErrorBoundary extends Component {
             Ops! Algo deu errado.
           </div>
           <div style={{ fontSize: "0.95rem", opacity: 0.8, maxWidth: 320 }}>
-            Isso já foi registrado. Tenta recarregar a página.
+            Recarregue a página para tentar de novo. Se continuar, feche e abra o EduPlay.
           </div>
           <button
             onClick={limparCacheEForcarReload}

@@ -336,7 +336,7 @@ export default function PlanoExpiradoCrianca({ navigate, nome = "", codigo = "" 
     return [
       "Preciso da sua ajuda para continuar estudando no EduPlay. 🙏",
       "",
-      "Os 5 dias gratuitos terminaram e eles não começam de novo nesta conta. Para eu voltar às missões, agora precisa da assinatura.",
+      "Os 5 dias úteis grátis terminaram e não começam de novo nesta conta. Para eu voltar às missões, agora precisa da assinatura.",
       aprendizado,
       `O plano família começa em ${precoTexto(1)} para 1 filho.`,
       "",
@@ -495,7 +495,7 @@ export default function PlanoExpiradoCrianca({ navigate, nome = "", codigo = "" 
                 boxSizing: "border-box",
               }}
             >
-              PLANO EXPIRADO — MISSÕES EM PAUSA
+              Missões em pausa
             </p>
             <h1
               style={{
@@ -532,7 +532,7 @@ export default function PlanoExpiradoCrianca({ navigate, nome = "", codigo = "" 
         {[
           {
             icone: "🎁",
-            titulo: "Os 5 dias grátis terminaram",
+            titulo: "Os 5 dias úteis grátis terminaram",
             detalhe: "Já foram usados e não começam de novo nesta conta.",
           },
           {
@@ -1010,7 +1010,7 @@ export default function PlanoExpiradoCrianca({ navigate, nome = "", codigo = "" 
             tema: um principal e outros para aprofundar. Eles são
             organizados para tocar dentro do aplicativo, sem a criança
             precisar procurar vídeo aleatório.
-            A busca usa proteção rigorosa e filtro pela série; mesmo assim,
+            Os vídeos são escolhidos para a sua série; mesmo assim,
             o EduPlay recomenda assistir com um adulto por perto.
           </p>
           <div style={{ display: "grid", gap: "0.45rem", marginTop: "0.8rem" }}>
@@ -1095,7 +1095,7 @@ export default function PlanoExpiradoCrianca({ navigate, nome = "", codigo = "" 
           Mercado Pago
         </p>
         <div style={{ display: "grid", gap: "0.7rem", marginTop: "1rem" }}>
-          {botaoAssinar("Sou o responsável — assinar e liberar")}
+          {botaoAssinar("Sou responsável — assinar e liberar")}
           {botaoWhatsApp("final")}
         </div>
       </section>
@@ -1426,7 +1426,7 @@ export default function PlanoExpiradoCrianca({ navigate, nome = "", codigo = "" 
           <span style={{ display: "block", fontSize: "0.72rem" }}>Anterior</span>
         </button>
         <div style={{ flex: "1 1 auto", minWidth: 0, display: "flex" }}>
-          {botaoAssinar("Sou o responsável — assinar e liberar")}
+          {botaoAssinar("Sou responsável — assinar e liberar")}
         </div>
         <button
           type="button"

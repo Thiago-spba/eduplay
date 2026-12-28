@@ -39,15 +39,15 @@ def texto(x, y, linhas, caminho, tamanho, cor, largura_max, esp=8):
     return y
 
 
-texto(MARGEM, 66, ["Missões diárias", "do 6º ao 9º ano,"], B, 38, (255, 255, 255), COL_ESQ, 10)
+texto(MARGEM, 66, ["Missões em dias", "de aula, do 6º", "ao 9º ano,"], B, 38, (255, 255, 255), COL_ESQ, 10)
 texto(MARGEM, 172, ["no celular —"], B, 38, (110, 231, 183), COL_ESQ, 10)
-texto(MARGEM, 262, ["e você recebe o", "resumo do que", "ele aprendeu."], R, 29, (220, 245, 235), COL_ESQ)
-texto(COL_DIR_X, 66, ["Depois, só"], R, 30, (220, 245, 235), COL_DIR)
+texto(MARGEM, 262, ["e você recebe o", "resumo do que", "seu filho aprendeu."], R, 29, (220, 245, 235), COL_ESQ)
+texto(COL_DIR_X, 66, ["Depois, a partir de"], R, 30, (220, 245, 235), COL_DIR)
 texto(COL_DIR_X, 108, ["R$ 20"], B, 68, (255, 255, 255), COL_DIR)
 texto(COL_DIR_X, 190, ["por mês"], R, 30, (220, 245, 235), COL_DIR)
 texto(COL_DIR_X, 296, ["Garantia de", "30 dias —", "condições nos", "Termos de Uso"], R, 27, (253, 224, 130), COL_DIR, 7)
 d.rounded_rectangle([392, 514, 808, 596], radius=41, fill=(249, 115, 22))
-t = "5 dias úteis grátis"
+t = "5 dias úteis grátis, sem cartão"
 f = fonte_que_cabe(B, 32, [t], 808 - 392 - 64)
 d.text((600 - d.textlength(t, font=f) / 2, 555 - f.size / 2), t, font=f, fill=(255, 255, 255))
 img.save("public/og-card-v3.jpg", quality=88)

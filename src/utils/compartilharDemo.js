@@ -64,7 +64,7 @@ const VARIACOES_CRIANCA_PARA_PAIS = [
   ({ resultado }) => [
     "Eu achei que era só quiz, mas tive que explicar com minhas palavras! 😄",
     "",
-    `${resultado} Se eu continuar, tem missão nova todo dia de aula e você recebe o resumo do que eu aprendi.`,
+    `${resultado} Se eu continuar, tem missões novas todo dia de aula e você recebe o resumo do que eu aprendi.`,
     "",
     ...FECHAMENTO_CRIANCA_PARA_PAIS(),
   ],
@@ -72,15 +72,15 @@ const VARIACOES_CRIANCA_PARA_PAIS = [
   ({ resultado }) => [
     "Posso te mostrar uma coisa? 👀",
     "",
-    `Testei o EduPlay. ${resultado} Tem áudio, assistente para tirar dúvida, XP e medalhas — e um painel para você acompanhar.`,
+    `Testei o EduPlay. ${resultado} Tem áudio, ajuda para tirar dúvida, XP e medalhas — e você recebe o resumo do que eu aprendi.`,
     "",
     ...FECHAMENTO_CRIANCA_PARA_PAIS(),
   ],
   // Rotina: querer transformar em hábito.
   ({ resultado }) => [
-    "Quero fazer uma missão todo dia de aula. Posso? 🙏",
+    "Quero fazer as missões todo dia de aula. Posso? 🙏",
     "",
-    `${resultado} No EduPlay é pelo celular, na matéria da minha série, e você recebe o resumo do dia e da sexta para ver se eu estudei.`,
+    `${resultado} No EduPlay é pelo celular, nas matérias da minha série, e você recebe o resumo do dia e o da semana para ver se eu estudei.`,
     "",
     ...FECHAMENTO_CRIANCA_PARA_PAIS(),
   ],
