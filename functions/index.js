@@ -1936,7 +1936,7 @@ exports.enviarPushSexta = onSchedule(
 
 // "Receber depois": o service worker manda o token do aparelho; quem
 // tem o token é o aparelho que recebeu. Agenda UM lembrete em 2 horas.
-exports.adiarPush = onRequest({ region: 'us-central1', cors: true, timeoutSeconds: 30 }, async (req, res) => {
+exports.adiarPush = onRequest({ region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 }, async (req, res) => {
   try {
     if (req.method !== 'POST') return res.status(405).json({ ok: false })
     const pedido = validarPedidoAdiar(req.body || {})

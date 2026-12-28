@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "node scripts/gerar-imagens.mjs && node scripts/gerar-push-sw.mjs && vite build",
+    "build": "node scripts/gerar-imagens.mjs && node scripts/gerar-push-sw.mjs && node scripts/gerar-versao.mjs && vite build",
     "preview": "vite preview",
     "deploy": "npm run build && firebase deploy --only hosting:eduplay",
     "ship": "vite build && firebase deploy --only hosting --project eduplay-saber",
