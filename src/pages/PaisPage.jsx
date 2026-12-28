@@ -16,6 +16,7 @@ import { precoFamilia, precoTexto, rotuloFilhos, rotuloAdicionarFilhos, tabelaPr
 import { validarArquivoFoto, mensagemErroFoto, fotoParaDataUrl, LIMITE_DATA_URL_PREMIO } from "../utils/fotoUpload";
 import { textoChaveEntrada, textoPlano } from "../utils/textoAcesso";
 import { avisoRenovacaoPix } from "../utils/renovacaoPix";
+import { avisoCarenciaCartao } from "../utils/carenciaCartao";
 import { mensagemPaiParaPai } from "../utils/compartilhar";
 import { compartilharComCard } from "../utils/compartilharCard";
 import { contarMissoes, listaMissoes } from "../utils/contagemMissoes";
@@ -4730,6 +4731,7 @@ export default function PaisPage({ userPai, timer }) {
     nome: filho?.nome,
     familiaTemCartao,
   });
+  const avisoCarencia = avisoCarenciaCartao({ filhos });
 
   return (
     <div
@@ -4978,6 +4980,78 @@ export default function PaisPage({ userPai, timer }) {
             >
               Assinar e liberar as missões
             </button>
+          </div>
+        )}
+
+
+        {/* Card de carência do cartão — cobrança recusada, 3 dias para
+            regularizar sem interromper. Plantinha animada; botão leva
+            a Assinar com cartão pré-selecionado. Some ao regularizar. */}
+        {avisoCarencia && (
+          <div
+            style={{
+              background: e ? "linear-gradient(135deg,#12352B,#1A2B3C)" : "linear-gradient(135deg,#E1F5EE,#FFF7E6)",
+              border: "2px solid #5DCAA5",
+              borderRadius: 18,
+              padding: 18,
+              display: "flex",
+              flexDirection: "column",
+              gap: 10,
+              animation: "fadeIn 0.3s ease",
+              boxSizing: "border-box",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+              <span
+                aria-hidden="true"
+                style={{
+                  fontSize: "2rem", lineHeight: 1, flexShrink: 0,
+                  display: "inline-block",
+                  animation: "flutuar 2.4s ease-in-out infinite",
+                }}
+              >
+                🌱
+              </span>
+              <div style={{ minWidth: 0 }}>
+                <span style={{
+                  display: "inline-block", background: "#0F6E56", color: "#E1F5EE",
+                  borderRadius: 999, padding: "5px 11px", fontSize: "0.72rem",
+                  fontWeight: 900, letterSpacing: 0.4, lineHeight: 1.3,
+                }}>
+                  {avisoCarencia.selo}
+                </span>
+                <p style={{
+                  fontSize: "1.02rem", fontWeight: 900,
+                  color: e ? "#E8F4F8" : "#085041", margin: "6px 0 0", lineHeight: 1.4,
+                }}>
+                  {avisoCarencia.titulo}
+                </p>
+              </div>
+            </div>
+            <p style={{
+              fontSize: "0.86rem", color: e ? "#C7E8DC" : "#0F5132",
+              margin: 0, lineHeight: 1.6,
+            }}>
+              {avisoCarencia.texto}
+            </p>
+            <button
+              onClick={() => abrirAssinarComMetodo("cartao")}
+              style={{
+                width: "100%", minHeight: 52, padding: "13px 16px",
+                borderRadius: 30, border: "none", background: "#0F6E56",
+                color: "#E1F5EE", fontWeight: 900, fontSize: "0.94rem",
+                cursor: "pointer", fontFamily: "'Nunito', sans-serif",
+                lineHeight: 1.35, boxSizing: "border-box",
+              }}
+            >
+              {avisoCarencia.botao}
+            </button>
+            <p style={{
+              fontSize: "0.78rem", color: e ? "#9FB8C6" : "#4F6B7A",
+              margin: 0, lineHeight: 1.55, textAlign: "center",
+            }}>
+              {avisoCarencia.nota}
+            </p>
           </div>
         )}
 

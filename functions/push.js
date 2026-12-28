@@ -23,10 +23,11 @@
 // card do resumo (Android/Chrome expandido; iPhone ignora), vibração
 // padrão e clique direto na seção certa do painel do responsável.
 
-const { cartaoAtivo, cartaoAgendado, pixValido, expiracaoPix } = require('./plano')
+const { cartaoAtivo, cartaoAgendado, pixValido, expiracaoPix, paraData } = require('./plano')
 
 const TIPOS_PUSH = ['lembrete-quarta', 'resumo-sexta']
 const TIPO_PUSH_RENOVACAO_PIX = 'renovacao-pix'
+const TIPO_PUSH_CARENCIA_CARTAO = 'carencia-cartao'
 
 /**
  * Decide se hoje é dia de push para este responsável.
@@ -210,6 +211,17 @@ function montarMensagemRepeticao({ tipo, etapa, nome, missoesSemana, responsavel
  */
 const SITE = 'https://eduplay.olloapp.com.br'
 function montarApresentacaoPush(tipo) {
+  if (tipo === TIPO_PUSH_CARENCIA_CARTAO) {
+    return {
+      url: '/pais?secao=assinar&metodo=cartao',
+      link: `${SITE}/pais?secao=assinar&metodo=cartao`,
+      icon: `${SITE}/icons/icon-512.png`,
+      badge: `${SITE}/icons/badge-96.png`,
+      image: `${SITE}/cards/pai-resumo.jpg`,
+      tag: 'eduplay-carencia-cartao',
+      acaoTitulo: 'Regularizar agora',
+    }
+  }
   if (tipo === TIPO_PUSH_RENOVACAO_PIX) {
     return {
       url: '/pais?secao=assinar&metodo=cartao',
@@ -243,7 +255,7 @@ function tokenMorto(codigoErro) {
 
 // Horários de envio (America/Sao_Paulo). Sexta 16h é só do push: o
 // resumo semanal escrito no painel continua sendo gerado às 20h.
-const HORARIOS_PUSH = { 'lembrete-quarta': '0 20 * * 3', 'resumo-sexta': '0 16 * * 5', 'renovacao-pix': '0 16 * * *' }
+const HORARIOS_PUSH = { 'lembrete-quarta': '0 20 * * 3', 'resumo-sexta': '0 16 * * 5', 'renovacao-pix': '0 16 * * *', 'carencia-cartao': '0 10,18 * * *' }
 
 
 
@@ -319,4 +331,132 @@ function montarMensagemRenovacaoPix({ nome = null, diasRestantes } = {}) {
   }
 }
 
-module.exports = { TIPOS_PUSH, TIPO_PUSH_RENOVACAO_PIX, decidirAvisoRenovacaoPix, montarMensagemRenovacaoPix, HORARIOS_PUSH, ADIAR_PUSH_HORAS, BANCO_PUSH, escolherVariacao, montarMensagemRepeticao, ajustarForaDoSono, validarPedidoAdiar, decidirPush, montarMensagemPush, montarApresentacaoPush, tokenMorto }
+
+// ── Avisos transacionais de carência do cartão ───────────────────
+// Cobrança recorrente recusada grava cartaoCobrancaStatus='recusada'
+// e o fim da carência em cartaoPeriodoPagoAte (3 dias). Thiago
+// aprovou em 28/12/2026 às 20:03: no máximo dois pushes por dia,
+// às 10h e às 18h (America/Sao_Paulo), só durante a carência, com
+// parada imediata ao regularizar. Não depende dos resumos; continua
+// atrás de config/push {ativado:true} + token/consentimento.
+const HORAS_AVISO_CARENCIA = [10, 18]
+const MAX_AVISOS_CARENCIA_DIA = 2
+const MAX_AVISOS_CARENCIA_CICLO = 6
+
+function partesDataHoraSP(data) {
+  const partes = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', hour12: false,
+  }).formatToParts(data)
+  const valor = (tipo) => partes.find(p => p.type === tipo)?.value
+  return {
+    dataISO: `${valor('year')}-${valor('month')}-${valor('day')}`,
+    hora: Number(valor('hour')) % 24,
+  }
+}
+
+function candidatoCarenciaCartao(criancas, agora) {
+  const ativas = (Array.isArray(criancas) ? criancas : [])
+    .filter(c => c && c.status !== 'inativo')
+  if (!ativas.length) return null
+  const candidatos = ativas
+    .filter(c => c.cartaoCobrancaStatus === 'recusada' &&
+      c.assinaturaStatus === 'ativa')
+    .map(c => ({
+      crianca: c,
+      fimCarencia: paraData(c.cartaoPeriodoPagoAte),
+      ultimaCobrancaEm: paraData(c.cartaoUltimaCobrancaEm),
+    }))
+    .filter(x => x.fimCarencia && x.fimCarencia.getTime() > agora.getTime() &&
+      (!x.ultimaCobrancaEm || x.ultimaCobrancaEm.getTime() <= agora.getTime()))
+    .sort((a, b) => a.fimCarencia.getTime() - b.fimCarencia.getTime())
+  if (!candidatos.length) return null
+  const candidato = candidatos[0]
+  const diasRestantes = Math.ceil(
+    (candidato.fimCarencia.getTime() - agora.getTime()) / (24 * 60 * 60 * 1000))
+  if (diasRestantes < 1 || diasRestantes > 3) return null
+  // Regularizou por Pix vigente ou por cobrança de cartão paga que
+  // cobre além da carência: para de avisar na hora.
+  if (ativas.some(c => pixValido(c, agora))) return null
+  if (ativas.some(c => c.cartaoCobrancaStatus === 'paga' &&
+      paraData(c.cartaoPeriodoPagoAte)?.getTime() > candidato.fimCarencia.getTime())) {
+    return null
+  }
+  const nome = ativas.length === 1
+    ? String(candidato.crianca.nome || '').trim().split(/\s+/)[0] || null
+    : null
+  return { ...candidato, ativas, diasRestantes, nome }
+}
+
+function decidirAvisoCarenciaCartao({ criancas = [], agora = new Date(), avisosEnviados = [] } = {}) {
+  const candidato = candidatoCarenciaCartao(criancas, agora)
+  if (!candidato) return null
+  const { dataISO, hora } = partesDataHoraSP(agora)
+  // Só nos horários aprovados. A janela é a hora cheia do agendamento
+  // (10h/18h); fora dela, nada — nem rajada retroativa ao ligar a
+  // configuração no meio da carência.
+  if (!HORAS_AVISO_CARENCIA.includes(hora)) return null
+  const inicioCiclo = candidato.ultimaCobrancaEm
+    ? candidato.ultimaCobrancaEm.toISOString()
+    : candidato.fimCarencia.toISOString()
+  const cicloChave = `carencia-cartao-${inicioCiclo}-${candidato.fimCarencia.toISOString()}`
+  const chave = `${cicloChave}-${dataISO}-${hora}`
+  const enviados = Array.isArray(avisosEnviados)
+    ? avisosEnviados.filter(k => typeof k === 'string') : []
+  if (enviados.includes(chave)) return null
+  const doCiclo = enviados.filter(k => k.startsWith(`${cicloChave}-`))
+  if (doCiclo.length >= MAX_AVISOS_CARENCIA_CICLO) return null
+  const doDia = doCiclo.filter(k => k.startsWith(`${cicloChave}-${dataISO}-`))
+  if (doDia.length >= MAX_AVISOS_CARENCIA_DIA) return null
+  return {
+    tipo: TIPO_PUSH_CARENCIA_CARTAO,
+    chave,
+    cicloChave,
+    dataISO,
+    hora,
+    diasRestantes: candidato.diasRestantes,
+    fimCarencia: candidato.fimCarencia,
+    nome: candidato.nome,
+  }
+}
+
+function montarMensagemCarenciaCartao({ nome = null, diasRestantes } = {}) {
+  const dias = Math.min(3, Math.max(1, Math.trunc(Number(diasRestantes)) || 1))
+  if (nome) {
+    if (dias === 3) {
+      return {
+        title: `O ritmo de ${nome} está protegido por 3 dias 🌱`,
+        body: 'A renovação no cartão não passou, mas ele continua estudando. Quando puder, atualize o pagamento para não interromper.',
+      }
+    }
+    if (dias === 2) {
+      return {
+        title: `Faltam 2 dias de carência para ${nome} 🌱`,
+        body: `${nome} continua estudando. Quando puder, atualize o pagamento no cartão ou renove no Pix para não interromper.`,
+      }
+    }
+    return {
+      title: `Hoje é o último dia da carência de ${nome} 🌱`,
+      body: `${nome} continua estudando hoje. Quando puder, atualize o pagamento no cartão ou renove no Pix para seguir sem interrupção.`,
+    }
+  }
+  if (dias === 3) {
+    return {
+      title: 'O ritmo de estudo está protegido por 3 dias 🌱',
+      body: 'A renovação no cartão não passou, mas as missões continuam. Quando puder, atualize o pagamento para não interromper.',
+    }
+  }
+  if (dias === 2) {
+    return {
+      title: 'Faltam 2 dias de carência 🌱',
+      body: 'As missões continuam. Quando puder, atualize o pagamento no cartão ou renove no Pix para não interromper.',
+    }
+  }
+  return {
+    title: 'Hoje é o último dia da carência 🌱',
+    body: 'As missões continuam hoje. Quando puder, atualize o pagamento no cartão ou renove no Pix para seguir sem interrupção.',
+  }
+}
+
+module.exports = { TIPOS_PUSH, TIPO_PUSH_RENOVACAO_PIX, TIPO_PUSH_CARENCIA_CARTAO, HORAS_AVISO_CARENCIA, MAX_AVISOS_CARENCIA_DIA, MAX_AVISOS_CARENCIA_CICLO, decidirAvisoRenovacaoPix, montarMensagemRenovacaoPix, decidirAvisoCarenciaCartao, montarMensagemCarenciaCartao, HORARIOS_PUSH, ADIAR_PUSH_HORAS, BANCO_PUSH, escolherVariacao, montarMensagemRepeticao, ajustarForaDoSono, validarPedidoAdiar, decidirPush, montarMensagemPush, montarApresentacaoPush, tokenMorto }
