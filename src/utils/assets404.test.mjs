@@ -83,3 +83,24 @@ test("cada build gera endereco novo para todos os chunks", () => {
   assert.match(vite, /chunkFileNames: `assets\/\[name\]-\[hash\]-\$\{versaoBuild\.slice\(0, 8\)\}\.js`/);
   assert.match(vite, /assetFileNames: `assets\/\[name\]-\[hash\]-\$\{versaoBuild\.slice\(0, 8\)\}\[extname\]`/);
 });
+
+// Causa provada em 28/12/2026 executando os arquivos de producao:
+// manualChunks separava o Firebase em firebase-app/auth/firestore/
+// functions/storage/misc e os chunks importavam um ao outro em
+// circulo (firebase-app <-> firebase-misc). Na carga sob demanda,
+// "ReferenceError: Cannot access 'S' before initialization" derrubava
+// estudante/painel/login/demo em aparelho limpo; a inicial, sem
+// Firebase, abria. Firebase inteiro num chunk so elimina o ciclo.
+test("firebase inteiro num chunk so, sem ciclo entre chunks", () => {
+  assert.match(vite, /return 'firebase';/);
+  for (const pedaco of [
+    "return 'firebase-app'",
+    "return 'firebase-auth'",
+    "return 'firebase-firestore'",
+    "return 'firebase-functions'",
+    "return 'firebase-storage'",
+    "return 'firebase-misc'",
+  ]) {
+    assert.ok(!vite.includes(pedaco), `chunk separado voltou: ${pedaco}`);
+  }
+});
