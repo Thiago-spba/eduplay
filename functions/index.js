@@ -1,4 +1,4 @@
-const { onCall, HttpsError } = require('firebase-functions/v2/https')
+const { onCall, onRequest, HttpsError } = require('firebase-functions/v2/https')
 const { onSchedule } = require('firebase-functions/v2/scheduler')
 const { defineSecret } = require('firebase-functions/params')
 const Anthropic = require('@anthropic-ai/sdk')
@@ -1936,7 +1936,7 @@ exports.enviarPushSexta = onSchedule(
 
 // "Receber depois": o service worker manda o token do aparelho; quem
 // tem o token é o aparelho que recebeu. Agenda UM lembrete em 2 horas.
-exports.adiarPush = onRequest({ region: 'us-central1', cors: true, timeoutSeconds: 30 }, async (req, res) => {
+exports.adiarPush = onRequest({ region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 }, async (req, res) => {
   try {
     if (req.method !== 'POST') return res.status(405).json({ ok: false })
     const pedido = validarPedidoAdiar(req.body || {})
@@ -2099,7 +2099,6 @@ exports.gerarMensagemMotivacional = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, 
 //   responsável. IDs de pagamento não são gravados na criança (o
 //   código dela lê esse documento; ID/PIN ficam fora dele).
 // ═══════════════════════════════════════════════════════════════════════
-const { onRequest } = require('firebase-functions/v2/https')
 const MP_ACCESS_TOKEN = defineSecret('MP_ACCESS_TOKEN')
 const MP_PUBLIC_KEY   = defineSecret('MP_PUBLIC_KEY')
 const MP_WEBHOOK_SECRET = defineSecret('MP_WEBHOOK_SECRET')
