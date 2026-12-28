@@ -22,13 +22,20 @@ export function ConfigResumo({ c, uid }) {
   const [freqs, setFreqs] = useState(null);
   const [salvo, setSalvo] = useState(false);
   const [erroSalvar, setErroSalvar] = useState("");
+  const [erroCarga, setErroCarga] = useState(false);
+  const [recarregar, setRecarregar] = useState(0);
 
   useEffect(() => {
     if (!uid) return;
+    let vivo = true;
+    setErroCarga(false);
     getDoc(doc(db, "responsaveis", uid))
-      .then((s) => setFreqs(normalizarFrequencias(s.data() || {})))
-      .catch(() => setFreqs(normalizarFrequencias(null)));
-  }, [uid]);
+      .then((s) => { if (vivo) setFreqs(normalizarFrequencias(s.data() || {})); })
+      // Falha de carga NÃO mostra o padrão como se fosse a escolha da
+      // família: tocar num interruptor gravaria por cima com base errada.
+      .catch(() => { if (vivo) { setFreqs(null); setErroCarga(true); } });
+    return () => { vivo = false; };
+  }, [uid, recarregar]);
 
   const alternar = async (id) => {
     if (!freqs) return;
@@ -56,6 +63,20 @@ export function ConfigResumo({ c, uid }) {
         Receba o que seu filho fez: missões, matérias, temas, acertos e onde ele precisa de atenção.
         Você pode ligar mais de um ao mesmo tempo — por exemplo, o diário e o de sexta juntos.
       </p>
+      {erroCarga && (
+        <div style={{ marginBottom: 10 }}>
+          <p role="alert" style={{ fontSize: "0.82rem", color: "#EF4444", fontWeight: 700, margin: "0 0 10px", lineHeight: 1.5 }}>
+            Não consegui carregar sua escolha de resumos agora, então não mostro nada como ligado ou desligado. Confira a conexão e tente de novo — sua escolha guardada não foi alterada.
+          </p>
+          <button onClick={() => setRecarregar((v) => v + 1)}
+            style={{ width: "100%", padding: "11px", borderRadius: 12, border: `2px solid ${c.borda}`, background: "transparent", color: c.texto, fontWeight: 800, fontSize: "0.85rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", boxSizing: "border-box" }}>
+            Tentar de novo
+          </button>
+        </div>
+      )}
+      {!freqs && !erroCarga && (
+        <p style={{ fontSize: "0.82rem", color: c.textoSub, margin: "0 0 10px", lineHeight: 1.5 }}>Carregando sua escolha...</p>
+      )}
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         {FREQUENCIAS.map((f) => {
           const ativo = !!freqs?.[f.id];
@@ -221,6 +242,84 @@ export function CaixaResumos({ c, uid }) {
           </div>
         );
       })}
+    </div>
+  );
+}
+
+/** Config: avisos push neste aparelho (quarta e sexta, às 20h) */
+export function AvisosPush({ c, uid }) {
+  const [estado, setEstado] = useState("carregando");
+  const [erro, setErro] = useState("");
+
+  useEffect(() => {
+    let vivo = true;
+    (async () => {
+      const push = await import("../services/push");
+      if (!vivo) return;
+      if (!push.pushSuportado()) return setEstado("nao-suportado");
+      if (!push.pushConfigurado()) return setEstado("preparando");
+      if (push.permissaoPush() === "denied") return setEstado("bloqueado");
+      const token = await push.tokenDesteAparelho(uid);
+      if (vivo) setEstado(token ? "ativado" : "desativado");
+    })().catch(() => { if (vivo) setEstado("desativado"); });
+    return () => { vivo = false; };
+  }, [uid]);
+
+  const ativar = async () => {
+    setErro("");
+    setEstado("ativando");
+    try {
+      const push = await import("../services/push");
+      const r = await push.ativarPush(uid);
+      if (r === "ativado") setEstado("ativado");
+      else if (r === "negado") setEstado("bloqueado");
+      else { setEstado("desativado"); setErro("Não consegui ativar os avisos neste aparelho. Tente de novo em alguns instantes."); }
+    } catch (_) {
+      setEstado("desativado");
+      setErro("Não consegui ativar os avisos neste aparelho. Confira a conexão e tente de novo.");
+    }
+  };
+
+  const desativar = async () => {
+    setErro("");
+    try {
+      const push = await import("../services/push");
+      await push.desativarPush(uid);
+    } catch (_) { /* o estado abaixo já reflete a escolha */ }
+    setEstado("desativado");
+  };
+
+  const texto = {
+    carregando: "Conferindo os avisos deste aparelho...",
+    preparando: "Os avisos no celular estão sendo preparados e ainda não estão ativos. Os resumos continuam chegando aqui no painel.",
+    "nao-suportado": "Este aparelho ou navegador não recebe avisos do EduPlay. No iPhone, instale o EduPlay na tela inicial para receber. Os resumos continuam aqui no painel.",
+    bloqueado: "Os avisos estão bloqueados nas configurações do navegador deste aparelho. Para receber, libere as notificações do EduPlay nas configurações do site e volte aqui.",
+    desativado: "Receba um aviso na quarta e outro na sexta, às 20h, junto do resumo da semana. Só nestes horários, sem propaganda.",
+    ativando: "Ativando... confirme a permissão que o aparelho pedir.",
+    ativado: "✅ Avisos ativados neste aparelho: quarta e sexta, às 20h, junto do resumo. Para parar, toque em desativar ou desligue os resumos acima.",
+  }[estado];
+
+  return (
+    <div style={{ background: c.card, border: `1.5px solid ${c.borda}`, borderRadius: 16, padding: "18px" }}>
+      <p style={{ fontSize: "0.72rem", fontWeight: 800, color: c.textoSub, textTransform: "uppercase", letterSpacing: 1, margin: "0 0 6px" }}>
+        🔔 Avisos no celular
+      </p>
+      <p style={{ fontSize: "0.8rem", color: c.textoSub, margin: 0, lineHeight: 1.5 }}>{texto}</p>
+      {estado === "desativado" && (
+        <button onClick={ativar}
+          style={{ width: "100%", minHeight: 48, marginTop: 12, padding: "12px", borderRadius: 12, border: "none", background: "#2563EB", color: "#fff", fontWeight: 800, fontSize: "0.88rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", boxSizing: "border-box" }}>
+          Ativar avisos neste aparelho
+        </button>
+      )}
+      {estado === "ativado" && (
+        <button onClick={desativar}
+          style={{ width: "100%", minHeight: 48, marginTop: 12, padding: "12px", borderRadius: 12, border: `2px solid ${c.borda}`, background: "transparent", color: c.texto, fontWeight: 800, fontSize: "0.88rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", boxSizing: "border-box" }}>
+          Desativar avisos neste aparelho
+        </button>
+      )}
+      {erro && (
+        <p role="alert" style={{ fontSize: "0.78rem", color: "#EF4444", fontWeight: 700, margin: "8px 0 0", lineHeight: 1.5 }}>{erro}</p>
+      )}
     </div>
   );
 }

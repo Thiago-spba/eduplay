@@ -919,6 +919,11 @@ export default function SubjectPage() {
 
   const [missoes, setMissoes] = useState([]);
   const [carregando, setCarregando] = useState(true);
+  const [erroCargaMissoes, setErroCargaMissoes] = useState(false);
+  const [tentativaCarga, setTentativaCarga] = useState(0);
+  const [erroSalvarConclusao, setErroSalvarConclusao] = useState(false);
+  const [salvandoConclusao, setSalvandoConclusao] = useState(false);
+  const dadosConclusaoRef = useRef(null);
   const [gerandoAuto, setGerandoAuto] = useState(false);
   const [erroAutoGerar, setErroAutoGerar] = useState(false);
   const [moduloAtivo, setModuloAtivo] = useState(null);
@@ -930,7 +935,7 @@ export default function SubjectPage() {
   const [aviso, setAviso] = useState(null);
   useEffect(() => {
     // O aviso de "refazer" fica na tela até a criança fechar ou iniciar outra etapa
-    if (!aviso || aviso.tipo === "refazer") return;
+    if (!aviso || aviso.tipo === "refazer" || aviso.tipo === "salvar") return;
     const t = setTimeout(() => setAviso(null), 12000);
     return () => clearTimeout(t);
   }, [aviso]);
@@ -964,6 +969,9 @@ export default function SubjectPage() {
   useEffect(() => {
     if (!disciplinaId || !codigoAcesso) return;
     let unsubscribe = null;
+    let jaCarregou = false;
+    setCarregando(true);
+    setErroCargaMissoes(false);
 
     const iniciar = async () => {
       try {
@@ -981,21 +989,32 @@ export default function SubjectPage() {
         );
 
         unsubscribe = onSnapshot(q, (snap) => {
+          jaCarregou = true;
           const todas = snap.docs.map(d => ({ id: d.id, ...d.data() }));
           const pendentes = todas.filter(m => !m.feita);
           setMissoes(pendentes);
+          setErroCargaMissoes(false);
           setCarregando(false);
           setGerandoAuto(false);
+        }, (err) => {
+          // Sem este callback, erro de leitura deixava "Carregando..."
+          // para sempre, sem saída para a criança.
+          console.error("Erro ao carregar missoes:", err);
+          setCarregando(false);
+          setGerandoAuto(false);
+          if (!jaCarregou) setErroCargaMissoes(true);
+          else setAviso({ tipo: "salvar", emoji: "⚠️", titulo: "A conexão falhou", texto: "Não consegui atualizar suas missões agora. Confira a internet; o que já está na tela continua valendo." });
         });
       } catch (err) {
         console.error("Erro ao carregar missoes:", err);
         setCarregando(false);
+        if (!jaCarregou) setErroCargaMissoes(true);
       }
     };
 
     iniciar();
     return () => { if (unsubscribe) unsubscribe(); };
-  }, [disciplinaId, codigoAcesso]);
+  }, [disciplinaId, codigoAcesso, tentativaCarga]);
 
   if (!disciplinaBase) {
     return (
@@ -1062,9 +1081,18 @@ export default function SubjectPage() {
       primeira: notaPrimeiraRef.current ?? -1,
       reserva: !!reserva,
     };
-    salvarEtapasMissao(codigoAcesso, id, etapas, notasEtapas, tentativas).catch((err) =>
-      console.error("Erro ao salvar etapas da missão:", err)
-    );
+    salvarEtapasMissao(codigoAcesso, id, etapas, notasEtapas, tentativas)
+      .then(() => setAviso((prev) => (prev?.tipo === "salvar" ? null : prev)))
+      .catch((err) => {
+        console.error("Erro ao salvar etapas da missão:", err);
+        setAviso({
+          tipo: "salvar",
+          emoji: "⚠️",
+          titulo: "Não consegui salvar seu progresso",
+          texto: "Confira a internet e toque em tentar de novo, para esta etapa não se perder.",
+          acao: { label: "Tentar salvar de novo", fn: () => persistirEtapas(etapas, notasAtuais, reserva) },
+        });
+      });
   };
 
   // ── Concluir missão ──
@@ -1141,8 +1169,14 @@ export default function SubjectPage() {
     //    Antes isso só acontecia depois da chamada de IA do "arquivo secreto": se a criança voltasse
     //    para a home (ou fechasse o app) nesse intervalo, a missão continuava "pendente" e, ao clicar,
     //    aparecia como já concluída.
-    const salvando = (async () => {
-      if (!(missaoFeita?.id && codigoAcesso)) return;
+    dadosConclusaoRef.current = { missaoFeita, percentual, acertos, total, tentativas, tempoSegundos, xpBonus, explicacao, salvar: null };
+    dadosConclusaoRef.current.salvar = salvarConclusao;
+    const salvando = salvarConclusao();
+    async function salvarConclusao() {
+      const d = dadosConclusaoRef.current;
+      if (!(d?.missaoFeita?.id && codigoAcesso)) return;
+      const { missaoFeita, percentual, acertos, total, tentativas, tempoSegundos, xpBonus, explicacao } = d;
+      setSalvandoConclusao(true);
       try {
         await Promise.all([
           marcarMissaoFeita(codigoAcesso, missaoFeita.id),
@@ -1179,10 +1213,16 @@ export default function SubjectPage() {
             : null,
         ]);
         setMissoes((prev) => prev.filter((m) => m.id !== missaoFeita.id));
+        setErroSalvarConclusao(false);
       } catch (err) {
+        // Não mostrar sucesso calado: a tela de resultado avisa e
+        // oferece tentar salvar de novo (a sessão tem anti-duplicata).
         console.error("Erro ao salvar conclusao:", err);
+        setErroSalvarConclusao(true);
+      } finally {
+        setSalvandoConclusao(false);
       }
-    })();
+    }
 
     // 2) Em paralelo, gera o arquivo secreto (IA)
     setArquivoCarregando(true);
@@ -1310,6 +1350,21 @@ export default function SubjectPage() {
               </div>
             )}
           </div>
+
+          {erroSalvarConclusao && (
+            <div role="alert" style={{ background: "#F59E0B18", border: "2px solid #F59E0B", borderRadius: 16, padding: "16px", textAlign: "center" }}>
+              <p style={{ margin: "0 0 10px", fontSize: "0.88rem", fontWeight: 700, color: c.texto, lineHeight: 1.5 }}>
+                ⚠️ Você concluiu a missão, mas não consegui salvar agora. Confira a internet e toque abaixo para tentar salvar de novo — sem isso, ela pode voltar como pendente.
+              </p>
+              <button
+                onClick={() => dadosConclusaoRef.current?.salvar?.()}
+                disabled={salvandoConclusao}
+                style={{ padding: "11px 18px", borderRadius: 12, border: "none", background: "#F59E0B", color: "#1E293B", fontWeight: 900, fontSize: "0.88rem", cursor: salvandoConclusao ? "not-allowed" : "pointer", fontFamily: "'Nunito', sans-serif" }}
+              >
+                {salvandoConclusao ? "Salvando..." : "Tentar salvar de novo"}
+              </button>
+            </div>
+          )}
 
           {/* Vídeos em destaque: logo abaixo da nota, sempre visíveis —
               não escondidos dentro do Arquivo Secreto. Se a 1ª tentativa
@@ -1689,6 +1744,11 @@ export default function SubjectPage() {
               <div style={{ flex: 1 }}>
                 <div style={{ fontFamily: "'Fredoka', sans-serif", fontSize: "0.95rem", color: c.texto, marginBottom: 2 }}>{aviso.titulo}</div>
                 <div style={{ fontSize: "0.82rem", color: c.textoSub, lineHeight: 1.5 }}>{aviso.texto}</div>
+                {aviso.acao && (
+                  <button onClick={aviso.acao.fn} style={{ marginTop: 8, padding: "9px 14px", borderRadius: 10, border: "none", background: cor, color: "#fff", fontWeight: 800, fontSize: "0.82rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif" }}>
+                    {aviso.acao.label}
+                  </button>
+                )}
               </div>
               <button
                 onClick={() => setAviso(null)}
@@ -1896,6 +1956,27 @@ export default function SubjectPage() {
         </main>
         <OlloAssistant missao={moduloSelecionado} c={c} tema={tema} />
         <BottomNav />
+      </div>
+    );
+  }
+
+  // ── Erro ao carregar missões: saída clara, nunca "Carregando..." eterno ──
+  if (erroCargaMissoes && !resultado) {
+    return (
+      <div style={{ minHeight: "100dvh", background: c.bg, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 14, padding: "24px", boxSizing: "border-box", fontFamily: "'Nunito', sans-serif", textAlign: "center" }}>
+        <div style={{ fontSize: "3rem" }}>📡</div>
+        <p role="alert" style={{ color: c.texto, fontWeight: 800, fontSize: "1rem", margin: 0, lineHeight: 1.5 }}>
+          Não consegui carregar suas missões agora.
+        </p>
+        <p style={{ color: c.textoSub, fontSize: "0.88rem", margin: 0, lineHeight: 1.5 }}>
+          Confira a internet e tente de novo. Suas missões continuam guardadas.
+        </p>
+        <button onClick={() => setTentativaCarga((v) => v + 1)} style={{ padding: "13px 22px", borderRadius: 14, border: "none", background: cor, color: "#fff", fontWeight: 900, fontSize: "0.95rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif" }}>
+          Tentar de novo
+        </button>
+        <button onClick={() => navigate("/")} style={{ background: "none", border: "none", color: c.textoSub, fontWeight: 800, fontSize: "0.9rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif" }}>
+          ← Voltar
+        </button>
       </div>
     );
   }

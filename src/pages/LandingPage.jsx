@@ -303,7 +303,9 @@ export default function LandingPage({ onComecar, onResponsavel, mostrarDemo = tr
     setPublico(escolhido);
     if (escolhido === "estudante") {
       if (typeof onComecar === "function") onComecar();
-      else navigate("/register");
+      // Sem onComecar (uso fora do App): a tela do código é estado da
+      // raiz "/"; "/register" não é rota e caía no redirecionamento.
+      else navigate("/");
     } else {
       if (typeof onResponsavel === "function") onResponsavel();
       else navigate("/pais");

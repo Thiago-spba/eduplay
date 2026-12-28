@@ -7,7 +7,7 @@ import { gerarMissaoIA } from "../services/ia";
 import { httpsCallable } from "firebase/functions";
 import NovidadesPainel from "../components/NovidadesPainel";
 import AvatarCrianca, { AVATARES_SVG } from "../components/AvatarCrianca";
-import { ConfigResumo, CaixaResumos } from "../components/ResumoPais";
+import { ConfigResumo, CaixaResumos, AvisosPush } from "../components/ResumoPais";
 import GabaritoDiagnostico from "../components/GabaritoDiagnostico";
 import { functions } from "../services/firebaseFunctions";
 import { pinValido } from "../utils/pinParental";
@@ -800,7 +800,7 @@ function CardCategoriaEscolas({ categoria, serie, c, e }) {
 }
 
 // ── Modal Excluir Conta ──
-function ModalExcluirConta({ c, e, onConfirmar, onCancelar, carregando }) {
+function ModalExcluirConta({ c, e, onConfirmar, onCancelar, carregando, erro }) {
   const [emailMarketing, setEmailMarketing] = useState(true);
   const [confirmado, setConfirmado] = useState(false);
 
@@ -941,6 +941,12 @@ function ModalExcluirConta({ c, e, onConfirmar, onCancelar, carregando }) {
           </label>
         </div>
 
+        {erro && (
+          <p role="alert" style={{ margin: "0 0 16px", fontSize: "0.84rem", fontWeight: 700, color: "#DC2626", background: "#FEF2F2", border: "1px solid #FCA5A5", borderRadius: 10, padding: "10px 12px", lineHeight: 1.5 }}>
+            ⚠️ {erro}
+          </p>
+        )}
+
         {/* Botões */}
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           <button
@@ -994,11 +1000,19 @@ const DISC_INFO = {
   ciencias: { label: "Ciências", icone: "🔬", cor: "#2E8B57" },
   portugues: { label: "Português", icone: "✍️", cor: "#C0392B" },
 };
+// Nome/título/tópicos vêm de cadastro e da IA: sem escapar, um "<" no
+// texto quebra (ou injeta marcação n)o HTML do relatório impresso.
+const escaparHtml = (v) =>
+  String(v ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+
 function RelatorioTab({ c, e, filho, getMissoesConcluidas, getProgresso, missoesTodas }) {
   const [sessoes, setSessoes] = useState([]);
   const [progresso, setProgresso] = useState(null);
   const [carregando, setCarregando] = useState(true);
+  const [erroCarga, setErroCarga] = useState(false);
+  const [tentativaCarga, setTentativaCarga] = useState(0);
   const [periodo, setPeriodo] = useState("30dias"); // "7dias", "30dias", "todo"
+  const [erroPdf, setErroPdf] = useState("");
 
   // Função para filtrar por período
   const filtrarPorPeriodo = (sessoesList) => {
@@ -1019,6 +1033,7 @@ function RelatorioTab({ c, e, filho, getMissoesConcluidas, getProgresso, missoes
 
   useEffect(() => {
     if (!filho?.id) return;
+    setErroCarga(false);
 
     Promise.all([getMissoesConcluidas(filho.id), getProgresso(filho.id)])
       .then(([s, p]) => {
@@ -1042,9 +1057,10 @@ function RelatorioTab({ c, e, filho, getMissoesConcluidas, getProgresso, missoes
       })
       .catch((err) => {
         console.error("Erro:", err);
+        setErroCarga(true);
         setCarregando(false);
       });
-  }, [filho?.id, getMissoesConcluidas, getProgresso]);
+  }, [filho?.id, getMissoesConcluidas, getProgresso, tentativaCarga]);
 
   const sessoesFiltradas = filtrarPorPeriodo(sessoes);
 
@@ -1114,9 +1130,9 @@ function RelatorioTab({ c, e, filho, getMissoesConcluidas, getProgresso, missoes
         return `
         <tr style="background:${i % 2 === 0 ? "#f9f9f9" : "#ffffff"}">
           <td style="padding:8px 10px;border-bottom:1px solid #eee">${data}</td>
-          <td style="padding:8px 10px;border-bottom:1px solid #eee">${disc.icone} ${disc.label}</td>
-          <td style="padding:8px 10px;border-bottom:1px solid #eee;font-weight:600">${s.tituloMissao || "—"}</td>
-          <td style="padding:8px 10px;border-bottom:1px solid #eee;font-size:0.82em;color:#555">${topicos}</td>
+          <td style="padding:8px 10px;border-bottom:1px solid #eee">${disc.icone} ${escaparHtml(disc.label)}</td>
+          <td style="padding:8px 10px;border-bottom:1px solid #eee;font-weight:600">${escaparHtml(s.tituloMissao || "—")}</td>
+          <td style="padding:8px 10px;border-bottom:1px solid #eee;font-size:0.82em;color:#555">${escaparHtml(topicos)}</td>
           <td style="padding:8px 10px;border-bottom:1px solid #eee;text-align:center;font-weight:700;color:${s.percentual >= 70 ? "#2E8B57" : "#C0392B"}">${nota}</td>
         </tr>`;
       })
@@ -1127,7 +1143,7 @@ function RelatorioTab({ c, e, filho, getMissoesConcluidas, getProgresso, missoes
     <html lang="pt-BR">
     <head>
       <meta charset="UTF-8"/>
-      <title>Relatório EduPlay — ${nomeFilho}</title>
+      <title>Relatório EduPlay — ${escaparHtml(nomeFilho)}</title>
       <style>
         body { font-family: 'Segoe UI', Arial, sans-serif; margin: 0; padding: 32px; color: #1A2B3C; }
         .header { display:flex; align-items:center; justify-content:space-between; margin-bottom:28px; padding-bottom:16px; border-bottom:3px solid #4F46E5; }
@@ -1152,8 +1168,8 @@ function RelatorioTab({ c, e, filho, getMissoesConcluidas, getProgresso, missoes
           <div class="subtitulo">Relatório de Desempenho — gerado em ${dataHoje}</div>
         </div>
         <div style="text-align:right">
-          <div style="font-size:1.1rem;font-weight:800">${nomeFilho}</div>
-          <div style="font-size:0.8rem;color:#666">${filho?.serie ? filho.serie.replace("ano", "º ano") : ""}</div>
+          <div style="font-size:1.1rem;font-weight:800">${escaparHtml(nomeFilho)}</div>
+          <div style="font-size:0.8rem;color:#666">${filho?.serie ? escaparHtml(filho.serie.replace("ano", "º ano")) : ""}</div>
           <div class="periodo">${periodoTexto}</div>
         </div>
       </div>
@@ -1172,6 +1188,11 @@ function RelatorioTab({ c, e, filho, getMissoesConcluidas, getProgresso, missoes
     </html>`;
 
     const janela = window.open("", "_blank");
+    if (!janela) {
+      setErroPdf("O navegador bloqueou a janela do relatório. Libere pop-ups para o EduPlay neste site e toque de novo em Imprimir / Salvar como PDF.");
+      return;
+    }
+    setErroPdf("");
     janela.document.write(html);
     janela.document.close();
     setTimeout(() => janela.print(), 600);
@@ -1186,6 +1207,16 @@ function RelatorioTab({ c, e, filho, getMissoesConcluidas, getProgresso, missoes
         animation: "fadeIn 0.3s ease",
       }}
     >
+      {erroCarga && (
+        <div role="alert" style={{ background: "#F59E0B18", border: "2px solid #F59E0B", borderRadius: 16, padding: "16px", textAlign: "center" }}>
+          <p style={{ margin: "0 0 10px", fontSize: "0.88rem", fontWeight: 700, color: c.texto, lineHeight: 1.5 }}>
+            ⚠️ Não consegui carregar o relatório agora — ele não está vazio, só não carregou. Confira a conexão e tente de novo.
+          </p>
+          <button onClick={() => { setCarregando(true); setTentativaCarga((v) => v + 1); }} style={{ padding: "11px 18px", borderRadius: 12, border: "none", background: "#F59E0B", color: "#1E293B", fontWeight: 900, fontSize: "0.88rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif" }}>
+            Tentar de novo
+          </button>
+        </div>
+      )}
       {/* Seletor de período */}
       <div
         style={{
@@ -1664,6 +1695,11 @@ function RelatorioTab({ c, e, filho, getMissoesConcluidas, getProgresso, missoes
       >
         🖨️ Imprimir / Salvar como PDF ({totalMissoes} missões)
       </button>
+      {erroPdf && (
+        <p role="alert" style={{ margin: 0, fontSize: "0.82rem", fontWeight: 700, color: "#DC2626", background: "#FEF2F2", border: "1px solid #FCA5A5", borderRadius: 10, padding: "10px 12px", lineHeight: 1.5 }}>
+          ⚠️ {erroPdf}
+        </p>
+      )}
     </div>
   );
 }
@@ -2585,6 +2621,7 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
   const [pixData, setPixData] = useState(null);
   const [pixCopiado, setPixCopiado] = useState(false);
   const [erro, setErro] = useState("");
+  const [linkCheckout, setLinkCheckout] = useState("");
   const [emailManual, setEmailManual] = useState("");
 
   const emailFinal = userPai?.email || emailManual.trim();
@@ -2597,6 +2634,7 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
       return;
     }
     setCarregando(true);
+    setLinkCheckout("");
     try {
       if (metodo === "pix") {
         const fn = httpsCallable(functions, "criarPagamentoPix");
@@ -2620,7 +2658,13 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
           periodo,
         });
         if (r.data?.checkoutUrl) {
-          window.open(r.data.checkoutUrl, "_blank");
+          // window.open depois do await pode ser bloqueado como pop-up:
+          // sem checar, o toque parecia não fazer nada.
+          const janela = window.open(r.data.checkoutUrl, "_blank");
+          if (!janela) {
+            setLinkCheckout(r.data.checkoutUrl);
+            setErro("O navegador bloqueou a abertura automática. Toque no link abaixo para abrir a página de pagamento.");
+          }
         } else {
           setErro("Não foi possível abrir o checkout agora. Tente novamente em instantes.");
         }
@@ -2884,6 +2928,23 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
           >
             {pixCopiado ? "✅ Copiado!" : "📋 Copiar código Pix"}
           </button>
+          <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+            <button
+              onClick={() => { setPixData(null); setPixCopiado(false); setErro(""); }}
+              style={{ flex: 1, padding: "10px 6px", borderRadius: 10, border: `1.5px solid ${c.borda}`, background: "transparent", color: c.texto, fontWeight: 800, fontSize: "0.8rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", lineHeight: 1.35 }}
+            >
+              Gerar um novo código
+            </button>
+            <button
+              onClick={() => window.location.reload()}
+              style={{ flex: 1, padding: "10px 6px", borderRadius: 10, border: "none", background: verde, color: "#E1F5EE", fontWeight: 800, fontSize: "0.8rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", lineHeight: 1.35 }}
+            >
+              Já paguei — conferir liberação
+            </button>
+          </div>
+          <p style={{ fontSize: "0.72rem", color: c.textoSub, margin: "8px 0 0", lineHeight: 1.5 }}>
+            Se o código vencer (30 minutos) ou você trocar de ideia, gere um novo. Depois de pagar, toque em conferir: o painel recarrega já com o acesso liberado.
+          </p>
         </div>
       )}
 
@@ -2925,6 +2986,17 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
         >
           ⚠️ {erro}
         </p>
+      )}
+
+      {linkCheckout && (
+        <a
+          href={linkCheckout}
+          target="_blank"
+          rel="noopener noreferrer"
+          style={{ display: "block", textAlign: "center", padding: "13px", borderRadius: 30, background: verde, color: "#E1F5EE", fontWeight: 900, fontSize: "0.92rem", textDecoration: "none", marginBottom: 10, fontFamily: "'Nunito', sans-serif" }}
+        >
+          🚀 Abrir página de pagamento
+        </a>
       )}
 
       {/* Botao CTA */}
@@ -2994,6 +3066,8 @@ export default function PaisPage({ userPai, timer }) {
   const e = tema === "escuro";
 
   const [etapa, setEtapa] = useState("verificando");
+  const [erroAbertura, setErroAbertura] = useState("");
+  const [tentativaAbertura, setTentativaAbertura] = useState(0);
   const [filho, setFilho] = useState(null);
   const [filhos, setFilhos] = useState([]);
   const [filhosCadastro, setFilhosCadastro] = useState([{ nome: "", serie: "6ano" }]);
@@ -3104,6 +3178,7 @@ export default function PaisPage({ userPai, timer }) {
   // ── Estados para excluir conta ──
   const [mostrarModalExcluir, setMostrarModalExcluir] = useState(false);
   const [desativando, setDesativando] = useState(false);
+  const [erroDesativar, setErroDesativar] = useState("");
 
   // Regra: só gera missão nova enquanto as pendentes (não concluídas com >= 60%)
   // forem menos que a quantidade escolhida — e nunca acima do limite diário.
@@ -3172,11 +3247,11 @@ export default function PaisPage({ userPai, timer }) {
             } catch (err) {
               // Não cai em cadastro duplicado: mostra o erro e para aqui
               console.error("Erro ao migrar responsável:", err);
-              setErroECA(
+              setErroAbertura(
                 "Encontramos seu cadastro anterior, mas a migração para esta conta falhou. " +
-                "Não crie um cadastro novo — tente entrar de novo ou fale com contato@olloapp.com.br.",
+                "Não crie um cadastro novo — tente de novo ou fale com contato@olloapp.com.br.",
               );
-              setEtapa("eca");
+              setEtapa("erro");
               return;
             }
           }
@@ -3338,12 +3413,16 @@ export default function PaisPage({ userPai, timer }) {
           setPendentes(todas.filter((m) => !m.feita).length);
         });
       } catch (err) {
+        // Erro de leitura NÃO é cadastro novo: cair no aceite faria um
+        // responsável antigo aceitar de novo e gravar plano trial por
+        // cima da conta dele. Tela de erro separada, com tentar de novo.
         console.error("Erro ao iniciar PaisPage:", err);
-        setEtapa("eca");
+        setErroAbertura("Não consegui abrir seu painel agora. Seu cadastro e os dados do seu filho continuam guardados — nada foi apagado nem alterado. Confira a conexão e tente de novo.");
+        setEtapa("erro");
       }
     };
     iniciar();
-  }, [userPai]);
+  }, [userPai, tentativaAbertura]);
 
   useEffect(() => {
     if (!filho?.id) return;
@@ -3539,14 +3618,17 @@ export default function PaisPage({ userPai, timer }) {
   // ── Handler desativar conta ──
   const handleDesativarConta = async (emailMarketing) => {
     setDesativando(true);
+    setErroDesativar("");
     try {
       await desativarConta(userPai.uid, filho?.id || null, emailMarketing);
       await logout();
       navigate("/");
     } catch (err) {
+      // Modal continua aberto com o erro: fechar calado fazia parecer
+      // que desativou (ou que o botão não fez nada).
       console.error("Erro ao desativar conta:", err);
       setDesativando(false);
-      setMostrarModalExcluir(false);
+      setErroDesativar("Não consegui desativar sua conta agora — ela continua ativa. Confira a conexão e toque em Confirmar desativação de novo, ou fale com contato@olloapp.com.br.");
     }
   };
 
@@ -3772,6 +3854,33 @@ export default function PaisPage({ userPai, timer }) {
       </div>
     );
 
+  if (etapa === "erro")
+    return (
+      <div style={{ minHeight: "100dvh", background: c.bg, fontFamily: "'Nunito', sans-serif", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "24px 20px", boxSizing: "border-box" }}>
+        <div style={{ width: "100%", maxWidth: 420, background: c.card, border: `2px solid ${c.borda}`, borderRadius: 24, padding: "28px 24px", textAlign: "center", boxSizing: "border-box" }}>
+          <div style={{ fontSize: "3rem", marginBottom: 12 }}>📡</div>
+          <h1 style={{ fontFamily: "'Fredoka', sans-serif", fontSize: "1.4rem", color: c.texto, margin: "0 0 10px" }}>
+            Não consegui abrir seu painel
+          </h1>
+          <p role="alert" style={{ fontSize: "0.88rem", color: c.textoSub, margin: "0 0 20px", lineHeight: 1.6 }}>
+            {erroAbertura}
+          </p>
+          <button
+            onClick={() => { setEtapa("verificando"); setTentativaAbertura((v) => v + 1); }}
+            style={{ width: "100%", padding: "14px", borderRadius: 14, border: "none", background: `linear-gradient(135deg, ${c.accent}, #0066CC)`, color: "#fff", fontWeight: 900, fontSize: "1rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", marginBottom: 10 }}
+          >
+            Tentar de novo
+          </button>
+          <button
+            onClick={handleLogout}
+            style={{ width: "100%", padding: "12px", borderRadius: 14, border: `1.5px solid ${c.borda}`, background: "transparent", color: c.textoSub, fontWeight: 800, fontSize: "0.9rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif" }}
+          >
+            Sair da conta
+          </button>
+        </div>
+      </div>
+    );
+
   if (etapa === "eca")
     return (
       <div
@@ -3866,15 +3975,15 @@ export default function PaisPage({ userPai, timer }) {
                 marginBottom: 20,
               }}
             >
-              <label
+              <div
                 style={{
                   display: "flex",
                   alignItems: "flex-start",
                   gap: 12,
-                  cursor: "pointer",
                 }}
               >
                 <input
+                  id="aceite-eca"
                   type="checkbox"
                   checked={aceitouECA}
                   onChange={(ev) => setAceitouECA(ev.target.checked)}
@@ -3893,9 +4002,12 @@ export default function PaisPage({ userPai, timer }) {
                     lineHeight: 1.5,
                   }}
                 >
-                  Declaro que sou <strong>responsável legal</strong> pelo menor
-                  e autorizo o uso do EduPlay em conformidade com o{" "}
+                  <label htmlFor="aceite-eca" style={{ cursor: "pointer" }}>
+                    Declaro que sou <strong>responsável legal</strong> pelo menor
+                    e autorizo o uso do EduPlay em conformidade com o
+                  </label>{" "}
                   <button
+                    type="button"
                     onClick={() => setMostrarECA(true)}
                     style={{
                       background: "none",
@@ -3912,16 +4024,16 @@ export default function PaisPage({ userPai, timer }) {
                     ECA Digital (Lei 15.211/2025)
                   </button>
                 </span>
-              </label>
-              <label
+              </div>
+              <div
                 style={{
                   display: "flex",
                   alignItems: "flex-start",
                   gap: 12,
-                  cursor: "pointer",
                 }}
               >
                 <input
+                  id="aceite-termos"
                   type="checkbox"
                   checked={aceitouTermos}
                   onChange={(ev) => setAceitouTermos(ev.target.checked)}
@@ -3940,9 +4052,12 @@ export default function PaisPage({ userPai, timer }) {
                     lineHeight: 1.5,
                   }}
                 >
-                  Li e aceito os{" "}
+                  <label htmlFor="aceite-termos" style={{ cursor: "pointer" }}>
+                    Li e aceito os
+                  </label>{" "}
                   <button
-                    onClick={() => navigate("/termos")}
+                    type="button"
+                    onClick={() => window.open("/termos", "_blank", "noopener")}
                     style={{
                       background: "none",
                       border: "none",
@@ -3957,9 +4072,10 @@ export default function PaisPage({ userPai, timer }) {
                   >
                     Termos de Uso
                   </button>{" "}
-                  e a{" "}
+                  <label htmlFor="aceite-termos" style={{ cursor: "pointer" }}>e a</label>{" "}
                   <button
-                    onClick={() => navigate("/privacidade")}
+                    type="button"
+                    onClick={() => window.open("/privacidade", "_blank", "noopener")}
                     style={{
                       background: "none",
                       border: "none",
@@ -3975,7 +4091,7 @@ export default function PaisPage({ userPai, timer }) {
                     Política de Privacidade
                   </button>
                 </span>
-              </label>
+              </div>
             </div>
             {erroECA && (
               <div
@@ -4289,6 +4405,21 @@ export default function PaisPage({ userPai, timer }) {
               >
                 {salvandoFilho ? "Salvando..." : filhosCadastro.length > 1 ? "Criar perfis dos filhos →" : "Criar perfil do filho →"}
               </button>
+              {filhos.length > 0 && (
+                <button
+                  onClick={() => { setErroFilho(""); setEtapa("painel"); }}
+                  disabled={salvandoFilho}
+                  style={{
+                    width: "100%", padding: "12px", borderRadius: 14,
+                    border: `1.5px solid ${c.borda}`, background: "transparent",
+                    color: c.textoSub, fontWeight: 800, fontSize: "0.9rem",
+                    cursor: salvandoFilho ? "not-allowed" : "pointer",
+                    fontFamily: "'Nunito', sans-serif",
+                  }}
+                >
+                  Cancelar e voltar ao painel
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -4362,8 +4493,9 @@ export default function PaisPage({ userPai, timer }) {
           c={c}
           e={e}
           onConfirmar={handleDesativarConta}
-          onCancelar={() => setMostrarModalExcluir(false)}
+          onCancelar={() => { setMostrarModalExcluir(false); setErroDesativar(""); }}
           carregando={desativando}
+          erro={erroDesativar}
         />
       )}
 
@@ -4381,20 +4513,8 @@ export default function PaisPage({ userPai, timer }) {
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <button
-            onClick={() => navigate("/")}
-            style={{
-              background: "transparent",
-              border: "none",
-              cursor: "pointer",
-              fontSize: "1.2rem",
-              color: c.texto,
-              padding: "4px 8px",
-              borderRadius: 8,
-            }}
-          >
-            ←
-          </button>
+          {/* Sem seta de voltar: "/" para responsável logado redireciona
+              de volta ao /pais — era um toque morto. */}
           <span
             style={{
               fontFamily: "'Fredoka', sans-serif",
@@ -6604,6 +6724,11 @@ export default function PaisPage({ userPai, timer }) {
               animation: "fadeIn 0.3s ease",
             }}
           >
+            {msgConfig && (
+              <p role="alert" style={{ margin: 0, fontSize: "0.85rem", fontWeight: 700, color: c.texto, background: "#F59E0B18", border: "1.5px solid #F59E0B88", borderRadius: 12, padding: "10px 12px", lineHeight: 1.5 }}>
+                ⚠️ {msgConfig}
+              </p>
+            )}
             <div
               style={{
                 background: c.card,
@@ -6636,6 +6761,7 @@ export default function PaisPage({ userPai, timer }) {
                   <button
                     key={s.id}
                     onClick={async () => {
+                      const anterior = config.serie;
                       setConfig({ ...config, serie: s.id });
                       localStorage.setItem("eduplay_config_serie", s.id);
                       try {
@@ -6647,7 +6773,12 @@ export default function PaisPage({ userPai, timer }) {
                           { serie: s.id },
                           { merge: true },
                         );
-                      } catch (_) {}
+                        setMsgConfig("");
+                      } catch (_) {
+                        setConfig((prev) => ({ ...prev, serie: anterior }));
+                        localStorage.setItem("eduplay_config_serie", anterior);
+                        setMsgConfig("Não consegui salvar a série. Confira a conexão e tente de novo.");
+                      }
                     }}
                     style={{
                       padding: "8px 4px",
@@ -8104,6 +8235,8 @@ export default function PaisPage({ userPai, timer }) {
             </div>
             {/* Resumo para os pais: diário, semanal e mensal independentes */}
             <ConfigResumo c={c} uid={userPai?.uid} />
+            {/* Avisos push neste aparelho: quarta e sexta, às 20h */}
+            <AvisosPush c={c} uid={userPai?.uid} />
             {/* Toggle missoes automaticas */}
             <div
               style={{
@@ -8173,9 +8306,6 @@ export default function PaisPage({ userPai, timer }) {
                           doc(db, "criancas", filho.id),
                           { autoMissoes: novo },
                           { merge: true },
-                        ).catch(() => {});
-                        setFilhos((prev) =>
-                          prev.map((f) => (f.id === filho.id ? { ...f, autoMissoes: novo } : f)),
                         );
                       }
                       const algumLigado =
@@ -8185,7 +8315,16 @@ export default function PaisPage({ userPai, timer }) {
                         { autoMissoes: algumLigado },
                         { merge: true },
                       );
-                    } catch (_) {}
+                      if (filho?.id) {
+                        setFilhos((prev) =>
+                          prev.map((f) => (f.id === filho.id ? { ...f, autoMissoes: novo } : f)),
+                        );
+                      }
+                      setMsgConfig("");
+                    } catch (_) {
+                      setAutoMissoes(!novo);
+                      setMsgConfig("Não consegui salvar as missões automáticas. Confira a conexão e tente de novo.");
+                    }
                   }}
                   style={{
                     width: 50,
@@ -8282,7 +8421,14 @@ export default function PaisPage({ userPai, timer }) {
                         // Conta os 3 dias de inatividade a partir da retomada
                         retomadaEm: new Date(),
                       });
-                    } catch (_) {}
+                      setMsgConfig("");
+                    } catch (_) {
+                      setFilho((prev) => ({
+                        ...prev,
+                        autoPausadaPorInatividade: true,
+                      }));
+                      setMsgConfig("Não consegui retomar a geração automática. Confira a conexão e tente de novo.");
+                    }
                   }}
                   style={{
                     width: "100%",
@@ -8500,9 +8646,31 @@ export default function PaisPage({ userPai, timer }) {
                 <input
                   type="checkbox"
                   checked={premio.length > 0}
-                  onChange={(ev) =>
-                    setPremio(ev.target.checked ? "Semanal| " : "")
-                  }
+                  onChange={async (ev) => {
+                    if (ev.target.checked) {
+                      setPremio("Semanal| ");
+                      return;
+                    }
+                    // Desligar também salva: antes só sumia da tela e o
+                    // prêmio antigo voltava no próximo carregamento
+                    // (o botão salvar só existe com premio.length > 0).
+                    const anterior = premio;
+                    setPremio("");
+                    try {
+                      const { db } = await import("../services/firebaseDb");
+                      const { doc, setDoc } = await import("firebase/firestore");
+                      if (!userPai?.uid) throw new Error("sem sessao");
+                      await setDoc(doc(db, "responsaveis", userPai.uid), { premio: "" }, { merge: true });
+                      if (filho?.id) {
+                        await setDoc(doc(db, "criancas", filho.id), { premio: "" }, { merge: true });
+                      }
+                      setPremioEditando(false);
+                      setMsgPremio("Premiação desligada e salva. A foto guardada continua aqui se você religar.");
+                    } catch (_) {
+                      setPremio(anterior);
+                      setMsgPremio("Não consegui salvar o desligamento da premiação. Confira a conexão e tente de novo.");
+                    }
+                  }}
                   style={{
                     width: "20px",
                     height: "20px",

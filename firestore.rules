@@ -105,6 +105,18 @@ service cloud.firestore {
         (!('uidMigradoDe' in campos) || textoEntre(d.uidMigradoDe, 1, 128)) &&
         (!('id' in campos) || textoEntre(d.id, 1, 128)) &&
         (!('ultimoResumoChave' in campos) || texto(d.ultimoResumoChave, 32)) &&
+        // Tokens de aviso push deste responsável: no máximo 5 aparelhos,
+        // cada token é texto de 20 a 300 caracteres. Só o próprio grava
+        // (update abaixo) e só o servidor envia/limpa token inválido.
+        (!('pushTokens' in campos) ||
+          (d.pushTokens is list && d.pushTokens.size() <= 5 &&
+           (d.pushTokens.size() == 0 || textoEntre(d.pushTokens[0], 20, 300)) &&
+           (d.pushTokens.size() <= 1 || textoEntre(d.pushTokens[1], 20, 300)) &&
+           (d.pushTokens.size() <= 2 || textoEntre(d.pushTokens[2], 20, 300)) &&
+           (d.pushTokens.size() <= 3 || textoEntre(d.pushTokens[3], 20, 300)) &&
+           (d.pushTokens.size() <= 4 || textoEntre(d.pushTokens[4], 20, 300)))) &&
+        (!('ultimoPushChave' in campos) || texto(d.ultimoPushChave, 48)) &&
+        (!('ultimoPushEm' in campos) || d.ultimoPushEm is timestamp) &&
         (!('migradoEm' in campos) || d.migradoEm is timestamp) &&
         (!('ultimoResumoEm' in campos) || d.ultimoResumoEm is timestamp) &&
         (!('desativadoEm' in campos) || d.desativadoEm is timestamp) &&
@@ -118,6 +130,7 @@ service cloud.firestore {
           'limiteMissoes', 'autoMissoes', 'premio', 'premioImagemUrl',
           'resumoFrequencia', 'resumoFrequencias', 'uidMigradoDe', 'migradoEm', 'id',
           'ultimoResumoChave', 'ultimoResumoEm',
+          'pushTokens', 'ultimoPushChave', 'ultimoPushEm',
           'desativadoEm', 'reativadoEm', 'atualizadoEm'
         ]) && responsavelCamposValidos(d, d.keys());
     }
@@ -137,6 +150,7 @@ service cloud.firestore {
           'email', 'nomeResponsavel', 'photoURL', 'aceitouTermos', 'aceitouECA',
           'status', 'emailMarketing', 'serie', 'tempoEstudo', 'limiteMissoes',
           'autoMissoes', 'premio', 'premioImagemUrl', 'resumoFrequencia', 'resumoFrequencias',
+          'pushTokens',
           'desativadoEm', 'reativadoEm', 'atualizadoEm'
         ]) &&
         responsavelCamposValidos(request.resource.data,

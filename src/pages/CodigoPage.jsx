@@ -175,7 +175,7 @@ function PlantaCodigo() {
   );
 }
 
-export default function CodigoPage({ mostrarDemo = true }) {
+export default function CodigoPage({ onRegister, onVoltar, mostrarDemo = true }) {
   const navigate = useNavigate();
   const { tema, alternarTema } = useTema();
   const e = tema === "escuro";
@@ -224,8 +224,18 @@ export default function CodigoPage({ mostrarDemo = true }) {
         return;
       }
       localStorage.setItem("eduplay_codigo_acesso", cod);
-      localStorage.setItem("eduplay_player_name", crianca.nome || "Agente");
-      navigate("/");
+      // Igual ao link da criança (AgentePage): sem gravar a série, o
+      // aparelho ficava com série antiga/de outra criança.
+      localStorage.setItem("eduplay_serie", crianca.serie || "6ano");
+      // onRegister (saveName do App) atualiza o estado playerName; só
+      // gravar no localStorage não troca a tela, porque o App já está
+      // montado com playerName vazio e continuaria mostrando o código.
+      if (typeof onRegister === "function") {
+        await onRegister(crianca.nome || "Agente");
+      } else {
+        localStorage.setItem("eduplay_player_name", crianca.nome || "Agente");
+        navigate("/");
+      }
     } catch (err) {
       // Codigo inexistente (ou chave de entrada vencida) e negado pelas
       // regras do banco (permission-denied): nao e problema de conexao,
@@ -287,7 +297,15 @@ export default function CodigoPage({ mostrarDemo = true }) {
       </div>
       <div style={{ position: "absolute", top: 20, left: 16, zIndex: 10 }}>
         <button
-          onClick={() => navigate(-1)}
+          type="button"
+          aria-label="Voltar para a página inicial"
+          onClick={() => {
+            // Esta tela é estado na mesma URL da inicial: navigate(-1)
+            // não volta (não há entrada anterior) e a criança ficava
+            // presa. Quem abriu (App) fecha pelo onVoltar.
+            if (typeof onVoltar === "function") onVoltar();
+            else navigate("/");
+          }}
           style={{
             background: "none",
             border: "none",
@@ -296,6 +314,8 @@ export default function CodigoPage({ mostrarDemo = true }) {
             fontWeight: 700,
             cursor: "pointer",
             fontFamily: "'Nunito', sans-serif",
+            minHeight: 44,
+            padding: "10px 12px",
           }}
         >
           ← Voltar

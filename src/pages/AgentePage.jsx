@@ -346,6 +346,7 @@ export default function AgentePage() {
   const e = tema === "escuro";
 
   const [etapa, setEtapa] = useState("verificando");
+  const [tentativaVerificar, setTentativaVerificar] = useState(0);
   const [nomeFilho, setNomeFilho] = useState("");
   const [pausaMotivo, setPausaMotivo] = useState("descanso");
   const [materiaAtual, setMateriaAtual] = useState(null);
@@ -428,11 +429,15 @@ export default function AgentePage() {
           setTimeout(() => window.location.replace("/"), 2000);
       } catch (err) {
         console.error("Erro ao verificar código:", err);
-        setEtapa("invalido");
+        // Erro de rede não é link inválido: dizer "link inválido" fazia
+        // a família pedir link novo à toa. Só permission-denied (chave
+        // vencida/link inexistente) é inválido de verdade.
+        const codigoErro = String(err?.code || "");
+        setEtapa(codigoErro.includes("permission-denied") ? "invalido" : "erro_conexao");
       }
     };
     verificar();
-  }, [codigo]);
+  }, [codigo, tentativaVerificar]);
 
   const instalarPWA = async () => {
     if (!deferredPrompt) return;
@@ -488,7 +493,7 @@ export default function AgentePage() {
       </div>
     );
 
-  if (etapa === "invalido")
+  if (etapa === "invalido" || etapa === "erro_conexao")
     return (
       <div
         style={{
@@ -522,7 +527,7 @@ export default function AgentePage() {
               margin: "0 0 10px",
             }}
           >
-            Link inválido
+            {etapa === "erro_conexao" ? "Sem conexão agora" : "Link inválido"}
           </h1>
           <p
             style={{
@@ -532,9 +537,30 @@ export default function AgentePage() {
               margin: "0 0 24px",
             }}
           >
-            Este link não existe ou expirou. Peça ao seu responsável para enviar
-            um novo link de acesso.
+            {etapa === "erro_conexao"
+              ? "Não consegui verificar seu link agora — parece problema de conexão, não do link. Confira a internet e tente de novo."
+              : "Este link não existe ou expirou. Peça ao seu responsável para enviar um novo link de acesso."}
           </p>
+          {etapa === "erro_conexao" && (
+            <button
+              onClick={() => { setEtapa("verificando"); setTentativaVerificar((v) => v + 1); }}
+              style={{
+                width: "100%",
+                padding: "13px",
+                borderRadius: 14,
+                border: "none",
+                background: c.verde,
+                color: c.verdeClaro,
+                fontWeight: 700,
+                fontSize: "0.95rem",
+                cursor: "pointer",
+                fontFamily: "'Nunito', sans-serif",
+                marginBottom: 10,
+              }}
+            >
+              Tentar de novo
+            </button>
+          )}
           <button
             onClick={() => navigate("/")}
             style={{

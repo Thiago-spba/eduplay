@@ -269,6 +269,19 @@ Thiago Fernando, respons&#225;vel pelo EduPlay (eduplay.olloapp.com.br)
               comunica&#231;&#245;es sobre a conta e assinatura.
             </Li>
             <Li>
+              <strong style={{ color: cor.titulo }}>
+                C&#243;digo do aparelho para avisos (push)
+              </strong>{" "}
+              &#8212; s&#243; se voc&#234; ativar os avisos no painel. &#201;
+              um c&#243;digo gerado pelo navegador para entregar a
+              notifica&#231;&#227;o naquele aparelho (quarta e sexta,
+              &#224;s 20h, junto do resumo). N&#227;o revela sua
+              localiza&#231;&#227;o nem seus contatos. Voc&#234; pode
+              desativar a qualquer momento em Painel &#8594; Config
+              &#8594; Avisos no celular; c&#243;digos que param de
+              funcionar s&#227;o removidos automaticamente.
+            </Li>
+            <Li>
               <strong style={{ color: cor.titulo }}>Dados de pagamento</strong>{" "}
               &#8212; processados exclusivamente pelo{" "}
               <strong style={{ color: cor.titulo }}>Mercado Pago</strong>. O

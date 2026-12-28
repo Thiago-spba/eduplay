@@ -21,6 +21,8 @@ export default function MapaPage() {
 
   const [missoes, setMissoes] = useState({});
   const [carregando, setCarregando] = useState(true);
+  const [erroCarga, setErroCarga] = useState(false);
+  const [tentativaCarga, setTentativaCarga] = useState(0);
   const [criancaModo, setCriancaModo] = useState(null);
 
   const codigoAcesso = localStorage.getItem("eduplay_codigo_acesso");
@@ -40,12 +42,13 @@ export default function MapaPage() {
       return;
     }
     // Modo de geração (1 doc) junto das missões, sem leitura pesada
+    setErroCarga(false);
     getCrianca(codigoAcesso).then(setCriancaModo).catch(() => {});
     getTodasMissoes(codigoAcesso)
       .then((m) => setMissoes(m))
-      .catch((err) => console.error("Erro ao carregar missões:", err))
+      .catch((err) => { console.error("Erro ao carregar missões:", err); setErroCarga(true); })
       .finally(() => setCarregando(false));
-  }, [codigoAcesso]);
+  }, [codigoAcesso, tentativaCarga]);
 
   const totalPendentes = DISCIPLINAS.reduce((acc, d) => {
     return acc + (missoes[d.id] || []).filter((m) => !m.feita).length;
@@ -130,6 +133,17 @@ export default function MapaPage() {
       </header>
 
       <main style={{ padding: "20px 16px", maxWidth: 600, margin: "0 auto" }}>
+        {erroCarga && (
+          <div role="alert" style={{ background: "#F59E0B18", border: "2px solid #F59E0B", borderRadius: 16, padding: "16px", textAlign: "center", marginBottom: 14 }}>
+            <p style={{ margin: "0 0 10px", fontSize: "0.88rem", fontWeight: 700, color: c.texto, lineHeight: 1.5 }}>
+              ⚠️ Não consegui carregar suas missões agora. Elas continuam guardadas — confira a internet e tente de novo.
+            </p>
+            <button onClick={() => { setCarregando(true); setTentativaCarga((v) => v + 1); }} style={{ padding: "11px 18px", borderRadius: 12, border: "none", background: "#F59E0B", color: "#1E293B", fontWeight: 900, fontSize: "0.88rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif" }}>
+              Tentar de novo
+            </button>
+          </div>
+        )}
+
         {carregando ? (
           <div style={{ textAlign: "center", padding: "40px 0" }}>
             <div
