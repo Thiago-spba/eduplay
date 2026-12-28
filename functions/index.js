@@ -19,6 +19,7 @@ const { exigirAppCheck } = require('./appcheck')
 const { estadoDescanso, ehFeriadoNacionalISO, ehSextaSP, hojeISO_SP, segundaDaSemanaISO, proximaSegundaISO } = require('./calendario')
 const { escolherPontoFraco, temaRevisao, relatorioDiagnostico } = require('./pontosFracos')
 const { periodosDosResumos, periodoAnteriorDe, montarResumo, normalizarFrequencias } = require('./resumo')
+const { decidirPush, montarMensagemPush, montarApresentacaoPush, tokenMorto } = require('./push')
 const { montarGabarito } = require('./diagnostico')
 const {
   MAX_TOKENS_MENSAGEM_PAIS, MAX_TOKENS_ORIENTACAO_PAIS,
@@ -1813,6 +1814,103 @@ async function processarResumos(agora = new Date()) {
 exports.enviarResumos = onSchedule(
   { schedule: '0 20 * * *', timeZone: 'America/Sao_Paulo', region: 'us-central1', timeoutSeconds: 540 },
   async () => processarResumos()
+)
+
+// ═══════════════════════════════════════════════════════════════════════
+// enviarPushPais — avisos push para o responsável (quarta e sexta, 20h)
+// Sexta: aviso do resumo da semana (só com resumo semanal ligado).
+// Quarta: lembrete no meio da semana (resumo diário ou semanal ligado).
+// Só recebe quem ativou os avisos no painel (pushTokens no documento).
+//
+// TRAVA DE APROVAÇÃO (28/12/2026): sem config/push { ativado: true } no
+// Firestore, NADA é enviado. Os textos (functions/push.js) foram
+// aprovados pelo Thiago em 28/12/2026 às 14:54; ligar o envio é criar
+// esse documento depois de gerar a chave VAPID no Firebase.
+// Apresentação personalizada: ícone, badge, imagem do card e clique
+// direto na seção do painel (Relatório na sexta, Visão na quarta).
+// Token inválido é removido do cadastro; nenhum dado novo além do token.
+// ═══════════════════════════════════════════════════════════════════════
+async function processarPushPais(agora = new Date()) {
+  const cfgSnap = await db.collection('config').doc('push').get()
+  if (!cfgSnap.exists || cfgSnap.data().ativado !== true) {
+    console.log('[push] desativado (config/push sem ativado:true); nada enviado')
+    return { enviados: 0, desativado: true }
+  }
+  const hojeISO = fmtDataSPServ(agora)
+  const diaSemana = new Date(`${hojeISO}T12:00:00Z`).getUTCDay()
+  const segundaISO = segundaDaSemanaISO(hojeISO)
+  const respSnap = await db.collection('responsaveis').get()
+  let enviados = 0
+  for (const respDoc of respSnap.docs) {
+    try {
+      const resp = respDoc.data()
+      if (resp.status === 'inativo') continue
+      const tokens = Array.isArray(resp.pushTokens)
+        ? resp.pushTokens.filter(t => typeof t === 'string' && t.length >= 20)
+        : []
+      if (!tokens.length) continue
+      const decisao = decidirPush({
+        diaSemana,
+        frequencias: normalizarFrequencias(resp),
+        ultimoPushChave: resp.ultimoPushChave,
+        hojeISO,
+      })
+      if (!decisao) continue
+      const criancaSnap = await db.collection('criancas').where('parentId', '==', respDoc.id).limit(1).get()
+      if (criancaSnap.empty) continue
+      const crianca = criancaSnap.docs[0]
+      const nome = (crianca.data().nome || 'Seu filho').split(' ')[0]
+      const missoesSnap = await db.collection('missoes').doc(crianca.id).collection('geradas')
+        .where('feita', '==', true).orderBy('feitaEm', 'desc').limit(60).get()
+      const dias = new Set()
+      let missoesSemana = 0
+      for (const d of missoesSnap.docs) {
+        const feitaEm = d.data().feitaEm
+        const dia = feitaEm?.toDate ? fmtDataSPServ(feitaEm.toDate()) : ''
+        if (dia && dia >= segundaISO && dia <= hojeISO) {
+          missoesSemana++
+          dias.add(dia)
+        }
+      }
+      const msg = montarMensagemPush({
+        tipo: decisao.tipo, nome, missoesSemana, diasSemana: dias.size,
+      })
+      const visual = montarApresentacaoPush(decisao.tipo)
+      // Só dados (sem bloco notification): quem monta a notificação é o
+      // service worker, com ícone/badge/imagem/vibração. Se mandássemos
+      // os dois, o aparelho mostraria a notificação duplicada.
+      const resultado = await admin.messaging().sendEachForMulticast({
+        tokens,
+        data: {
+          title: msg.title, body: msg.body,
+          url: visual.url, icon: visual.icon, badge: visual.badge,
+          image: visual.image, tag: visual.tag,
+        },
+        webpush: {
+          headers: { Urgency: 'normal', TTL: '86400' },
+          fcmOptions: { link: visual.link },
+        },
+      })
+      const vivos = tokens.filter((_, i) =>
+        resultado.responses[i].success || !tokenMorto(resultado.responses[i].error?.code))
+      const atualizacao = {
+        ultimoPushChave: decisao.chave,
+        ultimoPushEm: admin.firestore.FieldValue.serverTimestamp(),
+      }
+      if (vivos.length !== tokens.length) atualizacao.pushTokens = vivos
+      await respDoc.ref.set(atualizacao, { merge: true })
+      enviados += resultado.successCount
+    } catch (err) {
+      console.error('[push] erro', refMascarada(respDoc.id), err.message)
+    }
+  }
+  console.log(`[push] enviados ${enviados}`)
+  return { enviados, desativado: false }
+}
+
+exports.enviarPushPais = onSchedule(
+  { schedule: '0 20 * * 3,5', timeZone: 'America/Sao_Paulo', region: 'us-central1', timeoutSeconds: 540 },
+  async () => processarPushPais()
 )
 
 // ═══════════════════════════════════════════════════════════════════════

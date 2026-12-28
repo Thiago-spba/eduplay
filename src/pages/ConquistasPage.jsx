@@ -392,6 +392,8 @@ export default function ConquistasPage() {
   const [missoesPorDisc, setMissoes] = useState({});
   const [crianca, setCrianca] = useState(null);
   const [carregando, setCarregando] = useState(true);
+  const [erroCarga, setErroCarga] = useState(false);
+  const [tentativaCarga, setTentativaCarga] = useState(0);
   const [msgIdx, setMsgIdx] = useState(0);
   const [exp, setExp] = useState({
     conquistas: true,
@@ -408,6 +410,7 @@ export default function ConquistasPage() {
       setCarregando(false);
       return;
     }
+    setErroCarga(false);
     Promise.all([
       getProgresso(codigoAcesso),
       getTodasMissoes(codigoAcesso),
@@ -418,9 +421,9 @@ export default function ConquistasPage() {
         setMissoes(miss || {});
         setCrianca(cri);
       })
-      .catch((err) => console.error("Erro:", err))
+      .catch((err) => { console.error("Erro:", err); setErroCarga(true); })
       .finally(() => setCarregando(false));
-  }, [codigoAcesso]);
+  }, [codigoAcesso, tentativaCarga]);
 
   // Rotação das mensagens motivacionais (a cada 7s)
   const nome = crianca?.nome?.split(" ")[0] || "Agente";
@@ -593,6 +596,16 @@ export default function ConquistasPage() {
           gap: 14,
         }}
       >
+        {erroCarga && (
+          <div role="alert" style={{ background: "#F59E0B18", border: "2px solid #F59E0B", borderRadius: 16, padding: "16px", textAlign: "center", marginBottom: 14 }}>
+            <p style={{ margin: "0 0 10px", fontSize: "0.88rem", fontWeight: 700, color: c.texto, lineHeight: 1.5 }}>
+              ⚠️ Não consegui carregar suas conquistas agora. Seu progresso continua guardado — confira a internet e tente de novo.
+            </p>
+            <button onClick={() => { setCarregando(true); setTentativaCarga((v) => v + 1); }} style={{ padding: "11px 18px", borderRadius: 12, border: "none", background: "#F59E0B", color: "#1E293B", fontWeight: 900, fontSize: "0.88rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif" }}>
+              Tentar de novo
+            </button>
+          </div>
+        )}
         {/* CARD AGENTE */}
         <div
           style={{

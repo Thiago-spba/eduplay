@@ -77,6 +77,8 @@ export default function HomePage({ playerName }) {
   const e = tema === "escuro";
 
   const [carregando, setCarregando] = useState(true);
+  const [erroCarga, setErroCarga] = useState(false);
+  const [tentativaCarga, setTentativaCarga] = useState(0);
   const [missoes, setMissoes] = useState({});
   const [progresso, setProgresso] = useState(null);
   const [diasSemana, setDiasSemana] = useState([]);
@@ -109,6 +111,7 @@ export default function HomePage({ playerName }) {
       return;
     }
     const carregar = async () => {
+      setErroCarga(false);
       try {
         // Garante autenticação anônima antes de qualquer leitura do Firestore
         await garantirSessaoCrianca().catch(() => {});
@@ -150,6 +153,8 @@ export default function HomePage({ playerName }) {
         setDiasSemana(obterDiasSemana(Array.isArray(progressoFB?.diasAtivos) ? progressoFB.diasAtivos : []));
       } catch (err) {
         console.error("Erro ao carregar HomePage:", err);
+        // Tela vazia sem explicação parece "sem missão": avisar e dar saída.
+        setErroCarga(true);
         try {
           const prog = await getProgresso(codigoAcesso);
           setProgresso(prog);
@@ -162,7 +167,7 @@ export default function HomePage({ playerName }) {
       }
     };
     carregar();
-  }, [codigoAcesso]);
+  }, [codigoAcesso, tentativaCarga]);
 
   // ── Missão principal ──
   const missaoPrincipal = (() => {
@@ -510,6 +515,17 @@ export default function HomePage({ playerName }) {
 
       {/* ── CONTEÚDO ── */}
       <main style={{ padding: "20px 16px", maxWidth: 600, margin: "0 auto" }}>
+        {erroCarga && (
+          <div role="alert" style={{ background: "#F59E0B18", border: "2px solid #F59E0B", borderRadius: 16, padding: "16px", textAlign: "center", marginBottom: 14 }}>
+            <p style={{ margin: "0 0 10px", fontSize: "0.88rem", fontWeight: 700, color: c.texto, lineHeight: 1.5 }}>
+              ⚠️ Não consegui carregar suas missões agora. Elas continuam guardadas — confira a internet e tente de novo.
+            </p>
+            <button onClick={() => { setCarregando(true); setTentativaCarga((v) => v + 1); }} style={{ padding: "11px 18px", borderRadius: 12, border: "none", background: "#F59E0B", color: "#1E293B", fontWeight: 900, fontSize: "0.88rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif" }}>
+              Tentar de novo
+            </button>
+          </div>
+        )}
+
         {codigoAcesso && ["pendente", "em_andamento"].includes(perfilCrianca?.diagnosticoStatus) && (
           <DiagnosticoCrianca
             c={c}

@@ -55,12 +55,31 @@ const VERSAO_COMPLETA = [
   "⏰ Limite de tempo de uso protegido por senha (PIN) e prêmio combinado com a família",
 ];
 
+// Quiz da IA pode vir malformado (sem opcoes, correta fora da faixa):
+// validar antes de usar, senão a tela quebrava no meio da mini-missão.
+function perguntaDemoValida(q) {
+  return (
+    q &&
+    typeof q.pergunta === "string" &&
+    q.pergunta.trim().length > 0 &&
+    Array.isArray(q.opcoes) &&
+    q.opcoes.length >= 2 &&
+    q.opcoes.every((op) => typeof op === "string" && op.trim().length > 0) &&
+    Number.isInteger(q.correta) &&
+    q.correta >= 0 &&
+    q.correta < q.opcoes.length
+  );
+}
+function quizDemoValido(quiz) {
+  return Array.isArray(quiz) && quiz.length > 0 && quiz.every(perguntaDemoValida);
+}
+
 // ── Quiz ──
 function QuizDemo({ perguntas, onConcluir, cor, c, textoFinal = "🏁 Ver resultado" }) {
   // A IA devolve a certa na opção 0: embaralha as alternativas uma vez,
   // senão a resposta certa é sempre a primeira (como era na demo).
   const [perguntasEmbaralhadas] = useState(() =>
-    (Array.isArray(perguntas) ? perguntas : []).map((q) => {
+    (Array.isArray(perguntas) ? perguntas.filter(perguntaDemoValida) : []).map((q) => {
       const indices = q.opcoes.map((_, i) => i);
       for (let i = indices.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
@@ -714,7 +733,7 @@ export default function DemoPage() {
         consentimentoNovidades: modo === "nova_email" ? consentimentoNovidades : false,
       });
 
-      if (!missaoGerada?.titulo || !Array.isArray(missaoGerada?.atividades?.quiz)) {
+      if (!missaoGerada?.titulo || !quizDemoValido(missaoGerada?.atividades?.quiz)) {
         throw new Error("DEMO_QUALIDADE");
       }
       setDemoInfo({

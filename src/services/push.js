@@ -1,0 +1,102 @@
+// Avisos push para o responsável (Firebase Cloud Messaging).
+// Só é importado pelo painel (Config): a página inicial nunca pede
+// permissão de notificação — o pedido acontece aqui, com explicação,
+// quando o responsável toca em "Ativar avisos".
+//
+// Para funcionar em produção é preciso a chave pública de Web Push
+// (VAPID) do console do Firebase em VITE_FIREBASE_VAPID_KEY. Sem ela,
+// o painel mostra que os avisos ainda estão sendo preparados, sem
+// botão morto. O envio no servidor tem trava própria (config/push).
+
+import { doc, getDoc, setDoc, arrayUnion, arrayRemove } from "firebase/firestore";
+import { db } from "./firebaseDb";
+import { app } from "./firebaseApp";
+
+const CHAVE_VAPID = import.meta.env.VITE_FIREBASE_VAPID_KEY;
+
+export function pushConfigurado() {
+  return Boolean(CHAVE_VAPID);
+}
+
+export function pushSuportado() {
+  return (
+    typeof window !== "undefined" &&
+    "Notification" in window &&
+    "serviceWorker" in navigator &&
+    "PushManager" in window
+  );
+}
+
+export function permissaoPush() {
+  return pushSuportado() ? Notification.permission : "unsupported";
+}
+
+async function messaging() {
+  const { getMessaging, isSupported } = await import("firebase/messaging");
+  if (!(await isSupported())) return null;
+  return getMessaging(app);
+}
+
+/** Este aparelho já tem token guardado na conta? */
+export async function tokenDesteAparelho(uid) {
+  if (!uid || !pushConfigurado() || permissaoPush() !== "granted") return null;
+  try {
+    const m = await messaging();
+    if (!m) return null;
+    const { getToken } = await import("firebase/messaging");
+    const token = await getToken(m, { vapidKey: CHAVE_VAPID });
+    if (!token) return null;
+    const snap = await getDoc(doc(db, "responsaveis", uid));
+    const tokens = snap.data()?.pushTokens;
+    return Array.isArray(tokens) && tokens.includes(token) ? token : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/**
+ * Pede a permissão (só chamar a partir do toque do responsável),
+ * pega o token deste aparelho e guarda na conta dele.
+ * Retorna "ativado" | "negado" | "indisponivel".
+ */
+export async function ativarPush(uid) {
+  if (!uid || !pushConfigurado() || !pushSuportado()) return "indisponivel";
+  const permissao = await Notification.requestPermission();
+  if (permissao !== "granted") return "negado";
+  const m = await messaging();
+  if (!m) return "indisponivel";
+  const { getToken } = await import("firebase/messaging");
+  const token = await getToken(m, { vapidKey: CHAVE_VAPID });
+  if (!token) return "indisponivel";
+  await setDoc(
+    doc(db, "responsaveis", uid),
+    { pushTokens: arrayUnion(token) },
+    { merge: true },
+  );
+  return "ativado";
+}
+
+/** Remove o token deste aparelho: os avisos param aqui. */
+export async function desativarPush(uid) {
+  if (!uid) return;
+  try {
+    const m = await messaging();
+    if (m) {
+      const { getToken, deleteToken } = await import("firebase/messaging");
+      const token = pushConfigurado()
+        ? await getToken(m, { vapidKey: CHAVE_VAPID }).catch(() => null)
+        : null;
+      if (token) {
+        await setDoc(
+          doc(db, "responsaveis", uid),
+          { pushTokens: arrayRemove(token) },
+          { merge: true },
+        );
+      }
+      await deleteToken(m).catch(() => {});
+    }
+  } catch (_) {
+    // Se a remoção falhar aqui, o servidor também remove token inválido
+    // no envio; o responsável pode desligar os resumos em Config.
+  }
+}

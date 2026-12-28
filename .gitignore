@@ -14,3 +14,9 @@ firebase-debug.log
 Thumbs.db
 
 serviceAccountKey.json
+
+# Gerado no build (avisos push)
+public/firebase-messaging-sw.js
+
+# Gerados no build (scripts/gerar-imagens.mjs)
+public/icons/badge-96.png

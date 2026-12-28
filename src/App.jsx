@@ -173,6 +173,26 @@ export default function App() {
   const navigate = useNavigate();
 
   const [viaLanding, setViaLanding] = useState(false);
+
+  // Tela do código é estado na mesma URL "/" (não é rota): sem uma
+  // entrada no histórico, o botão Voltar e o voltar do navegador não
+  // tinham para onde voltar e a criança ficava presa (relato de
+  // 28/12/2026). Ao abrir, empurra uma entrada marcada; o voltar do
+  // navegador (popstate) e o botão Voltar fecham a tela do código.
+  useEffect(() => {
+    if (!viaLanding) return;
+    if (!window.history.state?.eduplayCodigo) {
+      window.history.pushState({ eduplayCodigo: true }, "");
+    }
+    const aoVoltar = () => setViaLanding(false);
+    window.addEventListener("popstate", aoVoltar);
+    return () => window.removeEventListener("popstate", aoVoltar);
+  }, [viaLanding]);
+
+  const fecharCodigo = () => {
+    if (window.history.state?.eduplayCodigo) window.history.back();
+    else setViaLanding(false);
+  };
   // Portão de plano das rotas da criança: null = conferindo (nada da
   // criança abre por trás), true = expirado confirmado, false = ativo,
   // "erro" = não deu para conferir (tela clara, sem liberar conteúdo).
@@ -463,7 +483,7 @@ export default function App() {
     }
     return (
       <Suspense fallback={PageLoader}>
-        <CodigoPage onRegister={saveName} onVoltar={() => setViaLanding(false)} mostrarDemo={mostrarDemo} />
+        <CodigoPage onRegister={saveName} onVoltar={fecharCodigo} mostrarDemo={mostrarDemo} />
       </Suspense>
     );
   }

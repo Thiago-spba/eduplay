@@ -38,10 +38,14 @@ function rodar(comando, args) {
 function gerarComPython() {
   rodar("python3", ["scripts/gerar-og-card.py"]);
   rodar("python3", ["scripts/gerar-cards-compartilhar.py"]);
+  rodar("python3", ["scripts/gerar-badge.py"]);
 }
 
 const faltando = IMAGENS.filter((rel) => !pronta(rel));
-if (faltando.length === 0) {
+// Badge do push: pequeno por natureza, limiar próprio.
+const badge = join(raiz, "public/icons/badge-96.png");
+const badgePronto = existsSync(badge) && statSync(badge).size > 500;
+if (faltando.length === 0 && badgePronto) {
   console.log("Imagens de compartilhamento já existem; nada a gerar.");
 } else {
   console.log(`Gerando imagens de compartilhamento: ${faltando.join(", ")}`);
