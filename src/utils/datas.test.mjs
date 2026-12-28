@@ -23,10 +23,13 @@ test("ehFimDeSemanaSP sem argumento não lança", () => {
 
 test("estadoDescanso: sexta 18h trava, volta segunda 6h; feriado trava", () => {
   const sp = (iso, hora) => new Date(`${iso}T${String(hora + 3).padStart(2, "0")}:00:00Z`);
-  assert.equal(estadoDescanso(sp("2026-12-18", 17)).bloqueado, false);
-  assert.equal(estadoDescanso(sp("2026-12-18", 18)).voltaISO, "2026-12-21");
-  assert.equal(estadoDescanso(sp("2026-12-21", 5)).bloqueado, true);
-  assert.equal(estadoDescanso(sp("2026-12-21", 6)).bloqueado, false);
+  // Sexta comum fora das férias; 18/12/2026 é o último dia de aula e
+  // a volta passa a ser o fim das férias (11/02/2027).
+  assert.equal(estadoDescanso(sp("2026-12-11", 17)).bloqueado, false);
+  assert.equal(estadoDescanso(sp("2026-12-11", 18)).voltaISO, "2026-12-14");
+  assert.equal(estadoDescanso(sp("2026-12-14", 5)).bloqueado, true);
+  assert.equal(estadoDescanso(sp("2026-12-14", 6)).bloqueado, false);
+  assert.equal(estadoDescanso(sp("2026-12-18", 18)).voltaISO, "2027-02-11");
   assert.equal(estadoDescanso(sp("2026-04-21", 10)).motivo, "feriado"); // Tiradentes, terça
   assert.equal(ehFeriadoNacionalISO("2026-02-17"), true); // terça de Carnaval
   assert.equal(ehFeriadoNacionalISO("2026-06-04"), true); // Corpus Christi

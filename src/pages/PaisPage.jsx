@@ -11,6 +11,8 @@ import { ConfigResumo, CaixaResumos, AvisosPush } from "../components/ResumoPais
 import GabaritoDiagnostico from "../components/GabaritoDiagnostico";
 import { functions } from "../services/firebaseFunctions";
 import { pinValido } from "../utils/pinParental";
+import { ehDiaLetivoISO, ehFeriasEscolaresISO, fmtDataSP, serieEfetiva, anoLetivoAtual } from "../utils/datas";
+import { AjusteFonteInline } from "../components/ControleFonte";
 import { precoFamilia, precoTexto, rotuloFilhos, rotuloAdicionarFilhos, tabelaPrecosTexto, textoPorDia } from "../utils/precos";
 import { comprimirFoto, validarArquivoFoto, mensagemErroFoto } from "../utils/fotoUpload";
 import { textoChaveEntrada, textoPlano } from "../utils/textoAcesso";
@@ -41,6 +43,7 @@ import {
   planoAtivoCliente,
   sequenciaAtual,
   bimestreAtualSP,
+  bimestreEfetivo,
   dataConclusaoSP,
   inicioSemanaSP,
 } from "../services/db";
@@ -53,19 +56,19 @@ const VERSAO_TERMOS = "1.0";
 const fmtPontos = (n) => String(Math.round((Number(n) || 0) * 100) / 100).replace(".", ",");
 
 /**
- * Dias úteis (seg-sex) de atraso de uma missão pendente: 0 = de hoje (ou data desconhecida).
- * Sábado e domingo não contam, porque nesses dias não há missão.
+ * Dias letivos de atraso de uma missão pendente: 0 = de hoje (ou data
+ * desconhecida). Fim de semana, feriado e férias escolares não contam:
+ * pendente antiga não vira atraso cobrando a criança nas férias.
  */
 function diasUteisAtraso(dataISO, hojeISO) {
   if (!dataISO || typeof dataISO !== "string" || dataISO >= hojeISO) return 0;
-  const cursor = new Date(dataISO + "T12:00:00");
-  const fim = new Date(hojeISO + "T12:00:00");
+  let cursor = dataISO;
   let n = 0;
-  while (true) {
-    cursor.setDate(cursor.getDate() + 1);
-    if (cursor > fim) break;
-    const d = cursor.getDay();
-    if (d !== 0 && d !== 6) n++;
+  while (cursor < hojeISO) {
+    const d = new Date(cursor + "T12:00:00Z");
+    d.setUTCDate(d.getUTCDate() + 1);
+    cursor = d.toISOString().slice(0, 10);
+    if (ehDiaLetivoISO(cursor)) n++;
   }
   return n;
 }
@@ -3179,8 +3182,10 @@ export default function PaisPage({ userPai, timer }) {
   const [missoesExpandidas, setMissoesExpandidas] = useState({});
   const [config, setConfig] = useState({
     serie: localStorage.getItem("eduplay_config_serie") || "6ano",
-    // Bimestre automático pela data (o responsável não precisa mais trocar)
+    // Bimestre: escolha do responsável (criancas.bimestreManual) prevalece;
+    // sem escolha, automático pela data. bimestreManual null = automático.
     bimestre: bimestreAtualSP(),
+    bimestreManual: null,
     tempoEstudo: 45,
   });
   const [gerando, setGerando] = useState(null);
@@ -3339,11 +3344,25 @@ export default function PaisPage({ userPai, timer }) {
         if (resp.premioImagemUrl) setPremioImagemUrl(resp.premioImagemUrl);
         setConfig((prev) => ({
           ...prev,
-          serie:
-            localStorage.getItem("eduplay_config_serie") ||
-            crianca.serie ||
-            "6ano",
+          // A série da criança manda (é a que a geração usa); a escolha
+          // no painel grava nela. Bimestre idem: manual ou automático.
+          // Série promove sozinha na virada do ano letivo (6º/2026 ->
+          // 7º/2027); escolha manual do ano vigente não é sobrescrita.
+          serie: serieEfetiva(crianca),
+          bimestre: bimestreEfetivo(crianca.bimestreManual),
+          bimestreManual: crianca.bimestreManual || null,
         }));
+        const seriePromovida = serieEfetiva(crianca);
+        if (crianca.id && (seriePromovida !== crianca.serie || !crianca.serieAno)) {
+          try {
+            const { db } = await import("../services/firebaseDb");
+            const { doc, setDoc } = await import("firebase/firestore");
+            await setDoc(doc(db, "criancas", crianca.id),
+              { serie: seriePromovida, serieAno: anoLetivoAtual() }, { merge: true });
+            crianca.serie = seriePromovida;
+            crianca.serieAno = anoLetivoAtual();
+          } catch (_) { /* a tela já mostra a série certa; grava na próxima abertura */ }
+        }
         const [missoes, qtdHoje] = await Promise.all([
           getTodasMissoes(crianca.id),
           contarMissoesHoje(crianca.id),
@@ -3667,7 +3686,7 @@ export default function PaisPage({ userPai, timer }) {
       100,
     );
     try {
-      const serie = filho.serie || config.serie;
+      const serie = config.serie;
       const temaAtual = `Conteudo do ${SERIES.find((s) => s.id === serie)?.label} - ${BIMESTRES.find((b) => b.id === config.bimestre)?.label}`;
       const titulosJaGerados = (missoesPorDisc[disciplinaId] || [])
         .map((m) => m.titulo)
@@ -3685,7 +3704,7 @@ export default function PaisPage({ userPai, timer }) {
         filho.id,
         missao.disciplina || disciplinaId,
         missao,
-        config.serie,
+        serie,
         config.bimestre,
       );
       setMissoesPorDisc((prev) => ({
@@ -6790,6 +6809,17 @@ export default function PaisPage({ userPai, timer }) {
                         const { db } = await import("../services/firebaseDb");
                         const { doc, setDoc } =
                           await import("firebase/firestore");
+                        // Grava na criança: é a série que a geração
+                        // (manual e automática) realmente usa.
+                        if (filho?.id) {
+                          await setDoc(
+                            doc(db, "criancas", filho.id),
+                            { serie: s.id, serieAno: anoLetivoAtual() },
+                            { merge: true },
+                          );
+                          setFilho((f) => (f ? { ...f, serie: s.id, serieAno: anoLetivoAtual() } : f));
+                          setFilhos((prev) => prev.map((f) => (f.id === filho.id ? { ...f, serie: s.id } : f)));
+                        }
                         await setDoc(
                           doc(db, "responsaveis", userPai.uid),
                           { serie: s.id },
@@ -6838,10 +6868,25 @@ export default function PaisPage({ userPai, timer }) {
                   gap: 6,
                 }}
               >
-                {/* Automático pela data: só mostra qual bimestre está valendo */}
                 {BIMESTRES.map((b) => (
-                  <div
+                  <button
                     key={b.id}
+                    onClick={async () => {
+                      const anterior = { bimestre: config.bimestre, bimestreManual: config.bimestreManual };
+                      setConfig({ ...config, bimestre: b.id, bimestreManual: b.id });
+                      try {
+                        const { db } = await import("../services/firebaseDb");
+                        const { doc, setDoc } = await import("firebase/firestore");
+                        if (filho?.id) {
+                          await setDoc(doc(db, "criancas", filho.id), { bimestreManual: b.id }, { merge: true });
+                          setFilho((f) => (f ? { ...f, bimestreManual: b.id } : f));
+                        }
+                        setMsgConfig("");
+                      } catch (_) {
+                        setConfig((prev) => ({ ...prev, ...anterior }));
+                        setMsgConfig("Não consegui salvar o bimestre. Confira a conexão e tente de novo.");
+                      }
+                    }}
                     style={{
                       textAlign: "center",
                       padding: "8px 4px",
@@ -6854,16 +6899,39 @@ export default function PaisPage({ userPai, timer }) {
                       color: config.bimestre === b.id ? c.azul : c.textoSub,
                       fontWeight: 800,
                       fontSize: "0.78rem",
+                      cursor: "pointer",
                       fontFamily: "'Nunito', sans-serif",
-                      opacity: config.bimestre === b.id ? 1 : 0.5,
                     }}
                   >
                     {b.label}
-                  </div>
+                  </button>
                 ))}
               </div>
               <p style={{ fontSize: "0.72rem", color: c.textoSub, margin: "8px 0 0", lineHeight: 1.5 }}>
-                🗓️ Automático pelo calendário escolar — muda sozinho a cada bimestre.
+                {config.bimestreManual
+                  ? <>🗓️ Valendo a sua escolha: {BIMESTRES.find((b) => b.id === config.bimestreManual)?.label}.{" "}
+                      <button
+                        onClick={async () => {
+                          const anterior = { bimestre: config.bimestre, bimestreManual: config.bimestreManual };
+                          setConfig({ ...config, bimestre: bimestreAtualSP(), bimestreManual: null });
+                          try {
+                            const { db } = await import("../services/firebaseDb");
+                            const { doc, setDoc } = await import("firebase/firestore");
+                            if (filho?.id) {
+                              await setDoc(doc(db, "criancas", filho.id), { bimestreManual: null }, { merge: true });
+                              setFilho((f) => (f ? { ...f, bimestreManual: null } : f));
+                            }
+                            setMsgConfig("");
+                          } catch (_) {
+                            setConfig((prev) => ({ ...prev, ...anterior }));
+                            setMsgConfig("Não consegui voltar ao automático. Confira a conexão e tente de novo.");
+                          }
+                        }}
+                        style={{ background: "none", border: "none", padding: 0, color: c.azul, fontWeight: 800, fontSize: "0.72rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", textDecoration: "underline" }}
+                      >
+                        Voltar ao automático
+                      </button></>
+                  : "🗓️ Automático pelo calendário escolar — muda sozinho a cada bimestre. Toque num bimestre para escolher (ex.: passou de ano e já é o 1º)."}
               </p>
             </div>
             <div
@@ -7274,7 +7342,7 @@ export default function PaisPage({ userPai, timer }) {
             )}
 
             {/* Revisão de sexta: pontos fracos da semana (servidor escolhe) */}
-            {!gerando && !limiteAtingido &&
+            {!gerando && !limiteAtingido && !ehFeriasEscolaresISO(fmtDataSP()) &&
               new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo", weekday: "short" }) === "Fri" && (
               <button
                 onClick={() => gerarMissao("matematica", "revisao-sexta")}
@@ -7292,8 +7360,18 @@ export default function PaisPage({ userPai, timer }) {
               </button>
             )}
 
+            {ehFeriasEscolaresISO(fmtDataSP()) && (
+              <div style={{ background: "#F59E0B12", border: "1.5px solid #F59E0B40", borderRadius: 14, padding: "12px 18px" }}>
+                <p style={{ fontSize: "0.85rem", fontWeight: 800, color: c.texto, margin: 0 }}>
+                  🏖️ Férias escolares
+                </p>
+                <p style={{ fontSize: "0.75rem", color: c.textoSub, margin: "4px 0 0", lineHeight: 1.5 }}>
+                  Sem missões novas neste período — descanso também faz parte do aprendizado. As pendentes esperam a volta às aulas, sem contar como atraso.
+                </p>
+              </div>
+            )}
             {/* Botoes de gerar */}
-            {!gerando && !limiteAtingido && (
+            {!gerando && !limiteAtingido && !ehFeriasEscolaresISO(fmtDataSP()) && (
               <div
                 style={{ display: "flex", flexDirection: "column", gap: 10 }}
               >
@@ -7848,6 +7926,15 @@ export default function PaisPage({ userPai, timer }) {
                 ⚠️ {msgConfig}
               </p>
             )}
+            <div style={{ background: c.card, border: `1.5px solid ${c.borda}`, borderRadius: 16, padding: "16px 18px" }}>
+              <p style={{ fontSize: "0.8rem", fontWeight: 700, color: c.textoSub, margin: "0 0 6px", textTransform: "uppercase", letterSpacing: 1 }}>
+                🔤 Tamanho da letra
+              </p>
+              <p style={{ fontSize: "0.78rem", color: c.textoSub, margin: "0 0 12px", lineHeight: 1.5 }}>
+                Aumente ou diminua a letra do EduPlay neste aparelho. Vale para o painel e para a tela do aluno.
+              </p>
+              <AjusteFonteInline />
+            </div>
             <div
               style={{
                 background: c.card,

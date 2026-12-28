@@ -16,7 +16,7 @@ const { validarEmailDemo, estruturaVerificacaoEmailFutura } = require('./emailDe
 const { chaveTrialEmail, decidirRegistroTrial, chaveTrialAparelho, decidirRegistrosTrial } = require('./trialEmail')
 const { ehAdminToken, montarItemFila, itemParaTela } = require('./revisao')
 const { exigirAppCheck } = require('./appcheck')
-const { estadoDescanso, ehFeriadoNacionalISO, ehSextaSP, hojeISO_SP, segundaDaSemanaISO, proximaSegundaISO } = require('./calendario')
+const { estadoDescanso, ehFeriadoNacionalISO, ehSextaSP, hojeISO_SP, segundaDaSemanaISO, proximaSegundaISO, bimestreEfetivo, ehFeriasEscolaresISO, serieEfetiva, anoLetivoAtual } = require('./calendario')
 const { escolherPontoFraco, temaRevisao, relatorioDiagnostico } = require('./pontosFracos')
 const { periodosDosResumos, periodoAnteriorDe, montarResumo, normalizarFrequencias } = require('./resumo')
 const { decidirPush, montarMensagemPush, montarMensagemRepeticao, ajustarForaDoSono, montarApresentacaoPush, tokenMorto, HORARIOS_PUSH, ADIAR_PUSH_HORAS, validarPedidoAdiar } = require('./push')
@@ -1741,7 +1741,7 @@ async function processarResumos(agora = new Date()) {
         : crianca.data().criadoEm?.toDate ? crianca.data().criadoEm.toDate()
         : crianca.data().trialInicio?.toDate ? crianca.data().trialInicio.toDate() : null
       const desde = cadastro ? fmtDataSPServ(cadastro) : null
-      const periodos = periodosDosResumos(frequencias, agora, { ehFeriado: ehFeriadoNacionalISO, desdeISO: desde })
+      const periodos = periodosDosResumos(frequencias, agora, { ehFeriado: (iso) => ehFeriadoNacionalISO(iso) || ehFeriasEscolaresISO(iso), desdeISO: desde })
       if (!periodos.length) continue
       const nome = (crianca.data().nome || 'Seu filho').split(' ')[0]
 
@@ -1853,6 +1853,7 @@ async function processarPushPais(agora = new Date()) {
         : []
       if (!tokens.length) continue
       const decisao = decidirPush({
+        ferias: ehFeriasEscolaresISO(hojeISO),
         diaSemana,
         frequencias: normalizarFrequencias(resp),
         ultimoPushChave: resp.ultimoPushChave,
@@ -2570,8 +2571,9 @@ async function processarLoteAutoMissoes() {
     const diaSemana = _agora.getDay() // 1-5 = seg-sex
 
     if (diaSemana === 0 || diaSemana === 6) return
-    // Feriado nacional: criança descansa, nenhuma missão automática.
-    if (ehFeriadoNacionalISO(hoje)) return
+    // Feriado nacional e férias escolares: criança descansa, nenhuma
+    // missão automática nova.
+    if (ehFeriadoNacionalISO(hoje) || ehFeriasEscolaresISO(hoje)) return
 
     // Qual vaga de 20min é esta execucao (0 = 01h00, 1 = 01h20, ... 17 = 06h40)
     const vagaAtual = (_agora.getHours() - 1) * 3 + Math.floor(_agora.getMinutes() / 20)
@@ -2602,9 +2604,6 @@ async function processarLoteAutoMissoes() {
       try {
         const resp = respDoc.data()
         const paiId = respDoc.id
-        // Bimestre automatico pelo calendario (SP): jan-abr 1o, mai-jul 2o, ago-set 3o, out-dez 4o
-        const mesSP = Number(new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }).slice(5, 7))
-        const bimestre = mesSP <= 4 ? '1bimestre' : mesSP <= 7 ? '2bimestre' : mesSP <= 9 ? '3bimestre' : '4bimestre'
 
         // Busca crianca vinculada
         const criancaSnap = await db.collection('criancas')
@@ -2627,8 +2626,16 @@ async function processarLoteAutoMissoes() {
           const limiteDia = criancaData.limiteMissoes || resp.limiteMissoes || 3
           // Série de cada filho (irmãos podem estar em séries diferentes);
           // resp.serie é o legado de quando era um filho só.
-          const serie = SERIES_PERMITIDAS.includes(criancaData.serie)
-            ? criancaData.serie : (resp.serie || '6ano')
+          // Série promove sozinha na virada do ano letivo; escolha
+          // manual do responsável (serieAno vigente) não é sobrescrita.
+          const serie = serieEfetiva(criancaData)
+          if (serie !== criancaData.serie || !criancaData.serieAno) {
+            await db.collection('criancas').doc(criancaId)
+              .set({ serie, serieAno: anoLetivoAtual() }, { merge: true })
+              .catch(() => {})
+          }
+          // Bimestre: escolha do responsável prevalece sobre o calendário.
+          const bimestre = bimestreEfetivo(criancaData.bimestreManual)
 
           // Mesma régua do resto do servidor: planoValido cobre cartão
           // ativo, Pix dentro dos 30 dias e trial de 5 dias úteis.
@@ -3471,10 +3478,7 @@ exports.verificarPinParental = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, regio
 // Custo: uma chamada de IA por diagnóstico (teto de saída pequeno),
 // com os mesmos tetos/rate limits das outras funções de IA.
 // ═══════════════════════════════════════════════════════════════════════
-const bimestreAtualServidor = () => {
-  const mes = Number(hojeISO_SP().slice(5, 7))
-  return mes <= 4 ? '1bimestre' : mes <= 7 ? '2bimestre' : mes <= 9 ? '3bimestre' : '4bimestre'
-}
+const bimestreAtualServidor = (bimestreManual) => bimestreEfetivo(bimestreManual)
 const diagnosticoRef = (codigoAcesso) =>
   db.collection('diagnosticos').doc(hashCodigo(codigoAcesso.trim()))
 
@@ -3490,8 +3494,8 @@ exports.solicitarDiagnostico = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, regio
     if (atual?.status === 'pendente' || atual?.status === 'em_andamento') {
       return { ok: true, status: atual.status, jaEstava: true }
     }
-    const serie = SERIES_PERMITIDAS.includes(crianca.serie) ? crianca.serie : '6ano'
-    const bimestre = bimestreAtualServidor()
+    const serie = serieEfetiva(crianca)
+    const bimestre = bimestreAtualServidor(crianca.bimestreManual)
     const batch = db.batch()
     batch.set(db.collection('criancas').doc(codigo), {
       diagnostico: {

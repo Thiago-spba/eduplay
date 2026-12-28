@@ -19,24 +19,24 @@ test('feriados fixos e móveis (Carnaval, Sexta Santa, Corpus Christi)', () => {
 })
 
 test('sexta 18h trava e volta segunda 6h', () => {
-  // 2026-12-25 é sexta (e Natal); usa a sexta anterior, 18/12/2026
-  assert.equal(estadoDescanso(sp('2026-12-18', 17)).bloqueado, false)
-  const sex = estadoDescanso(sp('2026-12-18', 18))
+  // Sexta comum fora das férias: 11/12/2026
+  assert.equal(estadoDescanso(sp('2026-12-11', 17)).bloqueado, false)
+  const sex = estadoDescanso(sp('2026-12-11', 18))
   assert.equal(sex.bloqueado, true)
-  assert.equal(sex.voltaISO, '2026-12-21')
+  assert.equal(sex.voltaISO, '2026-12-14')
   assert.match(sex.voltaLabel, /segunda-feira às 6h/)
-  assert.equal(estadoDescanso(sp('2026-12-19', 10)).bloqueado, true) // sábado
-  assert.equal(estadoDescanso(sp('2026-12-20', 10)).bloqueado, true) // domingo
-  assert.equal(estadoDescanso(sp('2026-12-21', 5)).bloqueado, true)  // segunda antes das 6h
-  assert.equal(estadoDescanso(sp('2026-12-21', 6)).bloqueado, false) // segunda 6h libera
+  assert.equal(estadoDescanso(sp('2026-12-12', 10)).bloqueado, true) // sábado
+  assert.equal(estadoDescanso(sp('2026-12-13', 10)).bloqueado, true) // domingo
+  assert.equal(estadoDescanso(sp('2026-12-14', 5)).bloqueado, true)  // segunda antes das 6h
+  assert.equal(estadoDescanso(sp('2026-12-14', 6)).bloqueado, false) // segunda 6h libera
 })
 
 test('feriado em dia de semana trava o dia todo e volta no próximo dia letivo às 6h', () => {
-  // 25/12/2026 é sexta e Natal: volta segunda 28/12
+  // 25/12/2026 é Natal dentro das férias: motivo férias, volta 11/02/2027
   const natal = estadoDescanso(sp('2026-12-25', 10))
   assert.equal(natal.bloqueado, true)
-  assert.equal(natal.motivo, 'feriado')
-  assert.equal(natal.voltaISO, '2026-12-28')
+  assert.equal(natal.motivo, 'ferias')
+  assert.equal(natal.voltaISO, '2027-02-11')
   // 21/04/2026 é terça (Tiradentes): volta quarta 22/04 às 6h
   const tiradentes = estadoDescanso(sp('2026-04-21', 10))
   assert.equal(tiradentes.voltaISO, '2026-04-22')
@@ -47,12 +47,70 @@ test('feriado em dia de semana trava o dia todo e volta no próximo dia letivo �
 })
 
 test('dia letivo comum não trava (inclusive à noite, fora a sexta)', () => {
-  assert.equal(estadoDescanso(sp('2026-12-23', 21)).bloqueado, false) // quarta 21h
-  assert.equal(estadoDescanso(sp('2026-12-22', 5)).bloqueado, false)  // terça 5h
+  assert.equal(estadoDescanso(sp('2026-12-16', 21)).bloqueado, false) // quarta 21h
+  assert.equal(estadoDescanso(sp('2026-12-15', 5)).bloqueado, false)  // terça 5h
 })
 
 test('próxima segunda e segunda da semana', () => {
   assert.equal(proximaSegundaISO(sp('2026-12-18', 15)), '2026-12-21') // sexta -> segunda
   assert.equal(proximaSegundaISO(sp('2026-12-21', 15)), '2026-12-28') // segunda -> próxima
   assert.equal(segundaDaSemanaISO('2026-12-18'), '2026-12-14')
+})
+
+const { ehFeriasEscolaresISO, ehDiaLetivoISO, bimestreAutomaticoISO, bimestreEfetivo } = require('./calendario')
+
+test('ferias escolares SP: fim de ano 2026/2027 e julho', () => {
+  assert.equal(ehFeriasEscolaresISO('2026-12-18'), false) // ultimo dia de aula
+  assert.equal(ehFeriasEscolaresISO('2026-12-19'), true)
+  assert.equal(ehFeriasEscolaresISO('2026-12-28'), true)
+  assert.equal(ehFeriasEscolaresISO('2027-02-10'), true)
+  assert.equal(ehFeriasEscolaresISO('2027-02-11'), false) // volta as aulas
+  assert.equal(ehFeriasEscolaresISO('2027-07-07'), true)
+  assert.equal(ehFeriasEscolaresISO('2027-07-25'), true)
+  assert.equal(ehFeriasEscolaresISO('2027-07-26'), false)
+  assert.equal(ehDiaLetivoISO('2026-12-28'), false) // segunda, mas ferias
+  assert.equal(ehDiaLetivoISO('2027-02-11'), true)  // quinta, volta
+})
+
+test('descanso nas ferias: bloqueado, volta no primeiro dia de aula as 6h', () => {
+  const ferias = estadoDescanso(sp('2026-12-28', 10))
+  assert.equal(ferias.bloqueado, true)
+  assert.equal(ferias.motivo, 'ferias')
+  assert.equal(ferias.voltaISO, '2027-02-11')
+  assert.match(ferias.voltaLabel, /11\/02/)
+  assert.equal(estadoDescanso(sp('2027-02-11', 6)).bloqueado, false)
+})
+
+test('virada automatica de bimestre/ano e escolha manual prevalecendo', () => {
+  assert.equal(bimestreAutomaticoISO('2026-12-18'), '4bimestre')
+  assert.equal(bimestreAutomaticoISO('2026-12-31'), '1bimestre') // ferias: ano seguinte
+  assert.equal(bimestreAutomaticoISO('2027-01-01'), '1bimestre')
+  assert.equal(bimestreAutomaticoISO('2027-02-11'), '1bimestre')
+  assert.equal(bimestreAutomaticoISO('2027-04-30'), '1bimestre')
+  assert.equal(bimestreAutomaticoISO('2027-05-01'), '2bimestre')
+  // Manual vale em qualquer data/serie; invalido cai no automatico.
+  assert.equal(bimestreEfetivo('1bimestre', sp('2026-12-28', 10)), '1bimestre')
+  assert.equal(bimestreEfetivo('4bimestre', sp('2027-02-11', 10)), '4bimestre')
+  assert.equal(bimestreEfetivo(null, sp('2026-12-18', 10)), '4bimestre')
+  assert.equal(bimestreEfetivo('9bimestre', sp('2027-01-15', 10)), '1bimestre')
+})
+
+const { anoLetivoISO, serieEfetiva } = require('./calendario')
+
+test('virada de ano da serie: 6o/2026 vira 7o/2027 sozinho, manual respeitado', () => {
+  const emDez = sp('2026-12-28', 10)
+  assert.equal(anoLetivoISO('2026-12-18'), 2026)
+  assert.equal(anoLetivoISO('2026-12-28'), 2027) // ferias de fim de ano
+  assert.equal(anoLetivoISO('2027-02-11'), 2027)
+  // Cadastro antigo sem serieAno: infere do ano de criacao.
+  assert.equal(serieEfetiva({ serie: '6ano', criadoEm: new Date('2026-06-01T12:00:00Z') }, emDez), '7ano')
+  assert.equal(serieEfetiva({ serie: '6ano', serieAno: 2026 }, emDez), '7ano')
+  assert.equal(serieEfetiva({ serie: '6ano', serieAno: 2026 }, sp('2026-12-10', 10)), '6ano')
+  // Escolha manual para o ano vigente nao e sobrescrita (repetiu de ano).
+  assert.equal(serieEfetiva({ serie: '6ano', serieAno: 2027 }, sp('2027-03-01', 10)), '6ano')
+  assert.equal(serieEfetiva({ serie: '7ano', serieAno: 2027 }, emDez), '7ano')
+  // Teto no 9o ano.
+  assert.equal(serieEfetiva({ serie: '9ano', serieAno: 2026 }, emDez), '9ano')
+  // Bimestre nas ferias de fim de ano ja e o 1o do ano seguinte.
+  assert.equal(bimestreAutomaticoISO('2026-12-28'), '1bimestre')
 })

@@ -218,16 +218,18 @@ service cloud.firestore {
         d.atualizadoEm == request.time;
     }
     // Campos que o pai edita de fato (PaisPage/db.js): avatar, prêmio
-    // espelhado, pausas, status (desativar/reativar), retomada e a
-    // liberação de acesso. parentId, consentimentoECA, nome, serie e todos
-    // os campos de pagamento/trial ficam fora: não mudam pelo cliente (S15).
+    // espelhado, pausas, status (desativar/reativar), retomada, série e
+    // bimestre escolhido (virada de ano: 6º/4º -> 7º/1º) e a liberação
+    // de acesso. parentId, consentimentoECA, nome e todos os campos de
+    // pagamento/trial ficam fora: não mudam pelo cliente (S15).
     function criancaCampoPaiValido(d, campo) {
       return campo in [
           'avatar', 'fotoUrl', 'premio', 'premioImagemUrl', 'autoMissoes',
           'missoesPausadas',
           'pausaMotivo', 'autoPausadaPorInatividade', 'retomadaEm', 'status',
           'acessoLiberado', 'atualizadoEm',
-          'bloqueioTempoAtivo', 'tempoEstudoMin', 'limiteMissoes'
+          'bloqueioTempoAtivo', 'tempoEstudoMin', 'limiteMissoes',
+          'serie', 'bimestreManual', 'serieAno'
         ] &&
         (campo != 'avatar' || textoEntre(d.avatar, 1, 32)) &&
         (campo != 'fotoUrl' || d.fotoUrl == null || texto(d.fotoUrl, 2048)) &&
@@ -247,7 +249,11 @@ service cloud.firestore {
         (campo != 'atualizadoEm' || d.atualizadoEm == request.time) &&
         (campo != 'bloqueioTempoAtivo' || d.bloqueioTempoAtivo is bool) &&
         (campo != 'tempoEstudoMin' || inteiroEntre(d.tempoEstudoMin, 30, 120)) &&
-        (campo != 'limiteMissoes' || inteiroEntre(d.limiteMissoes, 3, 7));
+        (campo != 'limiteMissoes' || inteiroEntre(d.limiteMissoes, 3, 7)) &&
+        (campo != 'serie' || serieValida(d.serie)) &&
+        (campo != 'bimestreManual' || d.bimestreManual == null ||
+          d.bimestreManual in ['1bimestre', '2bimestre', '3bimestre', '4bimestre']) &&
+        (campo != 'serieAno' || inteiroEntre(d.serieAno, 2020, 2100));
         // pinParentalHash saiu daqui: o hash mora em pinCriancas (servidor),
         // via definirPinParental. No documento da criança só pinDefinido,
         // gravado pelo servidor.
@@ -281,7 +287,7 @@ service cloud.firestore {
            'missoesPausadas',
            'pausaMotivo', 'autoPausadaPorInatividade', 'retomadaEm',
            'status', 'acessoLiberado', 'atualizadoEm',
-           'bloqueioTempoAtivo', 'tempoEstudoMin'
+           'bloqueioTempoAtivo', 'tempoEstudoMin', 'serie', 'bimestreManual', 'serieAno'
          ]) &&
          (!('avatar' in request.resource.data.diff(resource.data).affectedKeys()) ||
           criancaCampoPaiValido(request.resource.data, 'avatar')) &&
@@ -311,7 +317,13 @@ service cloud.firestore {
          (!('bloqueioTempoAtivo' in request.resource.data.diff(resource.data).affectedKeys()) ||
           criancaCampoPaiValido(request.resource.data, 'bloqueioTempoAtivo')) &&
          (!('tempoEstudoMin' in request.resource.data.diff(resource.data).affectedKeys()) ||
-          criancaCampoPaiValido(request.resource.data, 'tempoEstudoMin'))) ||
+          criancaCampoPaiValido(request.resource.data, 'tempoEstudoMin')) &&
+         (!('serie' in request.resource.data.diff(resource.data).affectedKeys()) ||
+          criancaCampoPaiValido(request.resource.data, 'serie')) &&
+         (!('bimestreManual' in request.resource.data.diff(resource.data).affectedKeys()) ||
+          criancaCampoPaiValido(request.resource.data, 'bimestreManual')) &&
+         (!('serieAno' in request.resource.data.diff(resource.data).affectedKeys()) ||
+          criancaCampoPaiValido(request.resource.data, 'serieAno'))) ||
         // Primeiro acesso da crianca: carimba trialInicio uma unica vez, com
         // hora do servidor, e só com liberação vigente (quem só adivinhou o
         // código não dispara o relógio do trial de outra família).

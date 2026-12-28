@@ -294,3 +294,44 @@ export default function ControleFonte() {
     </div>
   );
 }
+
+// Versão fixa para as Configurações do responsável: o flutuante some
+// quando há botão/texto embaixo dele (no painel, quase sempre), então
+// quem procura o ajuste nas configurações não achava. Aqui fica sempre
+// visível, com o mesmo valor guardado no aparelho.
+export function AjusteFonteInline() {
+  const [px, setPx] = useState(FONTE_PADRAO);
+  useEffect(() => { setPx(fonteSalva()); }, []);
+  const mudar = (delta) => {
+    const novo = Math.min(FONTE_MAX, Math.max(FONTE_MIN, px + delta));
+    setPx(novo);
+    aplicar(novo);
+  };
+  const botao = (rotulo, delta, desabilitado) => (
+    <button
+      type="button"
+      aria-label={delta < 0 ? "Diminuir tamanho da letra" : "Aumentar tamanho da letra"}
+      disabled={desabilitado}
+      onClick={() => mudar(delta)}
+      style={{
+        width: 52, height: 48, borderRadius: 12, boxSizing: "border-box",
+        border: "2px solid var(--borda-forte)", background: "var(--bg-card)",
+        color: "var(--text-principal)", fontFamily: "'Nunito', sans-serif",
+        fontWeight: 800, fontSize: delta < 0 ? 15 : 19, lineHeight: 1.2,
+        cursor: desabilitado ? "default" : "pointer",
+        opacity: desabilitado ? 0.35 : 1, touchAction: "manipulation",
+      }}
+    >
+      {rotulo}
+    </button>
+  );
+  return (
+    <div role="group" aria-label="Tamanho da letra" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+      {botao("A−", -1, px <= FONTE_MIN)}
+      <span aria-hidden="true" style={{ fontWeight: 800, fontSize: 14, color: "var(--text-principal)", minWidth: 44, textAlign: "center" }}>
+        {px}px
+      </span>
+      {botao("A+", 1, px >= FONTE_MAX)}
+    </div>
+  );
+}
