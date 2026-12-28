@@ -249,6 +249,13 @@ export default function TermosPage() {
             <strong style={{ color: cor.titulo }}>R$ {precoFamilia(1, "anual")},00, R$ {precoFamilia(2, "anual")},00 e R$ {precoFamilia(3, "anual")},00 por ano</strong>
             {" "}no plano anual, respectivamente, valores
             exibidos ao respons&#225;vel antes da contrata&#231;&#227;o.
+            O plano cobre at&#233; 3 filhos ativos; filho inativo n&#227;o
+            entra no pre&#231;o nem no acesso. O pre&#231;o segue a quantidade
+            de filhos ativos na contrata&#231;&#227;o. Filho adicionado,
+            reativado ou inativado depois entra ou sai do plano sem
+            cobran&#231;a ou reembolso proporcional no meio do per&#237;odo:
+            no cart&#227;o, o valor ajusta na pr&#243;xima cobran&#231;a; no
+            Pix, na renova&#231;&#227;o.
             No cart&#227;o, a assinatura &#233;{" "}
             <strong style={{ color: cor.titulo }}>
               renovada automaticamente
@@ -257,9 +264,11 @@ export default function TermosPage() {
             pagamento soma o per&#237;odo contratado (30 dias no mensal,
             365 dias no anual) ao tempo ainda restante, sem renova&#231;&#227;o
             autom&#225;tica. Se a assinatura no cart&#227;o for ativada
-            durante um per&#237;odo j&#225; pago no Pix, a primeira
-            cobran&#231;a no cart&#227;o &#233; agendada para o fim desse
-            per&#237;odo, sem cobran&#231;a duplicada pelo mesmo tempo.
+            durante o teste gr&#225;tis, um per&#237;odo j&#225; pago no Pix
+            ou outro per&#237;odo j&#225; pago, a primeira cobran&#231;a no
+            cart&#227;o &#233; agendada para o fim desse per&#237;odo, sem
+            cobran&#231;a duplicada pelo mesmo tempo e sem interromper o
+            teste ou o per&#237;odo vigente.
             Pagamento feito durante o teste gratuito come&#231;a a contar
             depois do fim do teste, sem sobrepor os dias gratuitos. Se uma
             cobran&#231;a no cart&#227;o for recusada, h&#225; 3 dias de
@@ -275,7 +284,17 @@ export default function TermosPage() {
             bloqueado at&#233; nova contrata&#231;&#227;o. Cancelar uma
             assinatura no cart&#227;o ainda agendada, antes da primeira
             cobran&#231;a, n&#227;o gera cobran&#231;a nem per&#237;odo
-            extra: vale apenas o tempo j&#225; pago no Pix. No Pix, como
+            extra: vale apenas o teste gr&#225;tis ou o tempo j&#225; pago
+            que j&#225; estava vigente. Desativar a conta tamb&#233;m cancela
+            a assinatura no cart&#227;o no Mercado Pago, inclusive a
+            agendada, e voltar depois n&#227;o restaura a assinatura
+            cancelada; dias de Pix j&#225; pagos continuam correndo durante
+            a desativa&#231;&#227;o. Reembolso integral ou chargeback de
+            cobran&#231;a no cart&#227;o cancela as cobran&#231;as futuras da
+            assinatura. Se um QR Pix antigo for pago depois de o cart&#227;o
+            ter sido agendado, o EduPlay pode cancelar o cart&#227;o agendado
+            para n&#227;o cobrar dentro do per&#237;odo j&#225; pago no Pix e
+            avisar no painel. No Pix, como
             n&#227;o h&#225; renova&#231;&#227;o autom&#225;tica, basta
             n&#227;o pagar novamente: o acesso vale at&#233; o fim do
             per&#237;odo pago (incluindo dias somados em renova&#231;&#245;es

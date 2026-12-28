@@ -48,7 +48,35 @@ export function textoChaveEntrada(expiraEm, agora = new Date()) {
  * diasTrial: dias úteis restantes do período grátis, ou null se
  * desconhecido/ainda carregando (nunca afirmar expirado sem saber).
  */
+export function textoAssinaturaAgendada(plano, diasTrial = null) {
+  const data = plano?.primeiraCobrancaEm
+    ? fmtData(plano.primeiraCobrancaEm) : "a data combinada";
+  const dias = Number(plano?.diasRestantes);
+  const temDias = Number.isFinite(dias) && dias > 0;
+  if (plano?.ponteTipo === "pix" && temDias) {
+    return `Seu Pix vale por mais ${dias} ${dias === 1 ? "dia" : "dias"} e o cartão já está agendado: a primeira cobrança será em ${data}, quando o Pix acabar, sem cobrança duplicada.`;
+  }
+  if (plano?.ponteTipo === "cartao_pago" && temDias) {
+    return `Seu período já pago vale por mais ${dias} ${dias === 1 ? "dia" : "dias"} e o cartão já está agendado: a primeira cobrança será em ${data}, sem cobrança duplicada.`;
+  }
+  if (plano?.ponteTipo === "trial") {
+    const restantes = Number.isFinite(Number(diasTrial)) && Number(diasTrial) > 0
+      ? Number(diasTrial) : (temDias ? dias : null);
+    return restantes
+      ? `Seu teste grátis continua por ${restantes} ${restantes === 1 ? "dia útil" : "dias úteis"} e o cartão já está agendado: a primeira cobrança será em ${data}, depois do teste, sem cobrança duplicada.`
+      : `Seu teste grátis continua até o fim e o cartão já está agendado: a primeira cobrança será em ${data}, sem cobrança duplicada.`;
+  }
+  return `O cartão já está agendado para ${data}. Não há cobrança antes dessa data.`;
+}
+
 export function textoPlano({ planoAtivo = null, diasTrial = null } = {}) {
+  if (planoAtivo?.cartaoAgendado) {
+    return {
+      titulo: "📚 Cartão agendado — sem cobrança duplicada",
+      detalhe: textoAssinaturaAgendada(planoAtivo, diasTrial),
+      bloqueado: false,
+    };
+  }
   if (planoAtivo?.ativo && planoAtivo.cancelada)
     return {
       titulo: "📚 Plano cancelado — missões liberadas até o fim do período pago",

@@ -261,8 +261,25 @@ Thiago Fernando, respons&#225;vel pelo EduPlay (eduplay.olloapp.com.br)
               &#8212; identifica&#231;&#227;o do titular da conta.
             </Li>
             <Li>
-              <strong style={{ color: cor.titulo }}>CPF</strong> &#8212; exigido
-              para emiss&#227;o de cobran&#231;a.
+              <strong style={{ color: cor.titulo }}>CPF e dados do cart&#227;o</strong> &#8212; o EduPlay
+              n&#227;o coleta nem armazena CPF ou dados do cart&#227;o. Se o
+              Mercado Pago pedir identifica&#231;&#227;o, ela &#233; informada
+              somente no ambiente do Mercado Pago.
+            </Li>
+            <Li>
+              <strong style={{ color: cor.titulo }}>E-mail da conta Mercado Pago</strong> &#8212; no
+              pagamento com cart&#227;o, voc&#234; pode informar um e-mail
+              diferente do login do EduPlay. Ele &#233; enviado ao Mercado
+              Pago para criar a assinatura e n&#227;o fica armazenado pelo
+              EduPlay.
+            </Li>
+            <Li>
+              <strong style={{ color: cor.titulo }}>Orienta&#231;&#227;o Familiar</strong> &#8212; sua
+              pergunta e um resumo agregado das miss&#245;es (mat&#233;rias,
+              m&#233;dias e quantidade de sess&#245;es) s&#227;o enviados ao
+              provedor de IA para gerar a resposta. N&#227;o envie dados
+              sens&#237;veis, documentos ou informa&#231;&#245;es de
+              sa&#250;de detalhadas.
             </Li>
             <Li>
               <strong style={{ color: cor.titulo }}>E-mail</strong> &#8212;
@@ -382,7 +399,12 @@ Thiago Fernando, respons&#225;vel pelo EduPlay (eduplay.olloapp.com.br)
           <P>
             Pagamentos s&#227;o processados pelo{" "}
             <strong style={{ color: cor.titulo }}>Mercado Pago</strong>, sujeito
-            aos termos e pol&#237;tica de privacidade pr&#243;prios.
+            aos termos e pol&#237;tica de privacidade pr&#243;prios. Se o
+            cart&#227;o for cadastrado durante o teste gr&#225;tis, o Pix ou
+            outro per&#237;odo j&#225; pago, a primeira cobran&#231;a fica
+            agendada para o fim desse per&#237;odo. Desativar a conta cancela
+            a assinatura no cart&#227;o no Mercado Pago; os dias de Pix
+            j&#225; pagos continuam correndo durante a desativa&#231;&#227;o.
           </P>
         </Section>
 

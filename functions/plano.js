@@ -93,16 +93,26 @@ function cartaoAtivo(dados, agora = new Date()) {
     // Registros novos têm período pago/carência explícitos: assinatura
     // autorizada não é prova eterna de cobrança paga. Registros antigos
     // sem o campo continuam valendo até um evento financeiro chegar.
-    if (pagoAte && pagoAte.getTime() <= agora.getTime() &&
-        (cobrancaRuim || dados.cartaoCobrancaStatus === 'aguardando')) return false
+    if (pagoAte && pagoAte.getTime() <= agora.getTime()) {
+      // Período pago vencido sem webhook não libera para sempre: só a
+      // carência de 3 dias depois do fim, enquanto a reconciliação
+      // confere a cobrança no Mercado Pago.
+      const limite = dados.cartaoCobrancaStatus === 'paga'
+        ? pagoAte.getTime() + 3 * 86400000 : pagoAte.getTime()
+      if (agora.getTime() > limite) return false
+      if (cobrancaRuim) return false
+    }
     if (cobrancaRuim && !pagoAte) return false
     return true
   }
   if (dados.assinaturaStatus !== 'agendada') return false
   const inicio = inicioCartao(dados)
   if (!inicio || inicio.getTime() > agora.getTime()) return false
-  if (pagoAte && pagoAte.getTime() <= agora.getTime() &&
-      (cobrancaRuim || dados.cartaoCobrancaStatus === 'aguardando')) return false
+  if (pagoAte && pagoAte.getTime() <= agora.getTime()) {
+    const limite = dados.cartaoCobrancaStatus === 'paga'
+      ? pagoAte.getTime() + 3 * 86400000 : pagoAte.getTime()
+    if (agora.getTime() > limite || cobrancaRuim) return false
+  }
   if (cobrancaRuim && !pagoAte) return false
   return true
 }
@@ -167,7 +177,15 @@ function planoValido(dados, agora = new Date(), opcoes = {}) {
   // período anterior já pago que a agendada não pode apagar.
   if (dados.assinaturaStatus === 'agendada') {
     const ponte = paraData(dados.acessoAte)
-    return !!ponte && ponte.getTime() > agora.getTime()
+    if (ponte && ponte.getTime() > agora.getTime()) return true
+    // Cartão cadastrado durante o teste: a primeira cobrança é depois
+    // do trial, e os dias grátis continuam valendo até lá. Trial já
+    // vencido não ressuscita.
+    const trialInicio = paraData(opcoes.trialInicioResponsavel) ||
+      paraData(dados.trialInicioResponsavel) ||
+      paraData(dados.trialInicio) || paraData(dados.criadoEm)
+    return !!trialInicio && trialInicio.getTime() <= agora.getTime() &&
+      diasUteisTrial(trialInicio, agora) < 5
   }
 
   // Plano marcado como expirado nunca volta a valer pelo trial.

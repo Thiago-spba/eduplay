@@ -96,9 +96,11 @@ test('cartão agendado: Pix vale até a primeira cobrança; depois o cartão ass
   // No instante da virada, sem buraco.
   assert.equal(planoValido({ ...dados, assinaturaAtiva: false }, inicio), true)
   assert.equal(planoValido({ ...dados, assinaturaAtiva: false }, dias(SEG, 6)), true)
-  // Agendado sem Pix não libera antes da cobrança nem ressuscita trial.
+  // Agendado durante o trial: dias grátis continuam até a cobrança.
   const semPix = { ...dados, plano: 'assinatura_agendada', pixStatus: undefined, trialInicio: ts(SEG) }
-  assert.equal(planoValido(semPix, SEG), false)
+  assert.equal(planoValido(semPix, SEG), true)
+  // Trial já vencido não ressuscita pelo agendamento.
+  assert.equal(planoValido({ ...semPix, trialInicio: ts(dias(SEG, -30)) }, SEG), false)
 })
 
 test('pix empilhado vale até a expiração gravada, além de 30 dias do início', () => {
@@ -116,4 +118,10 @@ test('cartão agendado preserva ponte paga; cobrança recusada vencida bloqueia'
   assert.equal(planoValido({ assinaturaStatus: 'agendada', primeiraCobrancaCartaoEm: new Date('2027-01-10T12:00:00Z'), acessoAte: new Date('2027-01-10T12:00:00Z') }, agora), true)
   assert.equal(planoValido({ assinaturaAtiva: true, assinaturaStatus: 'ativa', plano: 'assinatura', cartaoCobrancaStatus: 'recusada', cartaoPeriodoPagoAte: new Date('2026-12-27T12:00:00Z') }, agora), false)
   assert.equal(planoValido({ assinaturaAtiva: true, assinaturaStatus: 'ativa', plano: 'assinatura' }, agora), true) // legado sem campo
+})
+test('cartão pago vencido sem webhook só tem 3 dias de carência', () => {
+  const agora = new Date('2026-12-28T12:00:00Z')
+  const dados = { assinaturaAtiva: true, assinaturaStatus: 'ativa', plano: 'assinatura', cartaoCobrancaStatus: 'paga', cartaoPeriodoPagoAte: new Date('2026-12-27T12:00:00Z') }
+  assert.equal(planoValido(dados, agora), true)
+  assert.equal(planoValido(dados, new Date('2027-01-01T12:00:00Z')), false)
 })
