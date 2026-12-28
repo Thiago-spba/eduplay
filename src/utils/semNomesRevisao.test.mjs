@@ -50,11 +50,13 @@ test("nenhum texto visível atribui revisão a Thiago/Lu", () => {
 });
 
 test("superfícies de venda/legal usam 'professores especialistas e pedagogos'", () => {
+  // A mensagem criança -> pais saiu desta lista em 2026-12-28: ela é
+  // voz de criança, curta, sem parágrafo de adulto sobre revisão.
+  // A explicação completa continua na página de venda e no legal.
   for (const rel of [
     "components/VendasResponsavel.jsx",
     "pages/PrivacidadePage.jsx",
     "pages/TermosPage.jsx",
-    "utils/compartilharDemo.js",
   ]) {
     const texto = readFileSync(join(SRC, rel), "utf8");
     assert.match(texto, /professores especialistas e pedagogos/, rel);

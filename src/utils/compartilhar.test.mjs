@@ -1,46 +1,107 @@
 import { test } from "node:test";
 import assert from "node:assert";
 import { readFileSync } from "node:fs";
-import { mensagemPaiParaPai, mensagemCriancaParaColega, LINK_EDUPLAY } from "./compartilhar.js";
+import {
+  mensagemPaiParaPai,
+  mensagemCriancaParaColega,
+  escolherVariacao,
+  TOTAL_VARIACOES_PAI_PARA_PAI,
+  TOTAL_VARIACOES_CRIANCA_PARA_COLEGA,
+  LINK_EDUPLAY,
+} from "./compartilhar.js";
+import { TOTAL_VARIACOES_CRIANCA_PARA_PAIS } from "./compartilharDemo.js";
 import { mensagemParaResponsavel } from "./compartilharDemo.js";
 
 const PROIBIDO = /resultado garantido|dinheiro de volta garantido|indique e ganhe|mês grátis para você|sem reclamar/i;
 
-test("pai para pai: conversa de pai, prova real, teste e preço certos, link do site", () => {
-  const msg = mensagemPaiParaPai({ nomeFilho: "Onze Silva", diasSeguidos: 4, totalMissoes: 12 });
-  assert.match(msg, /aqui em casa/i);
-  assert.match(msg, /Onze já está há 4 dias seguidos/);
-  assert.match(msg, /12 concluídas/);
-  assert.match(msg, /6º ao 9º ano/);
-  assert.match(msg, /5 dias úteis grátis, sem cartão/);
-  assert.match(msg, /a partir de R\$ 20\/mês/);
-  assert.ok(msg.endsWith(LINK_EDUPLAY));
-  // Nunca o link/código da criança
-  assert.doesNotMatch(msg, /\/agente\//);
-  assert.doesNotMatch(msg, PROIBIDO);
+test("pai para pai: todas as variações têm prova real e o fechamento aprovado", () => {
+  assert.ok(TOTAL_VARIACOES_PAI_PARA_PAI >= 4);
+  const mensagens = Array.from({ length: TOTAL_VARIACOES_PAI_PARA_PAI }, (_, variacao) =>
+    mensagemPaiParaPai(
+      { nomeFilho: "Onze Silva", diasSeguidos: 4, totalMissoes: 12 },
+      { variacao },
+    ),
+  );
+  assert.strictEqual(new Set(mensagens).size, mensagens.length);
+  for (const msg of mensagens) {
+    assert.match(msg, /Onze já está há 4 dias seguidos/);
+    assert.match(msg, /12 concluídas/);
+    assert.match(
+      msg,
+      /Dá para testar 5 dias úteis grátis, sem cartão\. Depois é a partir de R\$ 20\/mês\. Se quiser conhecer:\nhttps:\/\/eduplay\.olloapp\.com\.br$/,
+    );
+    assert.doesNotMatch(msg, /\/agente\/|undefined|null|NaN/);
+    assert.doesNotMatch(msg, PROIBIDO);
+  }
 });
 
-test("pai para pai sem sequência: não inventa dias nem total", () => {
-  const msg = mensagemPaiParaPai({ nomeFilho: "Maria", diasSeguidos: 1, totalMissoes: 3 });
-  assert.match(msg, /Maria fez as missões de hoje/);
-  assert.doesNotMatch(msg, /dias seguidos/);
-  assert.doesNotMatch(msg, /undefined|null|NaN/);
+test("pai para pai sem sequência nem nome: não inventa dias, total ou criança", () => {
+  for (let variacao = 0; variacao < TOTAL_VARIACOES_PAI_PARA_PAI; variacao++) {
+    const msg = mensagemPaiParaPai(
+      { diasSeguidos: 1, totalMissoes: 3 },
+      { variacao },
+    );
+    assert.match(msg, /Hoje teve missão feita aqui em casa/);
+    assert.doesNotMatch(msg, /dias seguidos|3 concluídas|undefined|null|NaN/);
+  }
+  const comNome = mensagemPaiParaPai(
+    { nomeFilho: "Maria", diasSeguidos: 1, totalMissoes: 3 },
+    { variacao: 0 },
+  );
+  assert.match(comNome, /Hoje, Maria fez as missões/);
 });
 
-test("criança para colega: desafio, demo grátis, sem texto de venda para adulto", () => {
-  const msg = mensagemCriancaParaColega({ disciplina: "Matemática", percentual: 82 });
-  assert.match(msg, /mini-missão de Matemática/);
-  assert.match(msg, /82%/);
-  assert.match(msg, /mini-missão grátis, sem cadastro/);
-  assert.ok(msg.includes(`${LINK_EDUPLAY}/demo`));
-  assert.doesNotMatch(msg, /R\$|cartão|assinatura|responsável/i);
-  assert.doesNotMatch(msg, PROIBIDO);
+test("criança para colega: todas as variações desafiam e levam à demo grátis", () => {
+  assert.ok(TOTAL_VARIACOES_CRIANCA_PARA_COLEGA >= 4);
+  const mensagens = Array.from(
+    { length: TOTAL_VARIACOES_CRIANCA_PARA_COLEGA },
+    (_, variacao) =>
+      mensagemCriancaParaColega(
+        { disciplina: "Matemática", percentual: 82 },
+        { variacao },
+      ),
+  );
+  assert.strictEqual(new Set(mensagens).size, mensagens.length);
+  for (const msg of mensagens) {
+    assert.match(msg, /82%/);
+    assert.match(msg, /grátis/);
+    assert.ok(msg.includes(`${LINK_EDUPLAY}/demo`));
+    assert.doesNotMatch(msg, /R\$|cartão|assinatura|responsável|undefined|null|NaN/i);
+    assert.doesNotMatch(msg, PROIBIDO);
+  }
+  for (let variacao = 0; variacao < TOTAL_VARIACOES_CRIANCA_PARA_COLEGA; variacao++) {
+    const semDados = mensagemCriancaParaColega({}, { variacao });
+    assert.ok(semDados.trim().length > 40);
+    assert.doesNotMatch(semDados, /undefined|null|NaN|%/);
+  }
 });
 
-test("as três mensagens são diferentes entre si (cada público a sua)", () => {
-  const pai = mensagemPaiParaPai({ nomeFilho: "Onze", diasSeguidos: 3, totalMissoes: 9 });
-  const criancaPai = mensagemParaResponsavel({ disciplina: "Matemática", percentual: 82 });
-  const colega = mensagemCriancaParaColega({ disciplina: "Matemática", percentual: 82 });
+test("sorteio evita repetir a última variação usada", () => {
+  const dados = new Map();
+  const armazenamento = {
+    getItem: (chave) => dados.get(chave) ?? null,
+    setItem: (chave, valor) => dados.set(chave, valor),
+  };
+  const opcoes = { armazenamento, aleatorio: () => 0 };
+  assert.strictEqual(escolherVariacao("teste", 5, opcoes), 0);
+  assert.strictEqual(escolherVariacao("teste", 5, opcoes), 1);
+  assert.strictEqual(escolherVariacao("teste", 5, opcoes), 0);
+});
+
+test("as mensagens dos três públicos são diferentes entre si", () => {
+  assert.ok(TOTAL_VARIACOES_CRIANCA_PARA_PAIS >= 4);
+  const pai = mensagemPaiParaPai(
+    { nomeFilho: "Onze", diasSeguidos: 3, totalMissoes: 9 },
+    { variacao: 0 },
+  );
+  const criancaPai = mensagemParaResponsavel(
+    { disciplina: "Matemática", percentual: 82 },
+    { variacao: 0 },
+  );
+  const colega = mensagemCriancaParaColega(
+    { disciplina: "Matemática", percentual: 82 },
+    { variacao: 0 },
+  );
   assert.notStrictEqual(pai, criancaPai);
   assert.notStrictEqual(pai, colega);
   assert.notStrictEqual(criancaPai, colega);
