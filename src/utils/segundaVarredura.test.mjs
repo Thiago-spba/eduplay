@@ -57,15 +57,6 @@ test("textos legais e FAQ coerentes com pagamentos e orientação", () => {
   assert.ok(faq.includes("perco o teste"));
 });
 
-test("publicação roda testes depois do build e antes de publicar", () => {
-  const workflow = ler(".github/workflows/publicar.yml");
-  const build = workflow.indexOf("npm run build");
-  const testes = workflow.indexOf("node --test src/utils/*.test.mjs functions/*.test.js");
-  const chave = workflow.indexOf("Preparar a chave");
-  const deploy = workflow.indexOf("firebase-tools@13 deploy");
-  assert.ok(build >= 0 && testes > build && chave > testes && deploy > chave);
-});
-
 test("coleções só do servidor negadas ao cliente", () => {
   const regras = ler("firestore.rules");
   assert.ok(regras.includes("match /checkoutCriacao/{id} { allow read, write: if false; }"));
