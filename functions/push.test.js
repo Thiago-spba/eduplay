@@ -272,3 +272,144 @@ test('nome do push é dinâmico: vem do cadastro da criança', () => {
   assert.equal(msg.title, 'Não deixe o ritmo de Maria parar 🌱');
   assert.doesNotMatch(msg.title + msg.body, /Onze/);
 });
+
+const {
+  decidirAvisoCarenciaCartao, montarMensagemCarenciaCartao,
+  TIPO_PUSH_CARENCIA_CARTAO,
+} = require('./push')
+// Cobrança recusada em 10/01 09h SP; carência até 13/01 09h SP.
+const criancaCarencia = (extra = {}) => ({
+  nome: 'Onze Silva', status: 'ativo',
+  assinaturaAtiva: true, assinaturaStatus: 'ativa', plano: 'assinatura',
+  cartaoCobrancaStatus: 'recusada',
+  cartaoUltimaCobrancaEm: { toDate: () => new Date('2027-01-10T09:00:00-03:00') },
+  cartaoPeriodoPagoAte: { toDate: () => new Date('2027-01-13T09:00:00-03:00') },
+  ...extra,
+})
+const emSP = (iso) => new Date(iso)
+
+test('carência: só 10h e 18h SP, dentro da janela de 3 dias', () => {
+  const d10 = decidirAvisoCarenciaCartao({
+    criancas: [criancaCarencia()], agora: emSP('2027-01-10T10:00:00-03:00'),
+  })
+  assert.equal(d10.tipo, TIPO_PUSH_CARENCIA_CARTAO)
+  assert.equal(d10.hora, 10)
+  assert.equal(d10.diasRestantes, 3)
+  assert.equal(d10.nome, 'Onze')
+  const d18 = decidirAvisoCarenciaCartao({
+    criancas: [criancaCarencia()], agora: emSP('2027-01-11T18:00:00-03:00'),
+  })
+  assert.equal(d18.hora, 18)
+  assert.equal(d18.diasRestantes, 2)
+  const dUltimo = decidirAvisoCarenciaCartao({
+    criancas: [criancaCarencia()], agora: emSP('2027-01-12T18:00:00-03:00'),
+  })
+  assert.equal(dUltimo.diasRestantes, 1)
+  for (const hora of ['2027-01-10T09:59:00-03:00', '2027-01-10T11:00:00-03:00',
+    '2027-01-10T16:00:00-03:00', '2027-01-10T19:00:00-03:00',
+    '2027-01-13T10:00:00-03:00']) {
+    assert.equal(decidirAvisoCarenciaCartao({
+      criancas: [criancaCarencia()], agora: emSP(hora),
+    }), null, hora)
+  }
+  // Antes da recusa e depois da carência: nada.
+  assert.equal(decidirAvisoCarenciaCartao({
+    criancas: [criancaCarencia({
+      cartaoPeriodoPagoAte: { toDate: () => new Date('2027-01-20T09:00:00-03:00') },
+    })],
+    agora: emSP('2027-01-10T10:00:00-03:00'),
+  }), null) // período pago longo: só avisa nos 3 dias finais
+})
+
+test('carência: dedupe por horário, máximo 2/dia e 6/ciclo', () => {
+  const horarios = [
+    '2027-01-10T10:00:00-03:00', '2027-01-10T18:00:00-03:00',
+    '2027-01-11T10:00:00-03:00', '2027-01-11T18:00:00-03:00',
+    '2027-01-12T10:00:00-03:00', '2027-01-12T18:00:00-03:00',
+  ]
+  const enviados = []
+  for (const h of horarios) {
+    const d = decidirAvisoCarenciaCartao({
+      criancas: [criancaCarencia()], agora: emSP(h), avisosEnviados: enviados,
+    })
+    assert.ok(d, h)
+    // Rodar de novo no mesmo horário não repete.
+    assert.equal(decidirAvisoCarenciaCartao({
+      criancas: [criancaCarencia()], agora: emSP(h),
+      avisosEnviados: [...enviados, d.chave],
+    }), null)
+    enviados.push(d.chave)
+  }
+  assert.equal(enviados.length, 6)
+  assert.equal(new Set(enviados).size, 6)
+})
+
+test('carência: regularizar para na hora (Pix vigente ou cobrança paga)', () => {
+  const agora = emSP('2027-01-11T10:00:00-03:00')
+  assert.equal(decidirAvisoCarenciaCartao({
+    criancas: [criancaCarencia({
+      plano: 'pix', pixStatus: 'pago',
+      assinaturaInicio: { toDate: () => emSP('2027-01-11T09:00:00-03:00') },
+      pixExpiraEm: { toDate: () => emSP('2027-02-10T09:00:00-03:00') },
+    })],
+    agora,
+  }), null)
+  assert.equal(decidirAvisoCarenciaCartao({
+    criancas: [criancaCarencia({
+      cartaoCobrancaStatus: 'paga',
+      cartaoPeriodoPagoAte: { toDate: () => emSP('2027-02-10T09:00:00-03:00') },
+    })],
+    agora,
+  }), null)
+  // Cancelou de propósito: não fica cobrando regularização.
+  assert.equal(decidirAvisoCarenciaCartao({
+    criancas: [criancaCarencia({ assinaturaStatus: 'cancelled' })], agora,
+  }), null)
+  // Sem recusa: nada.
+  assert.equal(decidirAvisoCarenciaCartao({
+    criancas: [criancaCarencia({ cartaoCobrancaStatus: 'aguardando' })], agora,
+  }), null)
+})
+
+test('carência: nome dinâmico; vários filhos, texto neutro', () => {
+  const d = decidirAvisoCarenciaCartao({
+    criancas: [criancaCarencia({ nome: 'Maria Clara Souza' })],
+    agora: emSP('2027-01-10T10:00:00-03:00'),
+  })
+  assert.equal(d.nome, 'Maria')
+  assert.match(montarMensagemCarenciaCartao({ nome: d.nome, diasRestantes: 3 }).title,
+    /ritmo de Maria/)
+  const familia = decidirAvisoCarenciaCartao({
+    criancas: [criancaCarencia(), criancaCarencia({ nome: 'Outra Crianca' })],
+    agora: emSP('2027-01-10T10:00:00-03:00'),
+  })
+  assert.equal(familia.nome, null)
+  const msg = montarMensagemCarenciaCartao({ nome: null, diasRestantes: 3 })
+  assert.doesNotMatch(msg.title + msg.body, /Onze|Outra/)
+})
+
+test('carência: textos aprovados por dia, sem promessa nem pressão', () => {
+  assert.deepEqual(montarMensagemCarenciaCartao({ nome: 'Onze', diasRestantes: 3 }), {
+    title: 'O ritmo de Onze está protegido por 3 dias 🌱',
+    body: 'A renovação no cartão não passou, mas ele continua estudando. Quando puder, atualize o pagamento para não interromper.',
+  })
+  assert.match(montarMensagemCarenciaCartao({ nome: 'Onze', diasRestantes: 2 }).title,
+    /Faltam 2 dias de carência para Onze/)
+  assert.match(montarMensagemCarenciaCartao({ nome: 'Onze', diasRestantes: 2 }).body,
+    /continua estudando.*cartão ou renove no Pix/)
+  assert.match(montarMensagemCarenciaCartao({ nome: 'Onze', diasRestantes: 1 }).title,
+    /Hoje é o último dia da carência de Onze/)
+  for (const dias of [1, 2, 3]) {
+    const texto = JSON.stringify(montarMensagemCarenciaCartao({ nome: 'Onze', diasRestantes: dias }))
+    assert.doesNotMatch(texto, /garant|vai aprender|resultado|aprovad|multa|urgente|imediatamente/i)
+  }
+})
+
+test('carência: clique Assinar no cartão, ação Regularizar agora, 10h/18h', () => {
+  const visual = montarApresentacaoPush('carencia-cartao')
+  assert.equal(visual.url, '/pais?secao=assinar&metodo=cartao')
+  assert.equal(visual.acaoTitulo, 'Regularizar agora')
+  assert.match(visual.icon, /icon-512\.png$/)
+  assert.match(visual.badge, /badge-96\.png$/)
+  assert.equal(HORARIOS_PUSH['carencia-cartao'], '0 10,18 * * *')
+})

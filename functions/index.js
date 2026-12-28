@@ -20,7 +20,7 @@ const { exigirAppCheck } = require('./appcheck')
 const { estadoDescanso, ehFeriadoNacionalISO, ehSextaSP, hojeISO_SP, segundaDaSemanaISO, proximaSegundaISO, bimestreEfetivo, ehFeriasEscolaresISO, continuarNasFerias, serieEfetiva, anoLetivoAtual } = require('./calendario')
 const { escolherPontoFraco, temaRevisao, relatorioDiagnostico } = require('./pontosFracos')
 const { periodosDosResumos, periodoAnteriorDe, montarResumo, normalizarFrequencias } = require('./resumo')
-const { decidirPush, montarMensagemPush, montarMensagemRepeticao, decidirAvisoRenovacaoPix, montarMensagemRenovacaoPix, ajustarForaDoSono, montarApresentacaoPush, tokenMorto, HORARIOS_PUSH, ADIAR_PUSH_HORAS, validarPedidoAdiar } = require('./push')
+const { decidirPush, montarMensagemPush, montarMensagemRepeticao, decidirAvisoRenovacaoPix, montarMensagemRenovacaoPix, decidirAvisoCarenciaCartao, montarMensagemCarenciaCartao, ajustarForaDoSono, montarApresentacaoPush, tokenMorto, HORARIOS_PUSH, ADIAR_PUSH_HORAS, validarPedidoAdiar } = require('./push')
 const { montarGabarito } = require('./diagnostico')
 const {
   MAX_TOKENS_MENSAGEM_PAIS, MAX_TOKENS_ORIENTACAO_PAIS,
@@ -2041,6 +2041,128 @@ async function processarAvisoRenovacaoPix(agora = new Date()) {
 exports.enviarAvisoRenovacaoPix = onSchedule(
   { schedule: HORARIOS_PUSH['renovacao-pix'], timeZone: 'America/Sao_Paulo', region: 'us-central1', timeoutSeconds: 540, maxInstances: 1 },
   async () => processarAvisoRenovacaoPix()
+)
+
+
+// Avisos transacionais de carência do cartão: cobrança recorrente
+// recusada dá 3 dias de carência. Thiago aprovou em 28/12/2026 às
+// 20:03 no máximo dois pushes por dia, às 10h e às 18h (SP), só
+// durante a carência, parando ao regularizar. Não depende dos
+// resumos; respeita config/push {ativado:true} e token/consentimento.
+// Dedupe persistente por responsável/ciclo/horário: a chave só entra
+// na lista de enviados depois de sucesso no FCM; reserva transacional
+// impede duplicidade em execuções simultâneas e expira em 15 min.
+async function processarAvisoCarenciaCartao(agora = new Date()) {
+  const cfgSnap = await db.collection('config').doc('push').get()
+  if (!cfgSnap.exists || cfgSnap.data().ativado !== true) {
+    console.log('[push-carencia] desativado (config/push sem ativado:true); nada enviado')
+    return { enviados: 0, desativado: true }
+  }
+  const respSnap = await db.collection('responsaveis').get()
+  let enviados = 0
+  for (const respDoc of respSnap.docs) {
+    try {
+      const resp = respDoc.data()
+      if (resp.status === 'inativo') continue
+      const tokens = Array.isArray(resp.pushTokens)
+        ? resp.pushTokens.filter(t => typeof t === 'string' && t.length >= 20)
+        : []
+      if (!tokens.length) continue
+      const lerCriancas = async () => {
+        const snap = await db.collection('criancas')
+          .where('parentId', '==', respDoc.id).get()
+        return snap.docs.map(d => d.data())
+      }
+      const decisao = decidirAvisoCarenciaCartao({
+        criancas: await lerCriancas(), agora,
+        avisosEnviados: resp.avisosCarenciaCartaoEnviados,
+      })
+      if (!decisao) continue
+      const reservou = await db.runTransaction(async (tx) => {
+        const atualSnap = await tx.get(respDoc.ref)
+        const atual = atualSnap.exists ? atualSnap.data() : {}
+        const enviadosAntes = Array.isArray(atual.avisosCarenciaCartaoEnviados)
+          ? atual.avisosCarenciaCartaoEnviados : []
+        if (enviadosAntes.includes(decisao.chave)) return false
+        const claim = atual.avisoCarenciaCartaoClaim
+        const claimEm = claim?.em?.toMillis ? claim.em.toMillis() : 0
+        if (claim?.chave === decisao.chave &&
+            agora.getTime() - claimEm < 15 * 60 * 1000) return false
+        tx.set(respDoc.ref, {
+          avisoCarenciaCartaoClaim: {
+            chave: decisao.chave,
+            em: admin.firestore.Timestamp.fromDate(agora),
+          },
+        }, { merge: true })
+        return true
+      })
+      if (!reservou) continue
+      // Recheca a carência depois da reserva: se regularizou (Pix ou
+      // cobrança paga) nesse meio-tempo, cancela sem enviar.
+      const decisaoFinal = decidirAvisoCarenciaCartao({
+        criancas: await lerCriancas(), agora,
+        avisosEnviados: resp.avisosCarenciaCartaoEnviados,
+      })
+      if (!decisaoFinal || decisaoFinal.chave !== decisao.chave) {
+        await respDoc.ref.set({
+          avisoCarenciaCartaoClaim: admin.firestore.FieldValue.delete(),
+        }, { merge: true }).catch(() => {})
+        continue
+      }
+      const msg = montarMensagemCarenciaCartao({
+        nome: decisaoFinal.nome, diasRestantes: decisaoFinal.diasRestantes,
+      })
+      const visual = montarApresentacaoPush(decisaoFinal.tipo)
+      let resultado
+      try {
+        resultado = await admin.messaging().sendEachForMulticast({
+          tokens,
+          data: {
+            title: msg.title, body: msg.body, tipo: decisaoFinal.tipo,
+            url: visual.url, icon: visual.icon, badge: visual.badge,
+            image: visual.image, tag: visual.tag,
+            acaoTitulo: visual.acaoTitulo,
+          },
+          webpush: {
+            headers: { Urgency: 'normal', TTL: '86400' },
+            fcmOptions: { link: visual.link },
+          },
+        })
+      } catch (err) {
+        await respDoc.ref.set({
+          avisoCarenciaCartaoClaim: admin.firestore.FieldValue.delete(),
+        }, { merge: true }).catch(() => {})
+        throw err
+      }
+      const vivos = tokens.filter((_, i) =>
+        resultado.responses[i].success || !tokenMorto(resultado.responses[i].error?.code))
+      const atualizacao = {
+        avisoCarenciaCartaoClaim: admin.firestore.FieldValue.delete(),
+      }
+      if (vivos.length !== tokens.length) atualizacao.pushTokens = vivos
+      // Só marca o horário como avisado após sucesso real no FCM.
+      if (resultado.successCount > 0) {
+        const anteriores = Array.isArray(resp.avisosCarenciaCartaoEnviados)
+          ? resp.avisosCarenciaCartaoEnviados.filter(k => typeof k === 'string')
+          : []
+        atualizacao.avisosCarenciaCartaoEnviados =
+          [...anteriores, decisaoFinal.chave].slice(-12)
+        atualizacao.ultimoAvisoCarenciaCartaoEm =
+          admin.firestore.FieldValue.serverTimestamp()
+        enviados += resultado.successCount
+      }
+      await respDoc.ref.set(atualizacao, { merge: true })
+    } catch (err) {
+      console.error('[push-carencia] erro', refMascarada(respDoc.id), err.message)
+    }
+  }
+  console.log(`[push-carencia] enviados ${enviados}`)
+  return { enviados, desativado: false }
+}
+
+exports.enviarAvisoCarenciaCartao = onSchedule(
+  { schedule: HORARIOS_PUSH['carencia-cartao'], timeZone: 'America/Sao_Paulo', region: 'us-central1', timeoutSeconds: 540, maxInstances: 1 },
+  async () => processarAvisoCarenciaCartao()
 )
 
 // "Receber depois": o service worker manda o token do aparelho; quem
