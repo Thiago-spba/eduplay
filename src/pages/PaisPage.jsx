@@ -16,6 +16,7 @@ import { comprimirFoto, validarArquivoFoto, mensagemErroFoto } from "../utils/fo
 import { textoChaveEntrada, textoPlano } from "../utils/textoAcesso";
 import { mensagemPaiParaPai } from "../utils/compartilhar";
 import { compartilharComCard } from "../utils/compartilharCard";
+import { contarMissoes, listaMissoes } from "../utils/contagemMissoes";
 import { obterMarcaAparelho, marcarTesteUsadoNoAparelho } from "../utils/marcaAparelho";
 import { auth } from "../services/auth";
 import {
@@ -993,7 +994,7 @@ const DISC_INFO = {
   ciencias: { label: "Ciências", icone: "🔬", cor: "#2E8B57" },
   portugues: { label: "Português", icone: "✍️", cor: "#C0392B" },
 };
-function RelatorioTab({ c, e, filho, getMissoesConcluidas, getProgresso }) {
+function RelatorioTab({ c, e, filho, getMissoesConcluidas, getProgresso, missoesTodas }) {
   const [sessoes, setSessoes] = useState([]);
   const [progresso, setProgresso] = useState(null);
   const [carregando, setCarregando] = useState(true);
@@ -1047,13 +1048,26 @@ function RelatorioTab({ c, e, filho, getMissoesConcluidas, getProgresso }) {
 
   const sessoesFiltradas = filtrarPorPeriodo(sessoes);
 
-  // Recalcular estatísticas com base no filtro
-  const totalMissoes = sessoesFiltradas.length;
+  // Missões feitas no período, da fonte única (missões geradas e
+  // marcadas feita, pela data de conclusão) — igual à Visão/Família.
+  // Sem a lista (carregando), cai para as sessões do período.
+  const feitasNoPeriodo = listaMissoes(missoesTodas).filter((m) => {
+    if (m.feita !== true) return false;
+    if (periodo === "todo") return true;
+    const iso = dataConclusaoSP(m);
+    if (!iso) return false;
+    const dias = periodo === "7dias" ? 7 : 30;
+    const limite = new Date(Date.now() - dias * 24 * 60 * 60 * 1000)
+      .toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+    return iso >= limite;
+  });
+  const totalMissoes = missoesTodas?.length ? feitasNoPeriodo.length : sessoesFiltradas.length;
+  // Média é das notas (sessões), com denominador próprio.
   const media =
-    totalMissoes > 0
+    sessoesFiltradas.length > 0
       ? Math.round(
           sessoesFiltradas.reduce((a, s) => a + (s.percentual || 0), 0) /
-            totalMissoes,
+            sessoesFiltradas.length,
         )
       : 0;
 
@@ -1667,7 +1681,7 @@ const SUGESTOES_ORIENTACAO = [
   "Como conversar com meu filho sobre a escola sem que ele feche?",
 ];
 
-function OrientacaoTab({ c, e, filho, getMissoesConcluidas }) {
+function OrientacaoTab({ c, e, filho, getMissoesConcluidas, totalConcluidas }) {
   const [mensagens, setMensagens] = useState([]);
   const [input, setInput] = useState("");
   const [carregando, setCarregando] = useState(false);
@@ -1691,7 +1705,7 @@ function OrientacaoTab({ c, e, filho, getMissoesConcluidas }) {
     getMissoesConcluidas(filho.id)
       .then((lista) => {
         const sessoes = lista || [];
-        if (!sessoes.length) { setHistorico({ total: 0 }); return; }
+        if (!sessoes.length) { setHistorico({ total: totalConcluidas || 0 }); return; }
         const porDisc = {};
         sessoes.forEach((s) => {
           if (!porDisc[s.disciplina]) porDisc[s.disciplina] = [];
@@ -1701,13 +1715,15 @@ function OrientacaoTab({ c, e, filho, getMissoesConcluidas }) {
           disc, media: Math.round(vals.reduce((a, b) => a + b, 0) / vals.length), qtd: vals.length,
         })).sort((a, b) => a.media - b.media);
         setHistorico({
-          total: sessoes.length,
+          // Total da fonte única (missões geradas e feitas), igual à
+          // Visão — sessão de quiz é nota, não contagem de missão.
+          total: typeof totalConcluidas === "number" ? totalConcluidas : sessoes.length,
           mediaGeral: Math.round(sessoes.reduce((a, s) => a + (s.percentual || 0), 0) / sessoes.length),
           reforcar: medias[0], forte: medias[medias.length - 1],
         });
       })
       .catch(() => setHistorico(null));
-  }, [filho?.id, getMissoesConcluidas]);
+  }, [filho?.id, getMissoesConcluidas, totalConcluidas]);
 
   const [restantes, setRestantes] = useState(10);
   const [limiteEsgotado, setLimiteEsgotado] = useState(false);
@@ -3028,6 +3044,10 @@ export default function PaisPage({ userPai, timer }) {
     },
   ];
   const [missoesPorDisc, setMissoesPorDisc] = useState({});
+  // Todas as missões geradas, sem filtro de série/bimestre: é a fonte
+  // única das contagens (Visão, Família, Relatório, compartilhar).
+  // A aba Missões filtra série/bimestre na exibição, da mesma lista.
+  const [missoesTodas, setMissoesTodas] = useState([]);
   const [missoesHoje, setMissoesHoje] = useState(0);
   const [pendentes, setPendentes] = useState(0);
   const [limiteMissoes, setLimiteMissoes] = useState(MAX_MISSOES_DIA_DEFAULT);
@@ -3232,6 +3252,7 @@ export default function PaisPage({ userPai, timer }) {
           contarMissoesHoje(crianca.id),
         ]);
         setMissoesPorDisc(missoes);
+        setMissoesTodas(listaMissoes(missoes));
         setMissoesHoje(qtdHoje);
         let sessoes = [];
         let prog = null;
@@ -3256,7 +3277,10 @@ export default function PaisPage({ userPai, timer }) {
         } catch (_) {}
 
         setEtapa("painel");
-        gerarMensagemIA(crianca, sessoes, prog);
+        gerarMensagemIA(crianca, sessoes, {
+          ...(prog || {}),
+          missoesFeitas: contarMissoes(missoes).concluidas,
+        });
         // Listener tempo real para sessoes de quiz
         const {
           collection: col,
@@ -3303,6 +3327,7 @@ export default function PaisPage({ userPai, timer }) {
             porDisc[m.disciplina].push(m);
           });
           setMissoesPorDisc(porDisc);
+          setMissoesTodas(todas);
           const hoje = new Date().toLocaleDateString("pt-BR");
           const qtdHoje = todas.filter((m) => {
             if (!m.criadoEm) return false;
@@ -3322,9 +3347,10 @@ export default function PaisPage({ userPai, timer }) {
 
   useEffect(() => {
     if (!filho?.id) return;
-    getTodasMissoes(filho.id, config.serie, config.bimestre).then(
-      setMissoesPorDisc,
-    );
+    getTodasMissoes(filho.id).then((missoes) => {
+      setMissoesPorDisc(missoes);
+      setMissoesTodas(listaMissoes(missoes));
+    });
     contarMissoesHoje(filho.id).then(setMissoesHoje);
   }, [filho?.id, config.serie, config.bimestre]);
 
@@ -3664,7 +3690,7 @@ export default function PaisPage({ userPai, timer }) {
     const msg = mensagemPaiParaPai({
       nomeFilho: filho?.nome,
       diasSeguidos: sequenciaAtual(progresso),
-      totalMissoes: Object.values(missoesPorDisc).reduce((a, arr) => a + (arr?.length || 0), 0),
+      totalMissoes: contarMissoes(missoesTodas.length ? missoesTodas : missoesPorDisc).concluidas,
     });
     // Card de imagem + texto quando o aparelho suporta; senão, link do
     // WhatsApp só com texto (a prévia do link mostra o og-card).
@@ -3685,8 +3711,19 @@ export default function PaisPage({ userPai, timer }) {
   );
   // Números do card do agente: só o que foi CONCLUÍDO (missão gerada e pendente não conta)
   const hojeSPPainel = new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
-  const todasMissoesPainel = Object.values(missoesPorDisc).flat();
-  const totalConcluidas = todasMissoesPainel.filter((m) => m.feita).length;
+  const todasMissoesPainel = missoesTodas.length
+    ? missoesTodas
+    : Object.values(missoesPorDisc).flat();
+  const totalConcluidas = contarMissoes(missoesTodas.length ? missoesTodas : missoesPorDisc).concluidas;
+  // Aba Missões: só a série/bimestre atual, derivado da mesma lista.
+  const missoesBimestrePorDisc = {};
+  todasMissoesPainel
+    .filter((m) => m.serie === config.serie && m.bimestre === config.bimestre)
+    .forEach((m) => {
+      const disc = (m.disciplina || "outra").toLowerCase();
+      if (!missoesBimestrePorDisc[disc]) missoesBimestrePorDisc[disc] = [];
+      missoesBimestrePorDisc[disc].push(m);
+    });
   const concluidasHoje = todasMissoesPainel.filter((m) => dataConclusaoSP(m) === hojeSPPainel).length;
   const serieAtual = filho?.serie || config.serie;
   const ultimaSessao = sessoesQuiz?.[0] || null;
@@ -5586,9 +5623,9 @@ export default function PaisPage({ userPai, timer }) {
               {verDetalhesFilho ? "▲ Ver menos" : "▼ Ver detalhes"}
             </button>
 
-            {verDetalhesFilho && (
-              <>
-            {totalMissoes > 0 && (
+            {/* Indicar para outro pai: visível na Visão, sem precisar
+                expandir detalhes (conferência 28/12: ninguém achava). */}
+            {totalConcluidas > 0 && (
               <button
                 onClick={compartilharOrgulhoWhatsApp}
                 style={{
@@ -5604,6 +5641,8 @@ export default function PaisPage({ userPai, timer }) {
               </button>
             )}
 
+            {verDetalhesFilho && (
+              <>
             {/* Missoes pendentes */}
             {(() => {
               const todasMissoes = Object.values(missoesPorDisc).flat();
@@ -6802,7 +6841,7 @@ export default function PaisPage({ userPai, timer }) {
               </div>
             )}
             {/* Lista de missoes ja geradas */}
-            {Object.values(missoesPorDisc).flat().length > 0 && (
+            {Object.values(missoesBimestrePorDisc).flat().length > 0 && (
               <div
                 style={{
                   background: c.card,
@@ -6844,11 +6883,11 @@ export default function PaisPage({ userPai, timer }) {
                       borderRadius: 8,
                     }}
                   >
-                    {Object.values(missoesPorDisc).flat().length} missões
+                    {Object.values(missoesBimestrePorDisc).flat().length} missões neste bimestre
                   </span>
                 </div>
                 {DISCIPLINAS.map((d) => {
-                  const lista = missoesPorDisc[d.id] || [];
+                  const lista = missoesBimestrePorDisc[d.id] || [];
                   if (lista.length === 0) return null;
                   return (
                     <div key={d.id}>
@@ -7106,7 +7145,7 @@ export default function PaisPage({ userPai, timer }) {
                 style={{ display: "flex", flexDirection: "column", gap: 10 }}
               >
                 {DISCIPLINAS.map((d) => {
-                  const total = (missoesPorDisc[d.id] || []).length;
+                  const total = (missoesBimestrePorDisc[d.id] || []).length;
                   return (
                     <button
                       key={d.id}
@@ -7184,10 +7223,11 @@ export default function PaisPage({ userPai, timer }) {
             filho={filho}
             getMissoesConcluidas={getMissoesConcluidas}
             getProgresso={getProgresso}
+            missoesTodas={missoesTodas}
           />
         )}
         {secao === "orientacao" && (
-          <OrientacaoTab c={c} e={e} filho={filho} getMissoesConcluidas={getMissoesConcluidas} />
+          <OrientacaoTab c={c} e={e} filho={filho} getMissoesConcluidas={getMissoesConcluidas} totalConcluidas={totalConcluidas} />
         )}
 
         {/* Já assinante: mostra o status em vez da oferta (evita assinar duas vezes).

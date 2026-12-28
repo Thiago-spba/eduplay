@@ -443,8 +443,10 @@ function TelaConversao({ c, e, alternarTema, demoInfo, resultadoInfo, navigate }
         position: "relative",
       }}
     >
-      <div style={{ position: "absolute", top: 16, right: 16 }}>
+      <div style={{ position: "absolute", top: 16, right: 16, zIndex: 2 }}>
         <button
+          type="button"
+          aria-label={e ? "Usar tema claro" : "Usar tema escuro"}
           onClick={alternarTema}
           style={{
             width: 38,
@@ -894,8 +896,10 @@ export default function DemoPage() {
           }}
         />
 
-        <div style={{ position: "absolute", top: 16, right: 16 }}>
+        <div style={{ position: "absolute", top: 16, right: 16, zIndex: 2 }}>
           <button
+            type="button"
+            aria-label={e ? "Usar tema claro" : "Usar tema escuro"}
             onClick={alternarTema}
             style={{
               width: 38,
@@ -1379,6 +1383,8 @@ export default function DemoPage() {
             </div>
           </div>
           <button
+            type="button"
+            aria-label={e ? "Usar tema claro" : "Usar tema escuro"}
             onClick={alternarTema}
             style={{
               width: 36,
@@ -1607,8 +1613,10 @@ export default function DemoPage() {
           position: "relative",
         }}
       >
-        <div style={{ position: "absolute", top: 16, right: 16 }}>
+        <div style={{ position: "absolute", top: 16, right: 16, zIndex: 2 }}>
           <button
+            type="button"
+            aria-label={e ? "Usar tema claro" : "Usar tema escuro"}
             onClick={alternarTema}
             style={{
               width: 38,
