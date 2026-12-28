@@ -54,7 +54,13 @@ export default defineConfig({
             // guardada: offline básico preservado. Com autoUpdate +
             // skipWaiting + clientsClaim, o SW novo assume sem esperar
             // fechar o app.
-            urlPattern: ({ request }) => request.mode === 'navigate',
+            // Paginas de resgate nunca entram no cache de navegacao:
+            // abrir /atualizar.html antes de ela existir no servidor
+            // guardou a pagina inicial com esse endereco, e o resgate
+            // passou a servir a copia velha (28/12/2026, reproduzido).
+            urlPattern: ({ request, url }) =>
+              request.mode === 'navigate' &&
+              !url.pathname.endsWith('.html'),
             handler: 'NetworkFirst',
             options: {
               cacheName: 'paginas-v3',
