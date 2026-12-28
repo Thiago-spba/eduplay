@@ -141,6 +141,15 @@
               "value": "no-store, must-revalidate"
             }
           ]
+        },
+        {
+          "source": "/resgate.html",
+          "headers": [
+            {
+              "key": "Cache-Control",
+              "value": "no-store, must-revalidate"
+            }
+          ]
         }
       ]
     }
