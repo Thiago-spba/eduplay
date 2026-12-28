@@ -137,6 +137,18 @@ function dataCurta(v) {
   return d && !isNaN(d) ? d.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit" }) : "";
 }
 
+// Data exibida ao lado do resumo é a do PERÍODO (chave d-2026-12-23,
+// s-2026-12-21, m-2026-12), não a de criação: resumo de reposição
+// (backfill) criado dias depois mostrava a data da criação e parecia
+// resumo do dia errado (relato 28/12/2026: 21, 22 e 23/12 exibindo
+// "24/12"). Sem chave reconhecível, cai para a data de criação.
+export function dataDoResumo(r) {
+  const chave = String(r?.chave || "");
+  const m = chave.match(/^[dsm]-(\d{4})-(\d{2})(?:-(\d{2}))?$/);
+  if (m) return m[3] ? `${m[3]}/${m[2]}` : `${m[2]}/${m[1]}`;
+  return dataCurta(r?.criadoEm);
+}
+
 /** Visão: últimos resumos recebidos */
 export function CaixaResumos({ c, uid }) {
   const [itens, setItens] = useState(null);
@@ -224,7 +236,7 @@ export function CaixaResumos({ c, uid }) {
                 </span>
               </span>
               <span style={{ fontSize: "0.78rem", fontWeight: 800, color: c.textoSub, flexShrink: 0 }}>
-                {dataCurta(r.criadoEm)} {estaAberto ? "▾" : "▸"}
+                {dataDoResumo(r)} {estaAberto ? "▾" : "▸"}
               </span>
             </button>
             {estaAberto && (
@@ -256,8 +268,12 @@ export function AvisosPush({ c, uid }) {
     (async () => {
       const push = await import("../services/push");
       if (!vivo) return;
-      if (!push.pushSuportado()) return setEstado("nao-suportado");
+      // Ordem honesta: sem a chave do servidor, o aviso ainda não
+      // existe para ninguém — dizer isso antes de culpar o aparelho
+      // (28/12/2026: card dizia "este aparelho não recebe" num
+      // Android/Chrome, quando faltava a configuração do servidor).
       if (!push.pushConfigurado()) return setEstado("preparando");
+      if (!push.pushSuportado()) return setEstado("nao-suportado");
       if (push.permissaoPush() === "denied") return setEstado("bloqueado");
       const token = await push.tokenDesteAparelho(uid);
       if (vivo) setEstado(token ? "ativado" : "desativado");
@@ -292,7 +308,7 @@ export function AvisosPush({ c, uid }) {
   const texto = {
     carregando: "Conferindo os avisos deste aparelho...",
     preparando: "Os avisos no celular estão sendo preparados e ainda não estão ativos. Os resumos continuam chegando aqui no painel.",
-    "nao-suportado": "Este aparelho ou navegador não recebe avisos do EduPlay. No iPhone, instale o EduPlay na tela inicial para receber. Os resumos continuam aqui no painel.",
+    "nao-suportado": "Neste navegador os avisos não funcionam — navegador dentro de outro aplicativo costuma bloquear. Abra o EduPlay no Chrome (Android) ou instale na tela inicial (iPhone) para receber. Os resumos continuam aqui no painel.",
     bloqueado: "Os avisos estão bloqueados nas configurações do navegador deste aparelho. Para receber, libere as notificações do EduPlay nas configurações do site e volte aqui.",
     desativado: "Receba um aviso na quarta às 20h e outro na sexta às 16h. Se não puder ver na hora, toque em \u201cReceber depois\u201d e ele volta em 2 horas. Sem propaganda.",
     ativando: "Ativando... confirme a permissão que o aparelho pedir.",

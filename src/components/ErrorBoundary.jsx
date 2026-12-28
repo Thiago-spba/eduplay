@@ -22,6 +22,9 @@ function ehErroDeArquivoDesatualizado(error) {
     // deixou /pais, /login e /demo na tela de erro em 28/12/2026.
     msg.includes("Failed to load module script") ||
     msg.includes("MIME type") ||
+    // Falha de rede ao baixar o chunk (SW trocando de versão no meio
+    // do clique): mesma recuperação — limpar estoque e recarregar.
+    (msg.includes("Failed to fetch") && msg.includes("/assets/")) ||
     msg.includes("Loading chunk") ||
     msg.includes("Loading CSS chunk") ||
     (msg.includes("Unexpected token") && msg.includes("<"))
