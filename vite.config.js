@@ -179,23 +179,18 @@ export default defineConfig({
         chunkFileNames: `assets/[name]-[hash]-${versaoBuild.slice(0, 8)}.js`,
         assetFileNames: `assets/[name]-[hash]-${versaoBuild.slice(0, 8)}[extname]`,
         manualChunks(id) {
-          if (id.includes('node_modules/firebase/app') || id.includes('node_modules/@firebase/app')) {
-            return 'firebase-app';
-          }
-          if (id.includes('node_modules/firebase/auth') || id.includes('node_modules/@firebase/auth')) {
-            return 'firebase-auth';
-          }
-          if (id.includes('node_modules/firebase/firestore') || id.includes('node_modules/@firebase/firestore')) {
-            return 'firebase-firestore';
-          }
-          if (id.includes('node_modules/firebase/functions') || id.includes('node_modules/@firebase/functions')) {
-            return 'firebase-functions';
-          }
-          if (id.includes('node_modules/firebase/storage') || id.includes('node_modules/@firebase/storage')) {
-            return 'firebase-storage';
-          }
+          // Firebase INTEIRO num chunk so. Separar por servico
+          // (firebase-app/auth/firestore/.../misc) criava import
+          // circular entre os chunks: firebase-app importava de
+          // firebase-misc e firebase-misc importava de firebase-app.
+          // Na primeira carga sob demanda (login/estudante/demo), o
+          // registro de componente rodava antes da inicializacao e
+          // quebrava com "Cannot access 'S' before initialization" —
+          // provado executando os arquivos de producao em 28/12/2026:
+          // inicial abria, estudante/painel/login/demo caiam na tela
+          // de erro em aparelho limpo. Um chunk so nao tem ciclo.
           if (id.includes('node_modules/firebase') || id.includes('node_modules/@firebase')) {
-            return 'firebase-misc';
+            return 'firebase';
           }
           if (id.includes('node_modules/react') || id.includes('node_modules/react-dom')) {
             return 'vendor-core';
