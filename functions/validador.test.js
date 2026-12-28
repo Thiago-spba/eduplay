@@ -41,10 +41,17 @@ const ordemCorrigida = {
   itens: ['Identificar o eixo', 'Desenhar metade da figura', 'Dobrar ao meio', 'Conferir as distâncias'],
   explicacao: 'Primeiro o eixo, depois desenha a metade, dobra e confere.',
 }
+const perguntaBoa2 = {
+  pergunta: 'Um quadrado tem quantos eixos de simetria?',
+  explicacao: 'Ele dobra nas duas diagonais, na vertical e na horizontal: são 4 eixos.',
+  respostaCorreta: '4 eixos',
+  opcoes: ['4 eixos', '2 eixos', '1 eixo', 'Nenhum eixo'],
+  correta: 0,
+}
 const missao = () => ({
   titulo: 'Simetria',
   atividades: {
-    quiz: [perguntaAmbigua, perguntaBoa, perguntaBoa],
+    quiz: [perguntaAmbigua, perguntaBoa, perguntaBoa2],
     extra: { ...ordemContraditoria },
   },
 })
@@ -253,4 +260,55 @@ test('revisarMissaoIA: falha da chamada não derruba a missão', async () => {
   assert.ok(m.revisaoPendente.motivos.length)
   const r2 = await revisarMissaoIA(clienteFalso('lixo'), missao(), 'teste')
   assert.equal(r2.status, 'nao_realizada')
+})
+
+test('estrutural: pergunta repetida no mesmo quiz é reprovada', () => {
+  assert.equal(validarQuiz([perguntaBoa, perguntaBoa, perguntaCorrigida]), false)
+  assert.equal(validarQuiz([perguntaBoa, perguntaCorrigida]), true)
+})
+
+test('aplicarCorrecoes: correção que vira definição decorada não entra (vira pendente)', () => {
+  const boa = (n) => ({
+    pergunta: `Situação ${n}: o que acontece se dobrar a figura?`,
+    explicacao: 'Explicação completa, resolvendo passo a passo o raciocínio.',
+    respostaCorreta: 'A', opcoes: ['A', 'B', 'C', 'D'], correta: 0,
+  })
+  const decorada = (p) => ({ ...boa(9), pergunta: p })
+  const m = { atividades: { quiz: [boa(1), boa(2), boa(3)] } }
+  const { aplicadas, pendentes } = aplicarCorrecoes(m, [
+    { parte: 'quiz', indice: 0, motivo: 'ambígua', correcao: decorada('O que significa simetria?') },
+    { parte: 'quiz', indice: 1, motivo: 'ambígua', correcao: decorada('Como se chama o eixo?') },
+  ])
+  // A primeira entra (uma de vocabulário isolada é tolerada); a segunda
+  // criaria quiz de definição decorada e fica pendente para revisão humana.
+  assert.equal(aplicadas, 1)
+  assert.equal(pendentes.length, 1)
+  assert.equal(m.atividades.quiz[1].pergunta, boa(2).pergunta)
+})
+
+test('aplicarCorrecoes: correção repetindo outra pergunta não entra', () => {
+  const m = missao()
+  const { aplicadas, pendentes } = aplicarCorrecoes(m, [
+    { parte: 'quiz', indice: 0, motivo: 'ambígua', correcao: { ...perguntaBoa } },
+  ])
+  assert.equal(aplicadas, 0)
+  assert.equal(pendentes.length, 1)
+})
+
+test('aplicarCorrecoes: extra corrigido não herda comoFazer que entrega a resposta', () => {
+  const m = {
+    atividades: {
+      quiz: [perguntaBoa],
+      extra: {
+        ...ordemContraditoria,
+        comoFazer: 'Primeiro Identificar o eixo, depois Dobrar ao meio para conferir.',
+      },
+    },
+  }
+  const { aplicadas } = aplicarCorrecoes(m, [
+    { parte: 'extra', motivo: 'feedback contradiz o gabarito', correcao: ordemCorrigida },
+  ])
+  assert.equal(aplicadas, 1)
+  assert.equal(m.atividades.extra.comoFazer, undefined)
+  assert.equal(m.atividades.extra.instrucao, 'Coloque na ordem certa')
 })

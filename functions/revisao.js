@@ -7,7 +7,16 @@
 // da fila (coleção negada ao cliente nas rules), para o servidor limpar a
 // marcação na missão quando o admin conclui a revisão.
 
+const crypto = require('crypto')
+
 const ADMIN_EMAIL = 'thiago.rpba@gmail.com'
+
+// Id determinístico do item de uma missão salva: o registro na geração
+// automática e o backfill da listagem usam o MESMO id, então a mesma
+// missão nunca entra duas vezes na fila.
+function idFilaRevisao(codigoAcesso, missaoId) {
+  return crypto.createHash('sha256').update(`${codigoAcesso}:${missaoId}`).digest('hex').slice(0, 40)
+}
 
 function ehAdminToken(token) {
   return !!token && token.email === ADMIN_EMAIL && token.email_verified === true
@@ -24,6 +33,36 @@ function quizSeguro(quiz) {
     respostaCorreta: texto(q?.respostaCorreta, 500),
     explicacao: texto(q?.explicacao, 1000),
   }))
+}
+
+// Snapshot do extra com teto por campo. Cortar o JSON serializado no meio
+// (slice) quebrava o parse com extra grande e derrubava o registro na fila.
+function extraSeguro(extra) {
+  if (!extra || typeof extra !== 'object') return null
+  const lista = (v, max, cap) => (Array.isArray(v) ? v.slice(0, max).map((x) => texto(x, cap)) : [])
+  const base = {
+    tipo: texto(extra.tipo, 32),
+    instrucao: texto(extra.instrucao, 300),
+    comoFazer: texto(extra.comoFazer, 1000),
+    explicacao: texto(extra.explicacao, 1000),
+  }
+  if (extra.tipo === 'pares') {
+    base.pares = Array.isArray(extra.pares)
+      ? extra.pares.slice(0, 8).map((par) => ({ conceito: texto(par?.conceito, 300), explicacao: texto(par?.explicacao, 1000) }))
+      : []
+  } else if (extra.tipo === 'fakenews') {
+    base.afirmacoes = Array.isArray(extra.afirmacoes)
+      ? extra.afirmacoes.slice(0, 8).map((a) => ({ texto: texto(a?.texto, 1000), verdadeira: a?.verdadeira === true, explicacao: texto(a?.explicacao, 1000) }))
+      : []
+  } else if (extra.tipo === 'ordem') {
+    base.itens = lista(extra.itens, 8, 500)
+  } else if (extra.tipo === 'erro') {
+    base.enunciado = texto(extra.enunciado, 1000)
+    base.passos = lista(extra.passos, 8, 1000)
+    base.passoErrado = Number.isInteger(extra.passoErrado) ? extra.passoErrado : null
+    base.passoCorreto = texto(extra.passoCorreto, 1000)
+  }
+  return base
 }
 
 // Snapshot enxuto e seguro do que o revisor precisa julgar.
@@ -47,9 +86,7 @@ function montarItemFila({ codigoAcesso, missaoId = null, criancaNome = '', serie
     resumo: texto(missao.resumo, 4000),
     quiz: quizSeguro(missao.atividades?.quiz),
     quizReserva: quizSeguro(missao.atividades?.quizReserva),
-    extra: missao.atividades?.extra && typeof missao.atividades.extra === 'object'
-      ? JSON.parse(JSON.stringify(missao.atividades.extra).slice(0, 8000))
-      : null,
+    extra: extraSeguro(missao.atividades?.extra),
     explique: missao.atividades?.explique && typeof missao.atividades.explique === 'object'
       ? {
           pergunta: texto(missao.atividades.explique.pergunta, 500),
@@ -67,4 +104,4 @@ function itemParaTela(id, dados) {
   return { id, ...resto, criadoEm: dados?.criadoEm?.toDate ? dados.criadoEm.toDate().toISOString() : null }
 }
 
-module.exports = { ADMIN_EMAIL, ehAdminToken, montarItemFila, itemParaTela }
+module.exports = { ADMIN_EMAIL, ehAdminToken, idFilaRevisao, montarItemFila, itemParaTela }

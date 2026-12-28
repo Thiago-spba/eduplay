@@ -12,12 +12,12 @@ const {
   emailCheckoutCartao, contarFilhosAtivos, cancelamentoMPConcluido,
   avaliarDivergenciaPreapproval,
 } = require('./pagamentos')
-const { normQuiz, validarQuiz, problemaDoExtra, problemaQualidadeQuiz, revisarMissaoIA } = require('./validador')
+const { normQuiz, validarQuiz, problemaDoExtra, problemaQualidadeQuiz, revisarMissaoIA, comoFazerEntregaResposta } = require('./validador')
 const { ordenarVideosPorSerie } = require('./videos')
 const { MAX_TOKENS_DEMO, montarPromptDemo, problemaDaMissaoDemo, chaveAmostraDemo, blocoCalibragem } = require('./demo')
 const { validarEmailDemo, estruturaVerificacaoEmailFutura } = require('./emailDemo')
 const { chaveTrialEmail, decidirRegistroTrial, chaveTrialAparelho, decidirRegistrosTrial } = require('./trialEmail')
-const { ehAdminToken, montarItemFila, itemParaTela } = require('./revisao')
+const { ehAdminToken, idFilaRevisao, montarItemFila, itemParaTela } = require('./revisao')
 const { exigirAppCheck } = require('./appcheck')
 const { estadoDescanso, ehFeriadoNacionalISO, ehSextaSP, hojeISO_SP, segundaDaSemanaISO, proximaSegundaISO, bimestreEfetivo, ehFeriasEscolaresISO, continuarNasFerias, serieEfetiva, anoLetivoAtual } = require('./calendario')
 const { escolherPontoFraco, temaRevisao, relatorioDiagnostico } = require('./pontosFracos')
@@ -143,23 +143,22 @@ QUIZ COM ENTENDIMENTO (vale para "quiz" e "quizReserva"):
 - As 3 perguntas avaliam habilidades diferentes: nunca faça 2 perguntas que cobram a mesma habilidade (ex.: duas contas de área com números diferentes).
 - Use números, figuras e situações DIFERENTES dos exemplos resolvidos no "resumo" (se o resumo calculou um terreno de 20 m × 10 m, o quiz usa outras medidas), para o aluno aplicar o que aprendeu em vez de copiar a resposta do texto.`
 }
-// A mini-aula "Antes de começar" não pode entregar a resposta: na Ordem certa, citar 2+ itens
-// revela a sequência; nos pares, citar 2+ conceitos costuma vir com a definição deles
-function comoFazerEntregaResposta(extra) {
-  if (!extra || typeof extra.comoFazer !== 'string') return false
-  const dica = normQuiz(extra.comoFazer)
-  const cita = (lista) => lista.filter(i => typeof i === 'string' && normQuiz(i).length >= 4 && dica.includes(normQuiz(i))).length
-  if (extra.tipo === 'ordem' && Array.isArray(extra.itens)) return cita(extra.itens) >= 2
-  if (extra.tipo === 'pares' && Array.isArray(extra.pares)) return cita(extra.pares.map(p => p?.conceito)) >= 2
-  return false
-}
 // Remove dos "atividades" os campos extras que vieram inválidos (a missão segue válida)
 function limparExtras(m, origem) {
   const at = m?.atividades
   if (!at) return
-  if (at.quizReserva !== undefined && !(Array.isArray(at.quizReserva) && at.quizReserva.length >= 3 && validarQuiz(at.quizReserva))) {
-    console.warn(`[${origem}] quizReserva descartado`)
-    delete at.quizReserva
+  if (at.quizReserva !== undefined) {
+    // A reserva segue as MESMAS regras do quiz (prompt: perguntas novas,
+    // diferentes, mesma qualidade): formato, trava de qualidade e nenhum
+    // enunciado repetido do quiz principal.
+    const enunciadosQuiz = new Set((Array.isArray(at.quiz) ? at.quiz : []).map(q => normQuiz(q?.pergunta || '')))
+    const reservaOk = Array.isArray(at.quizReserva) && at.quizReserva.length >= 3
+      && validarQuiz(at.quizReserva) && !problemaQualidadeQuiz(at.quizReserva)
+      && !at.quizReserva.some(q => enunciadosQuiz.has(normQuiz(q?.pergunta || '')))
+    if (!reservaOk) {
+      console.warn(`[${origem}] quizReserva descartado`)
+      delete at.quizReserva
+    }
   }
   const pe = problemaDoExtra(at.extra)
   if (at.extra !== undefined && pe) {
@@ -578,14 +577,28 @@ async function trialInicioDoResponsavel(uid, emailToken, aparelho) {
 
 // Fila de revisão pedagógica: missão marcada pelo validador vira item
 // para Thiago/Lu no painel admin (coleção só do servidor).
+// Retorna true se o item esta na fila. Missao salva (automatica) usa id
+// deterministico: o backfill da listagem encontra o mesmo documento e nao
+// duplica o item. Falha retorna false para quem chama nao apagar a marcacao
+// da missao (o backfill recupera depois).
 async function registrarNaFilaRevisao(item) {
   try {
-    await db.collection('revisaoFila').add({
-      ...item,
-      criadoEm: admin.firestore.FieldValue.serverTimestamp(),
-    })
+    if (item.codigoAcesso && item.missaoId) {
+      const ref = db.collection('revisaoFila').doc(idFilaRevisao(item.codigoAcesso, item.missaoId))
+      await db.runTransaction(async (tx) => {
+        if ((await tx.get(ref)).exists) return
+        tx.set(ref, { ...item, criadoEm: admin.firestore.FieldValue.serverTimestamp() })
+      })
+    } else {
+      await db.collection('revisaoFila').add({
+        ...item,
+        criadoEm: admin.firestore.FieldValue.serverTimestamp(),
+      })
+    }
+    return true
   } catch (err) {
     console.error('[revisao] falha ao registrar na fila:', err.message)
+    return false
   }
 }
 
@@ -1363,13 +1376,16 @@ REGRAS INVIOLÁVEIS:
     }
     if (missao.revisaoPendente && codigoAcesso) {
       const criancaSnap = await db.collection('criancas').doc(codigoAcesso.trim()).get().catch(() => null)
-      await registrarNaFilaRevisao(montarItemFila({
+      const registrado = await registrarNaFilaRevisao(montarItemFila({
         codigoAcesso: codigoAcesso.trim(),
         criancaNome: criancaSnap?.exists ? criancaSnap.data().nome : '',
         serie, disciplina, bimestre, origem: 'manual',
         missao: { ...missao, tema: temaSanitizado },
       }))
-      delete missao.revisaoPendente
+      // Se a fila falhou, a marcacao fica na missao devolvida: o app salva a
+      // missao com ela e o backfill da listagem cria o item depois. Apagar
+      // aqui perderia o item em silencio.
+      if (registrado) delete missao.revisaoPendente
     }
     return {
       ok: true,
@@ -4267,7 +4283,7 @@ exports.listarFilaRevisao = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region: 
         const marcadas = await db.collection('missoes').doc(crianca.id).collection('geradas')
           .where('revisaoPendente', '!=', null).limit(20).get()
         for (const m of marcadas.docs) {
-          const filaId = crypto.createHash('sha256').update(`${crianca.id}:${m.id}`).digest('hex').slice(0, 40)
+          const filaId = idFilaRevisao(crianca.id, m.id)
           const filaRef = db.collection('revisaoFila').doc(filaId)
           if (!(await filaRef.get()).exists) {
             await filaRef.set({
