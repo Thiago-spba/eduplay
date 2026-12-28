@@ -292,8 +292,16 @@ export default function LandingPage({ onComecar, onResponsavel, mostrarDemo = tr
     borda: tema === "escuro" ? "#1A2B3C" : "#E0EEF5",
   };
 
-  const handleAcaoBotao = () => {
-    if (publico === "estudante") {
+  // Tocar no público avança direto (relato do Thiago, 2026-12-28):
+  // "Sou responsável" vai para login/cadastro (ou painel, se já
+  // logado) e "Sou estudante" vai para a tela do código, sem exigir
+  // um segundo toque em "Entrar". Antes as abas só trocavam o modo
+  // visual e a pessoa ficava travada na própria página. A abertura
+  // continua no modo responsável, com preço/benefício/teste visíveis
+  // sem tocar em nada.
+  const irParaPublico = (escolhido) => {
+    setPublico(escolhido);
+    if (escolhido === "estudante") {
       if (typeof onComecar === "function") onComecar();
       else navigate("/register");
     } else {
@@ -301,6 +309,8 @@ export default function LandingPage({ onComecar, onResponsavel, mostrarDemo = tr
       else navigate("/pais");
     }
   };
+
+  const handleAcaoBotao = () => irParaPublico(publico);
 
   return (
     <div
@@ -423,9 +433,11 @@ export default function LandingPage({ onComecar, onResponsavel, mostrarDemo = tr
           {/* Botões público */}
           <div style={{ display: "flex", gap: 8 }}>
             <button
-              onClick={() => setPublico("estudante")}
+              onClick={() => irParaPublico("estudante")}
+              aria-label="Sou estudante — entrar com meu código"
               style={{
                 flex: 1,
+                minHeight: 44,
                 padding: "10px 8px",
                 borderRadius: 50,
                 border: "2px solid #0A7C66",
@@ -441,9 +453,11 @@ export default function LandingPage({ onComecar, onResponsavel, mostrarDemo = tr
               Sou estudante
             </button>
             <button
-              onClick={() => setPublico("responsavel")}
+              onClick={() => irParaPublico("responsavel")}
+              aria-label="Sou responsável — criar conta ou entrar"
               style={{
                 flex: 1,
+                minHeight: 44,
                 padding: "10px 8px",
                 borderRadius: 50,
                 border: "2px solid #2563EB",
