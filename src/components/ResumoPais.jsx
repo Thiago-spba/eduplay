@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { doc, getDoc, setDoc, collection, query, orderBy, limit, getDocs } from "firebase/firestore";
 import { db } from "../services/firebaseDb";
-import { proximoResumo } from "../utils/datas";
+import { proximosResumos } from "../utils/datas";
+import { normalizarFrequencias, algumaFrequenciaLigada } from "../utils/resumoFrequencias";
 
 // ─────────────────────────────────────────────────────────────
 // Resumo para os pais: escolha da frequência (Config) e caixa de resumos (Visão).
@@ -10,71 +11,95 @@ import { proximoResumo } from "../utils/datas";
 // ─────────────────────────────────────────────────────────────
 
 export const FREQUENCIAS = [
-  { id: "diario", label: "Diário", desc: "Todo dia útil às 20h, com o que ele fez no dia." },
-  { id: "semanal", label: "Semanal", desc: "Toda sexta às 20h, resumo da semana." },
-  { id: "mensal", label: "Mensal", desc: "No último dia do mês, resumo do mês." },
-  { id: "desligado", label: "Desligado", desc: "Sem resumos." },
+  { id: "diario", label: "Diário", desc: "Todo dia útil às 20h, com o que ele fez no dia: missões, matérias, temas e acertos." },
+  { id: "semanal", label: "Semanal", desc: "Toda sexta às 20h, o resumo da semana: dias de estudo, onde foi bem e onde precisa de atenção." },
+  { id: "mensal", label: "Mensal", desc: "No último dia do mês às 20h, o resumo do mês inteiro." },
 ];
 export const FREQUENCIA_PADRAO = "semanal";
 
-/** Config: escolha diário / semanal / mensal / desligado */
+/** Config: ligue ou desligue cada resumo — podem ficar juntos */
 export function ConfigResumo({ c, uid }) {
-  const [freq, setFreq] = useState(null);
+  const [freqs, setFreqs] = useState(null);
   const [salvo, setSalvo] = useState(false);
   const [erroSalvar, setErroSalvar] = useState("");
 
   useEffect(() => {
     if (!uid) return;
     getDoc(doc(db, "responsaveis", uid))
-      .then((s) => setFreq(s.data()?.resumoFrequencia || FREQUENCIA_PADRAO))
-      .catch(() => setFreq(FREQUENCIA_PADRAO));
+      .then((s) => setFreqs(normalizarFrequencias(s.data() || {})))
+      .catch(() => setFreqs(normalizarFrequencias(null)));
   }, [uid]);
 
-  const escolher = async (id) => {
-    const anterior = freq;
-    setFreq(id);
+  const alternar = async (id) => {
+    if (!freqs) return;
+    const anterior = freqs;
+    const novas = { ...freqs, [id]: !freqs[id] };
+    setFreqs(novas);
     setSalvo(false);
     setErroSalvar("");
     try {
-      await setDoc(doc(db, "responsaveis", uid), { resumoFrequencia: id }, { merge: true });
+      await setDoc(doc(db, "responsaveis", uid), { resumoFrequencias: novas }, { merge: true });
       setSalvo(true);
     } catch (_) {
-      setFreq(anterior);
+      setFreqs(anterior);
       setErroSalvar("Não consegui salvar agora. Confira a conexão e toque de novo.");
     }
   };
 
-  const atual = FREQUENCIAS.find((f) => f.id === freq);
+  const ligadas = freqs ? FREQUENCIAS.filter((f) => freqs[f.id]) : [];
   return (
     <div style={{ background: c.card, border: `1.5px solid ${c.borda}`, borderRadius: 16, padding: "18px" }}>
       <p style={{ fontSize: "0.72rem", fontWeight: 800, color: c.textoSub, textTransform: "uppercase", letterSpacing: 1, margin: "0 0 6px" }}>
         📬 Resumo para você
       </p>
       <p style={{ fontSize: "0.8rem", color: c.textoSub, margin: "0 0 12px", lineHeight: 1.5 }}>
-        Receba o que seu filho fez: missões, acertos, tempo e a explicação dele com as próprias palavras.
+        Receba o que seu filho fez: missões, matérias, temas, acertos e onde ele precisa de atenção.
+        Você pode ligar mais de um ao mesmo tempo — por exemplo, o diário e o de sexta juntos.
       </p>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: 8 }}>
+      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         {FREQUENCIAS.map((f) => {
-          const ativo = f.id === freq;
+          const ativo = !!freqs?.[f.id];
           return (
             <button
               key={f.id}
-              onClick={() => escolher(f.id)}
-              disabled={freq === null}
+              onClick={() => alternar(f.id)}
+              disabled={freqs === null}
+              aria-pressed={ativo}
               style={{
-                padding: "10px 6px", borderRadius: 12, cursor: "pointer", fontWeight: 800, fontSize: "0.85rem",
-                fontFamily: "'Nunito', sans-serif", border: `2px solid ${ativo ? "#3B82F6" : c.borda}`,
-                background: ativo ? "#3B82F615" : "transparent", color: ativo ? "#3B82F6" : c.textoSub,
+                display: "flex", alignItems: "center", gap: 10, textAlign: "left",
+                padding: "10px 12px", borderRadius: 12, cursor: "pointer",
+                fontFamily: "'Nunito', sans-serif",
+                border: `2px solid ${ativo ? "#3B82F6" : c.borda}`,
+                background: ativo ? "#3B82F615" : "transparent",
               }}
             >
-              {f.label}
+              <span aria-hidden="true" style={{
+                flexShrink: 0, width: 44, height: 24, borderRadius: 999, position: "relative",
+                background: ativo ? "#3B82F6" : c.borda, transition: "background .15s",
+              }}>
+                <span style={{
+                  position: "absolute", top: 3, left: ativo ? 23 : 3, width: 18, height: 18,
+                  borderRadius: "50%", background: "#fff", transition: "left .15s",
+                }} />
+              </span>
+              <span>
+                <span style={{ display: "block", fontWeight: 800, fontSize: "0.88rem", color: ativo ? "#3B82F6" : c.texto }}>
+                  {f.label} {ativo ? "· ligado" : "· desligado"}
+                </span>
+                <span style={{ display: "block", fontSize: "0.76rem", color: c.textoSub, lineHeight: 1.45 }}>
+                  {f.desc}
+                </span>
+              </span>
             </button>
           );
         })}
       </div>
-      {atual && (
+      {freqs && (
         <p style={{ fontSize: "0.76rem", color: c.textoSub, margin: "10px 0 0", lineHeight: 1.5 }}>
-          {salvo ? "✅ Salvo. " : ""}{atual.desc}
+          {salvo ? "✅ Salvo. " : ""}
+          {ligadas.length
+            ? `Ligado agora: ${ligadas.map((f) => f.label.toLowerCase()).join(" + ")}.`
+            : "Todos desligados: nenhum resumo novo vai chegar."}
         </p>
       )}
       {erroSalvar && (
@@ -94,7 +119,7 @@ function dataCurta(v) {
 /** Visão: últimos resumos recebidos */
 export function CaixaResumos({ c, uid }) {
   const [itens, setItens] = useState(null);
-  const [freq, setFreq] = useState(null);
+  const [freqs, setFreqs] = useState(null);
   const [erro, setErro] = useState("");
   const [aberto, setAberto] = useState(0);
   const [recarregar, setRecarregar] = useState(0);
@@ -110,34 +135,33 @@ export function CaixaResumos({ c, uid }) {
       .then(([s, resp]) => {
         if (!vivo) return;
         setItens(s.docs.map((d) => ({ id: d.id, ...d.data() })));
-        setFreq(resp?.data()?.resumoFrequencia || FREQUENCIA_PADRAO);
+        setFreqs(normalizarFrequencias(resp?.data() || {}));
       })
       .catch(() => { if (vivo) { setItens([]); setErro("Não consegui carregar seus resumos agora."); } });
     return () => { vivo = false; };
   }, [uid, recarregar]);
 
-  const quandoChega = {
-    diario: "chega todo dia útil às 20h",
-    semanal: "chega toda sexta-feira às 20h, com a semana de segunda a sexta",
-    mensal: "chega no último dia do mês às 20h",
-  }[freq];
-  // Data concreta do próximo (ouvidoria 24/12: só "todo dia útil"
-  // não dizia quando). Mesma regra do servidor.
-  const proximo = proximoResumo(freq);
+  // Datas concretas dos próximos de cada frequência ligada (diário,
+  // semanal e mensal podem estar juntos). Mesma regra do servidor.
+  const proximos = freqs ? proximosResumos(freqs) : [];
+  const rotuloFreq = { diario: "diário", semanal: "semanal (sexta)", mensal: "mensal" };
+  const todosDesligados = freqs !== null && !algumaFrequenciaLigada(freqs);
 
   return (
     <div style={{ background: c.card, border: `1.5px solid ${c.borda}`, borderRadius: 16, padding: "14px 16px", boxSizing: "border-box" }}>
       <p style={{ margin: "0 0 6px", fontSize: "0.75rem", fontWeight: 800, color: c.textoSub, textTransform: "uppercase", letterSpacing: 1 }}>
         📬 Seus resumos
       </p>
-      {freq === "desligado" ? (
+      {todosDesligados ? (
         <p style={{ margin: "0 0 10px", fontSize: "0.82rem", color: c.textoSub, lineHeight: 1.55 }}>
-          Os resumos estão <strong style={{ color: c.texto }}>desligados</strong> para a sua conta, por isso não chega resumo novo.
-          Para voltar a receber, escolha Diário, Semanal ou Mensal em Config → “Resumo para você”.
+          Os resumos estão <strong style={{ color: c.texto }}>todos desligados</strong> para a sua conta, por isso não chega resumo novo.
+          Para voltar a receber, ligue o diário, o semanal ou o mensal em Config → “Resumo para você” — pode ligar mais de um.
         </p>
-      ) : quandoChega && (
+      ) : proximos.length > 0 && (
         <p style={{ margin: "0 0 10px", fontSize: "0.82rem", color: c.textoSub, lineHeight: 1.55 }}>
-          Seu resumo {quandoChega}{proximo ? <> — o próximo chega <strong style={{ color: c.texto }}>{proximo.label}</strong></> : ""}. Toque num resumo para ver o conteúdo dele.
+          Próximos resumos: {proximos.map((p, i) => (
+            <span key={p.freq}>{i > 0 ? " · " : ""}{rotuloFreq[p.freq]} <strong style={{ color: c.texto }}>{p.label}</strong></span>
+          ))}. Toque num resumo para ver o conteúdo dele.
         </p>
       )}
       {itens === null && !erro && (
@@ -154,7 +178,7 @@ export function CaixaResumos({ c, uid }) {
       )}
       {itens !== null && !erro && itens.length === 0 && (
         <p style={{ margin: 0, fontSize: "0.82rem", color: c.textoSub, lineHeight: 1.55 }}>
-          Nenhum resumo gerado ainda. O primeiro {quandoChega || "chega no horário escolhido em Config"} — mesmo que não haja missão feita, ele mostra isso.
+          Nenhum resumo gerado ainda. O primeiro chega no horário ligado em Config — mesmo que não haja missão feita, ele mostra isso.
         </p>
       )}
       {(itens || []).map((r, i) => {

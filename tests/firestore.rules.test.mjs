@@ -258,6 +258,10 @@ test("responsável: criação legítima e config dentro das faixas", async () =>
   await assertSucceeds(updateDoc(ref, { limiteMissoes: 7 }));
   await assertSucceeds(updateDoc(ref, { limiteMissoes: 3, autoMissoes: true, tempoEstudo: 60 }));
   await assertSucceeds(updateDoc(ref, { resumoFrequencia: "diario", serie: "8ano" }));
+  // Frequências independentes: diário + semanal juntos.
+  await assertSucceeds(updateDoc(ref, { resumoFrequencias: { diario: true, semanal: true, mensal: false } }));
+  await assertFails(updateDoc(ref, { resumoFrequencias: { diario: "sim" } }));
+  await assertFails(updateDoc(ref, { resumoFrequencias: { diario: true, anual: true } }));
 });
 test("responsável: limiteMissoes absurdo, plano premium, campo extra e delete negados", async () => {
   const ref = doc(paiEmail(), "responsaveis/pai1");

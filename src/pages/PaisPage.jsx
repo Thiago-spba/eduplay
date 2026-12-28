@@ -8034,7 +8034,7 @@ export default function PaisPage({ userPai, timer }) {
                 )}
               </div>
             </div>
-            {/* Resumo para os pais: diário, semanal, mensal ou desligado */}
+            {/* Resumo para os pais: diário, semanal e mensal independentes */}
             <ConfigResumo c={c} uid={userPai?.uid} />
             {/* Toggle missoes automaticas */}
             <div

@@ -96,6 +96,12 @@ service cloud.firestore {
           d.premioImagemUrl == null || texto(d.premioImagemUrl, 2048)) &&
         (!('resumoFrequencia' in campos) ||
           d.resumoFrequencia in ['diario', 'semanal', 'mensal', 'desligado']) &&
+        (!('resumoFrequencias' in campos) ||
+          (d.resumoFrequencias is map &&
+           d.resumoFrequencias.keys().hasOnly(['diario', 'semanal', 'mensal']) &&
+           (!('diario' in d.resumoFrequencias) || d.resumoFrequencias.diario is bool) &&
+           (!('semanal' in d.resumoFrequencias) || d.resumoFrequencias.semanal is bool) &&
+           (!('mensal' in d.resumoFrequencias) || d.resumoFrequencias.mensal is bool))) &&
         (!('uidMigradoDe' in campos) || textoEntre(d.uidMigradoDe, 1, 128)) &&
         (!('id' in campos) || textoEntre(d.id, 1, 128)) &&
         (!('ultimoResumoChave' in campos) || texto(d.ultimoResumoChave, 32)) &&
@@ -110,7 +116,7 @@ service cloud.firestore {
           'email', 'nomeResponsavel', 'photoURL', 'aceitouTermos', 'aceitouECA',
           'plano', 'status', 'emailMarketing', 'serie', 'tempoEstudo',
           'limiteMissoes', 'autoMissoes', 'premio', 'premioImagemUrl',
-          'resumoFrequencia', 'uidMigradoDe', 'migradoEm', 'id',
+          'resumoFrequencia', 'resumoFrequencias', 'uidMigradoDe', 'migradoEm', 'id',
           'ultimoResumoChave', 'ultimoResumoEm',
           'desativadoEm', 'reativadoEm', 'atualizadoEm'
         ]) && responsavelCamposValidos(d, d.keys());
@@ -130,7 +136,7 @@ service cloud.firestore {
         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'email', 'nomeResponsavel', 'photoURL', 'aceitouTermos', 'aceitouECA',
           'status', 'emailMarketing', 'serie', 'tempoEstudo', 'limiteMissoes',
-          'autoMissoes', 'premio', 'premioImagemUrl', 'resumoFrequencia',
+          'autoMissoes', 'premio', 'premioImagemUrl', 'resumoFrequencia', 'resumoFrequencias',
           'desativadoEm', 'reativadoEm', 'atualizadoEm'
         ]) &&
         responsavelCamposValidos(request.resource.data,
