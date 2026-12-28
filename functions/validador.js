@@ -21,7 +21,12 @@
 // devem ser diferentes. O app embaralha as opcoes ao exibir para a crianca.
 const normQuiz = (t) => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
 function validarQuiz(quiz) {
-  return Array.isArray(quiz) && quiz.length > 0 && quiz.every(q => {
+  if (!Array.isArray(quiz) || !quiz.length) return false
+  // Pergunta repetida no mesmo quiz (mesmo enunciado) não avalia habilidade
+  // nova e entrega a resposta da primeira na segunda.
+  const enunciados = quiz.map(q => normQuiz(q?.pergunta || ''))
+  if (new Set(enunciados).size !== enunciados.length) return false
+  return quiz.every(q => {
     if (!q || typeof q.pergunta !== 'string' || !q.pergunta.trim()) return false
     if (typeof q.explicacao !== 'string' || !q.explicacao.trim()) return false
     if (typeof q.respostaCorreta !== 'string' || !q.respostaCorreta.trim()) return false
@@ -278,6 +283,41 @@ function interpretarRevisao(texto) {
   }
 }
 
+// A mini-aula "como fazer" nao pode entregar a resposta: citar 2+ itens da
+// ordem (ou 2+ conceitos dos pares) revela a sequencia/ligacao.
+function comoFazerEntregaResposta(extra) {
+  if (!extra || typeof extra.comoFazer !== 'string') return false
+  const dica = normQuiz(extra.comoFazer)
+  const cita = (lista) => lista.filter(i => typeof i === 'string' && normQuiz(i).length >= 4 && dica.includes(normQuiz(i))).length
+  if (extra.tipo === 'ordem' && Array.isArray(extra.itens)) return cita(extra.itens) >= 2
+  if (extra.tipo === 'pares' && Array.isArray(extra.pares)) return cita(extra.pares.map(p => p?.conceito)) >= 2
+  return false
+}
+
+// Correcao de quiz so entra se o quiz INTEIRO continuar passando nas travas
+// de qualidade (definicao decorada, explicacao curta, gabarito entregue pelo
+// tamanho) e sem repetir enunciado de outra pergunta da missao. Sem isto a
+// revisora podia "corrigir" uma pergunta criando outra fraca/repetida, que
+// nao passava por nenhuma trava depois (a missao paga nao e revalidada).
+function correcaoQuizAceitavel(missao, parte, indice, correcao) {
+  const at = missao?.atividades || {}
+  const lista = at[parte]
+  if (!Array.isArray(lista)) return false
+  const novaLista = lista.map((q, i) => (i === indice ? correcao : q))
+  if (!validarQuiz(novaLista)) return false
+  if (problemaQualidadeQuiz(novaLista)) return false
+  const entregaPeloTamanho = novaLista.filter(q => {
+    const certa = String(q.opcoes[0]).trim().length
+    const maiorErrada = Math.max(...q.opcoes.slice(1).map(o => String(o).trim().length))
+    return certa >= 25 && certa > maiorErrada * 1.4
+  }).length
+  if (entregaPeloTamanho >= 2) return false
+  const outraParte = parte === 'quiz' ? at.quizReserva : at.quiz
+  if (Array.isArray(outraParte)
+    && outraParte.some(q => normQuiz(q?.pergunta || '') === normQuiz(correcao.pergunta))) return false
+  return true
+}
+
 // Aplica as correcoes da revisora. Retorna { aplicadas, pendentes }:
 // pendentes sao motivos de quiz/quizReserva que continuam na missao e
 // precisam de revisao humana. Extra reprovado sem correcao valida e
@@ -290,7 +330,13 @@ function aplicarCorrecoes(missao, problemas) {
     if (p.parte === 'extra') {
       const c = p.correcao
       if (c && at.extra && c.tipo === at.extra.tipo && !problemaDoExtra(c)) {
-        at.extra = { ...at.extra, ...c }
+        // A correcao substitui o conteudo; do extra antigo so fica a
+        // instrucao curta. O comoFazer antigo NAO e herdado: ele foi escrito
+        // para os itens antigos e pode entregar a resposta dos novos.
+        const novo = { ...c }
+        if (!novo.instrucao && at.extra.instrucao) novo.instrucao = at.extra.instrucao
+        if (comoFazerEntregaResposta(novo)) delete novo.comoFazer
+        at.extra = novo
         aplicadas++
       } else if (at.extra) {
         delete at.extra
@@ -304,7 +350,7 @@ function aplicarCorrecoes(missao, problemas) {
       pendentes.push(`${p.parte}: ${p.motivo}`)
       continue
     }
-    if (p.correcao && validarQuiz([p.correcao])) {
+    if (p.correcao && correcaoQuizAceitavel(missao, p.parte, i, p.correcao)) {
       lista[i] = p.correcao
       aplicadas++
     } else {
@@ -350,5 +396,6 @@ module.exports = {
   normQuiz, validarQuiz, valorCanonico, problemaDoExtra, problemaQualidadeQuiz,
   inconsistenciaAritmetica, explicacaoAdmiteSemErro,
   montarPromptRevisao, interpretarRevisao, aplicarCorrecoes, revisarMissaoIA,
+  comoFazerEntregaResposta,
   MODELO_REVISAO,
 }
