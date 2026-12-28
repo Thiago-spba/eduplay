@@ -13,7 +13,7 @@ getCrianca, getResponsavel,
   statusDiaSP,
   xpBonusDaSemana, registrarPremioVisto} from "../services/db";
 import ModalPremiacao from '../components/ModalPremiacao';
-import { metaPremioAtingida } from "../utils/premiacao";
+import { metaPremioAtingida, progressoPremio } from "../utils/premiacao";
 import FimDeSemana from '../components/FimDeSemana';
 import DiagnosticoCrianca from '../components/DiagnosticoCrianca';
 import DesafioRelampago, { escolherDesafio } from '../components/DesafioRelampago';
@@ -137,7 +137,7 @@ export default function HomePage({ playerName }) {
         try {
           // Premio agora e lido direto do doc da crianca (espelhado pelo painel do pai)
           const criancaFB = await getCrianca(codigoAcesso);
-          if (criancaFB) setPerfilCrianca({ fotoUrl: criancaFB.fotoUrl, avatar: criancaFB.avatar, autoMissoes: criancaFB.autoMissoes, autoPausadaPorInatividade: criancaFB.autoPausadaPorInatividade, missoesPausadas: criancaFB.missoesPausadas, diagnosticoStatus: criancaFB.diagnostico?.status || null });
+          if (criancaFB) setPerfilCrianca({ fotoUrl: criancaFB.fotoUrl, avatar: criancaFB.avatar, autoMissoes: criancaFB.autoMissoes, autoPausadaPorInatividade: criancaFB.autoPausadaPorInatividade, missoesPausadas: criancaFB.missoesPausadas, diagnosticoStatus: criancaFB.diagnostico?.status || null, feriasContinuarMissoes: criancaFB.feriasContinuarMissoes === true });
           if (criancaFB && typeof criancaFB.premio === "string" && criancaFB.premio.length > 0) {
             const [freqBruta, ...resto] = criancaFB.premio.split("|");
             setPremioConfig({
@@ -530,6 +530,7 @@ export default function HomePage({ playerName }) {
           <DiagnosticoCrianca
             c={c}
             codigoAcesso={codigoAcesso}
+            continuarNasFerias={perfilCrianca?.feriasContinuarMissoes === true}
             onConcluir={() => setPerfilCrianca((p) => ({ ...p, diagnosticoStatus: "concluido" }))}
           />
         )}
@@ -861,6 +862,43 @@ export default function HomePage({ playerName }) {
             )}
         </>)}
 
+
+        {/* Prêmio combinado: a criança vê o prêmio e o quanto falta */}
+        {premioConfig && (() => {
+          const prog = progressoPremio(premioConfig.freq, hojeSPData, Object.values(missoes).flat());
+          const rotulo = premioConfig.freq === "Quinzenal" ? "desta quinzena"
+            : premioConfig.freq === "Mensal" ? "deste mês"
+            : premioConfig.freq === "Bimestral" ? "deste bimestre" : "desta semana";
+          return (
+            <div style={{ background: c.card, border: "2px solid #FFD70088", borderRadius: 16, padding: "14px 16px", marginTop: 16, display: "flex", gap: 12, alignItems: "center", boxSizing: "border-box" }}>
+              {premioConfig.imagemUrl ? (
+                <img src={premioConfig.imagemUrl} alt="Prêmio combinado" style={{ width: 56, height: 56, borderRadius: 12, objectFit: "cover", flexShrink: 0 }} onError={(ev) => { ev.target.style.display = "none"; }} />
+              ) : (
+                <span style={{ fontSize: "1.8rem", flexShrink: 0 }} aria-hidden="true">🎁</span>
+              )}
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <p style={{ margin: 0, fontSize: "0.72rem", fontWeight: 900, letterSpacing: 1, textTransform: "uppercase", color: c.textoSub }}>
+                  Prêmio combinado {rotulo}
+                </p>
+                <p style={{ margin: "2px 0 4px", fontSize: "0.95rem", fontWeight: 800, color: c.texto, lineHeight: 1.35 }}>
+                  {premioConfig.texto}
+                </p>
+                <p style={{ margin: 0, fontSize: "0.8rem", fontWeight: 700, color: c.textoSub, lineHeight: 1.45 }}>
+                  {prog.total === 0
+                    ? "Complete todas as missões do período para conquistar."
+                    : prog.faltam === 0
+                      ? `Você completou as ${prog.total} missões do período! 🎉`
+                      : `${prog.feitas} de ${prog.total} missões feitas — faltam ${prog.faltam} para conquistar.`}
+                </p>
+                {prog.total > 0 && (
+                  <div style={{ height: 8, borderRadius: 999, background: c.borda, marginTop: 8, overflow: "hidden" }} role="progressbar" aria-valuenow={prog.feitas} aria-valuemin={0} aria-valuemax={prog.total} aria-label="Progresso do prêmio">
+                    <div style={{ height: "100%", width: `${Math.round((prog.feitas / prog.total) * 100)}%`, background: "#FFB830", borderRadius: 999 }} />
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Palco da Premiação */}
         <ModalPremiacao 

@@ -65,9 +65,18 @@ const periodoFeriasISO = (iso) =>
   FERIAS_ESCOLARES.find(p => iso >= p.inicio && iso <= p.fim) || null
 const ehFeriasEscolaresISO = (iso) => !!periodoFeriasISO(iso)
 
-const ehDiaLetivoISO = (iso) => {
+// Férias opcionais (28/12/2026): padrão é o calendário (sem missões
+// nas férias); o responsável pode ligar "continuar missões nas férias"
+// por criança (criancas.feriasContinuarMissoes). Fim de semana e
+// feriado continuam descanso mesmo com a opção ligada. Espelho de
+// src/utils/datas.js — mudou aqui, muda lá.
+const continuarNasFerias = (crianca) => crianca?.feriasContinuarMissoes === true
+const feriasValemISO = (iso, opcoes = {}) =>
+  ehFeriasEscolaresISO(iso) && opcoes.continuarNasFerias !== true
+
+const ehDiaLetivoISO = (iso, opcoes = {}) => {
   const dia = diaSemanaISO(iso)
-  return dia >= 1 && dia <= 5 && !ehFeriadoNacionalISO(iso) && !ehFeriasEscolaresISO(iso)
+  return dia >= 1 && dia <= 5 && !ehFeriadoNacionalISO(iso) && !feriasValemISO(iso, opcoes)
 }
 
 // Partes da data/hora no fuso de São Paulo.
@@ -87,12 +96,12 @@ const NOMES_DIA = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', '
 // 18h, sábado, domingo, feriado nacional o dia todo e antes das 6h do
 // dia em que volta (segunda ou dia seguinte a feriado). A volta é
 // sempre às 6h de um dia letivo.
-function estadoDescanso(agora = new Date()) {
+function estadoDescanso(agora = new Date(), opcoes = {}) {
   const { iso, hora } = partesSP(agora)
   const dia = diaSemanaISO(iso)
   const feriado = ehFeriadoNacionalISO(iso)
   let motivo = null
-  if (ehFeriasEscolaresISO(iso)) motivo = 'ferias'
+  if (feriasValemISO(iso, opcoes)) motivo = 'ferias'
   else if (feriado && dia >= 1 && dia <= 5) motivo = 'feriado'
   else if (dia === 0 || dia === 6) motivo = 'fim-de-semana'
   else if (dia === 5 && hora >= 18) motivo = 'sexta-noite'
@@ -102,9 +111,9 @@ function estadoDescanso(agora = new Date()) {
   // Volta: hoje às 6h se hoje é letivo e ainda não são 6h; senão, o
   // próximo dia letivo às 6h.
   let voltaISO = iso
-  if (!(ehDiaLetivoISO(iso) && hora < 6)) {
+  if (!(ehDiaLetivoISO(iso, opcoes) && hora < 6)) {
     voltaISO = somarDiasISO(iso, 1)
-    while (!ehDiaLetivoISO(voltaISO)) voltaISO = somarDiasISO(voltaISO, 1)
+    while (!ehDiaLetivoISO(voltaISO, opcoes)) voltaISO = somarDiasISO(voltaISO, 1)
   }
   const voltaLabel = voltaISO === iso
     ? 'hoje às 6h'
@@ -184,6 +193,6 @@ module.exports = {
   partesSP, estadoDescanso, ehSextaSP, ehSegundaSP, hojeISO_SP,
   segundaDaSemanaISO, proximaSegundaISO, somarDiasISO, diaSemanaISO,
   BIMESTRES_VALIDOS, bimestreAutomaticoISO, bimestreEfetivo,
-  FERIAS_ESCOLARES, periodoFeriasISO, ehFeriasEscolaresISO,
+  FERIAS_ESCOLARES, periodoFeriasISO, ehFeriasEscolaresISO, continuarNasFerias, feriasValemISO,
   anoLetivoISO, anoLetivoAtual, serieEfetiva,
 }

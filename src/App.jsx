@@ -215,6 +215,12 @@ export default function App() {
   const [planoExpirado, setPlanoExpirado] = useState(null);
   const codigoPlanoRef = useRef(null);
   const [paisUser, setPaisUser] = useState(null);
+  // Férias opcionais: o responsável pode ligar "continuar missões nas
+  // férias" (criancas.feriasContinuarMissoes). Cache local evita piscar
+  // a tela "Boas férias!" antes da leitura; a leitura corrige o cache.
+  const [continuarNasFerias, setContinuarNasFerias] = useState(
+    () => localStorage.getItem("eduplay_ferias_continuar") === "1",
+  );
   const [authChecked, setAuthChecked] = useState(false);
 
   const { pathname } = location;
@@ -243,6 +249,9 @@ export default function App() {
         .then(({ getCrianca }) => getCrianca(codigo))
         .then((crianca) => {
           if (cancelado || !crianca) return;
+          const continuar = crianca.feriasContinuarMissoes === true;
+          setContinuarNasFerias(continuar);
+          localStorage.setItem("eduplay_ferias_continuar", continuar ? "1" : "0");
           timer.aplicarConfig({
             ativo: crianca.bloqueioTempoAtivo === true,
             limiteMin: crianca.tempoEstudoMin || 0,
@@ -285,7 +294,7 @@ export default function App() {
   // Na landing, uma dica barata (IndexedDB, sem baixar o Firebase) evita o
   // download para visitante deslogado; se a dica for inconclusiva, carrega
   // em idle para não prender a landing nem perder o redirecionamento.
-  const descanso = estadoDescanso();
+  const descanso = estadoDescanso(new Date(), { continuarNasFerias });
   const rotaExigeAuth = isRotaLogin || isRotaPais || isRotaAdmin ||
     (!!playerName && descanso.bloqueado && !isRotaDemo && !isRotaAgente);
   const podeRedirecionarResponsavel =
@@ -512,7 +521,7 @@ export default function App() {
   // O portão de plano já foi aplicado acima para todas as rotas.
   // Descanso: sexta 18h até segunda 6h e feriado nacional a criança
   // não entra (painel do responsável, demo e admin não são travados).
-  if (descanso.bloqueado && !ehAdminLogado) return <DescansoCrianca navigate={navigate} />;
+  if (descanso.bloqueado && !ehAdminLogado) return <DescansoCrianca navigate={navigate} descanso={descanso} />;
   return (
     <Suspense fallback={PageLoader}>
       <Routes>

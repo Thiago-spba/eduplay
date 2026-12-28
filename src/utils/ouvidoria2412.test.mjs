@@ -65,5 +65,5 @@ test("próximo resumo com data concreta por frequência", () => {
   assert.equal(proximoResumo("mensal", new Date("2026-12-31T23:30:00Z")).iso, "2027-01-31");
   const caixa = ler("components/ResumoPais.jsx");
   assert.ok(caixa.includes("Próximos resumos:"));
-  assert.ok(caixa.includes("proximosResumos(freqs)"));
+  assert.ok(caixa.includes("proximosResumos(freqs, new Date(), { continuarNasFerias })"));
 });

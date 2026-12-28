@@ -349,6 +349,7 @@ export default function AgentePage() {
   const [tentativaVerificar, setTentativaVerificar] = useState(0);
   const [nomeFilho, setNomeFilho] = useState("");
   const [pausaMotivo, setPausaMotivo] = useState("descanso");
+  const [continuarNasFerias, setContinuarNasFerias] = useState(null);
   const [materiaAtual, setMateriaAtual] = useState(null);
   const [diasRestantes, setDiasRestantes] = useState(5);
   const [deferredPrompt, setDeferredPrompt] = useState(null);
@@ -386,6 +387,8 @@ export default function AgentePage() {
         // Reaproveita a sessão do responsável se houver (não derruba).
         await garantirSessaoCrianca();
         const crianca = await getCrianca(codigo);
+        setContinuarNasFerias(crianca?.feriasContinuarMissoes === true);
+        if (crianca) localStorage.setItem("eduplay_ferias_continuar", crianca.feriasContinuarMissoes === true ? "1" : "0");
         if (!crianca) {
           setEtapa("invalido");
           return;
@@ -453,8 +456,12 @@ export default function AgentePage() {
 
   // Descanso (sexta 18h–segunda 6h e feriado): criança não entra pelo
   // link; admin logado neste aparelho não é travado.
-  if (estadoDescanso().bloqueado && auth.currentUser?.email !== "thiago.rpba@gmail.com")
-    return <DescansoCrianca navigate={navigate} />;
+  const descansoAgente = estadoDescanso(new Date(), { continuarNasFerias: continuarNasFerias === true });
+  // Nas férias, só trava depois de saber a escolha do responsável —
+  // quem ligou "continuar missões nas férias" entra direto.
+  const aguardandoPreferenciaFerias = descansoAgente.motivo === "ferias" && continuarNasFerias === null && etapa === "verificando";
+  if (descansoAgente.bloqueado && !aguardandoPreferenciaFerias && auth.currentUser?.email !== "thiago.rpba@gmail.com")
+    return <DescansoCrianca navigate={navigate} descanso={descansoAgente} />;
 
   if (etapa === "verificando")
     return (

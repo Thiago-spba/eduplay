@@ -16,7 +16,7 @@ const { validarEmailDemo, estruturaVerificacaoEmailFutura } = require('./emailDe
 const { chaveTrialEmail, decidirRegistroTrial, chaveTrialAparelho, decidirRegistrosTrial } = require('./trialEmail')
 const { ehAdminToken, montarItemFila, itemParaTela } = require('./revisao')
 const { exigirAppCheck } = require('./appcheck')
-const { estadoDescanso, ehFeriadoNacionalISO, ehSextaSP, hojeISO_SP, segundaDaSemanaISO, proximaSegundaISO, bimestreEfetivo, ehFeriasEscolaresISO, serieEfetiva, anoLetivoAtual } = require('./calendario')
+const { estadoDescanso, ehFeriadoNacionalISO, ehSextaSP, hojeISO_SP, segundaDaSemanaISO, proximaSegundaISO, bimestreEfetivo, ehFeriasEscolaresISO, continuarNasFerias, serieEfetiva, anoLetivoAtual } = require('./calendario')
 const { escolherPontoFraco, temaRevisao, relatorioDiagnostico } = require('./pontosFracos')
 const { periodosDosResumos, periodoAnteriorDe, montarResumo, normalizarFrequencias } = require('./resumo')
 const { decidirPush, montarMensagemPush, montarMensagemRepeticao, ajustarForaDoSono, montarApresentacaoPush, tokenMorto, HORARIOS_PUSH, ADIAR_PUSH_HORAS, validarPedidoAdiar } = require('./push')
@@ -344,9 +344,9 @@ const NOMES = {
 // servidor barra gerar missão/IA da criança nesse período, não só a
 // tela. Demo não passa por aqui; admin não é travado; painel do pai
 // (orientação, mensagem motivacional) continua funcionando.
-function exigirForaDoDescanso(request) {
+function exigirForaDoDescanso(request, crianca = null) {
   if (ehAdminToken(request?.auth?.token)) return
-  if (estadoDescanso().bloqueado) {
+  if (estadoDescanso(new Date(), { continuarNasFerias: continuarNasFerias(crianca) }).bloqueado) {
     throw new HttpsError('failed-precondition', 'DESCANSO_FIM_DE_SEMANA')
   }
 }
@@ -914,13 +914,13 @@ async function exigirDemoConsumida(uid) {
 // ou pelo responsável dono. Exige também a liberação de acesso vigente
 // quando quem chama não é o dono — o código sozinho não basta sem ela.
 async function exigirCriancaComPlano(request, codigoAcesso) {
-  exigirForaDoDescanso(request)
   if (!codigoAcesso || typeof codigoAcesso !== 'string' || codigoAcesso.includes('/') || codigoAcesso.trim() === '') {
     throw new HttpsError('invalid-argument', 'Código de acesso obrigatório.')
   }
   const snap = await db.collection('criancas').doc(codigoAcesso.trim()).get()
   if (!snap.exists) throw new HttpsError('not-found', 'Perfil não encontrado.')
   const dados = snap.data()
+  exigirForaDoDescanso(request, dados)
   const ehDono = dados.parentId === request.auth.uid
   const liberacao = dados.acessoLiberado?.expiraEm
   const liberacaoVigente = liberacao && (liberacao.toDate ? liberacao.toDate() : new Date(liberacao)) > new Date()
@@ -1105,7 +1105,6 @@ exports.gerarMissao = onCall(
         throw err
       }
     } else {
-      exigirForaDoDescanso(request)
       // Rate limit de seguranca — teto generoso, acima do maximo que a
       // configuracao do responsavel permite (7/dia), so pra barrar abuso.
       // Por uid E por criança (hash do código): trocar de login não zera.
@@ -1113,6 +1112,7 @@ exports.gerarMissao = onCall(
       // Fora da demo gratuita, só gera missão pra quem tem um filho com
       // trial ativo ou assinatura em dia — ver planoValido() acima.
       const criancaMissao = await exigirAcessoValido(uidMissao, codigoAcesso, emailVerificadoDoToken(request))
+      exigirForaDoDescanso(request, criancaMissao)
       // Revisão de sexta (manual): o servidor escolhe o ponto fraco da
       // semana — o cliente não decide disciplina/tema da revisão.
       if (tipo === 'revisao-sexta') {
@@ -1741,7 +1741,8 @@ async function processarResumos(agora = new Date()) {
         : crianca.data().criadoEm?.toDate ? crianca.data().criadoEm.toDate()
         : crianca.data().trialInicio?.toDate ? crianca.data().trialInicio.toDate() : null
       const desde = cadastro ? fmtDataSPServ(cadastro) : null
-      const periodos = periodosDosResumos(frequencias, agora, { ehFeriado: (iso) => ehFeriadoNacionalISO(iso) || ehFeriasEscolaresISO(iso), desdeISO: desde })
+      const continuarFeriasResumo = continuarNasFerias(crianca.data())
+      const periodos = periodosDosResumos(frequencias, agora, { ehFeriado: (iso) => ehFeriadoNacionalISO(iso) || (ehFeriasEscolaresISO(iso) && !continuarFeriasResumo), desdeISO: desde })
       if (!periodos.length) continue
       const nome = (crianca.data().nome || 'Seu filho').split(' ')[0]
 
@@ -1852,17 +1853,17 @@ async function processarPushPais(agora = new Date()) {
         ? resp.pushTokens.filter(t => typeof t === 'string' && t.length >= 20)
         : []
       if (!tokens.length) continue
+      const criancaSnap = await db.collection('criancas').where('parentId', '==', respDoc.id).limit(1).get()
+      if (criancaSnap.empty) continue
+      const crianca = criancaSnap.docs[0]
       const decisao = decidirPush({
-        ferias: ehFeriasEscolaresISO(hojeISO),
+        ferias: ehFeriasEscolaresISO(hojeISO) && !continuarNasFerias(crianca.data()),
         diaSemana,
         frequencias: normalizarFrequencias(resp),
         ultimoPushChave: resp.ultimoPushChave,
         hojeISO,
       })
       if (!decisao) continue
-      const criancaSnap = await db.collection('criancas').where('parentId', '==', respDoc.id).limit(1).get()
-      if (criancaSnap.empty) continue
-      const crianca = criancaSnap.docs[0]
       const nome = (crianca.data().nome || 'Seu filho').split(' ')[0]
       // Só concluídas desta semana, sem teto: número exato, nunca
       // missão gerada contada como feita, nunca subcontagem por limite.
@@ -2571,9 +2572,12 @@ async function processarLoteAutoMissoes() {
     const diaSemana = _agora.getDay() // 1-5 = seg-sex
 
     if (diaSemana === 0 || diaSemana === 6) return
-    // Feriado nacional e férias escolares: criança descansa, nenhuma
-    // missão automática nova.
-    if (ehFeriadoNacionalISO(hoje) || ehFeriasEscolaresISO(hoje)) return
+    // Feriado nacional: criança descansa, nenhuma missão automática.
+    // Férias escolares: padrão é descansar, mas o responsável pode
+    // ligar "continuar missões nas férias" por criança — a decisão
+    // é por filho, mais abaixo.
+    if (ehFeriadoNacionalISO(hoje)) return
+    const hojeEhFerias = ehFeriasEscolaresISO(hoje)
 
     // Qual vaga de 20min é esta execucao (0 = 01h00, 1 = 01h20, ... 17 = 06h40)
     const vagaAtual = (_agora.getHours() - 1) * 3 + Math.floor(_agora.getMinutes() / 20)
@@ -2623,6 +2627,7 @@ async function processarLoteAutoMissoes() {
           const autoDesteFilho = criancaData.autoMissoes !== undefined
             ? criancaData.autoMissoes === true : resp.autoMissoes === true
           if (!autoDesteFilho) continue
+          if (hojeEhFerias && !continuarNasFerias(criancaData)) continue
           const limiteDia = criancaData.limiteMissoes || resp.limiteMissoes || 3
           // Série de cada filho (irmãos podem estar em séries diferentes);
           // resp.serie é o legado de quando era um filho só.

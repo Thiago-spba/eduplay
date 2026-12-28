@@ -35,10 +35,11 @@ test("escolha manual de serie/bimestre vale e e gravada na crianca", () => {
 
 test("ferias: sem geracao automatica, sem push, atraso nao conta ferias", () => {
   const index = ler("../../functions/index.js");
-  assert.match(index, /ehFeriadoNacionalISO\(hoje\) \|\| ehFeriasEscolaresISO\(hoje\)/);
-  assert.match(index, /ferias: ehFeriasEscolaresISO\(hojeISO\)/);
+  // Férias opcionais: geração automática e push decidem por criança.
+  assert.match(index, /hojeEhFerias && !continuarNasFerias\(criancaData\)/);
+  assert.match(index, /ferias: ehFeriasEscolaresISO\(hojeISO\) && !continuarNasFerias/);
   assert.match(index, /bimestreEfetivo\(criancaData\.bimestreManual\)/);
   const pais = ler("../pages/PaisPage.jsx");
-  assert.match(pais, /if \(ehDiaLetivoISO\(cursor\)\) n\+\+/);
+  assert.match(pais, /ehDiaLetivoISO\(cursor, \{ continuarNasFerias \}\)/);
   assert.match(pais, /Férias escolares/);
 });

@@ -150,7 +150,7 @@ export function dataDoResumo(r) {
 }
 
 /** Visão: últimos resumos recebidos */
-export function CaixaResumos({ c, uid }) {
+export function CaixaResumos({ c, uid, continuarNasFerias = false }) {
   const [itens, setItens] = useState(null);
   const [freqs, setFreqs] = useState(null);
   const [erro, setErro] = useState("");
@@ -176,7 +176,7 @@ export function CaixaResumos({ c, uid }) {
 
   // Datas concretas dos próximos de cada frequência ligada (diário,
   // semanal e mensal podem estar juntos). Mesma regra do servidor.
-  const proximos = freqs ? proximosResumos(freqs) : [];
+  const proximos = freqs ? proximosResumos(freqs, new Date(), { continuarNasFerias }) : [];
   const rotuloFreq = { diario: "diário", semanal: "semanal (sexta)", mensal: "mensal" };
   const todosDesligados = freqs !== null && !algumaFrequenciaLigada(freqs);
 

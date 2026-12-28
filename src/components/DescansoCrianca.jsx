@@ -5,10 +5,10 @@ import { estadoDescanso } from "../utils/datas";
 // e feriado nacional o EduPlay pausa — descanso também faz parte do
 // aprendizado. Volta às 6h do próximo dia letivo. O painel do
 // responsável e a demonstração não passam por aqui.
-export default function DescansoCrianca({ navigate }) {
+export default function DescansoCrianca({ navigate, descanso: descansoProp }) {
   const { tema } = useTema();
   const e = tema === "escuro";
-  const descanso = estadoDescanso();
+  const descanso = descansoProp || estadoDescanso();
   const c = e
     ? { bg: "#0D141C", card: "#1A2633", texto: "#E2E8F0", textoSub: "#9FB8C6", borda: "#2D3D50" }
     : { bg: "#F0F7FF", card: "#FFFFFF", texto: "#1A2B3C", textoSub: "#4F6B7A", borda: "#D7E5F0" };
