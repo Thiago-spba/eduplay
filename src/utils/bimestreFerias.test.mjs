@@ -21,9 +21,6 @@ test("escolha manual de serie/bimestre vale e e gravada na crianca", () => {
   const pais = ler("../pages/PaisPage.jsx");
   assert.match(pais, /\{ serie: s\.id, serieAno: anoLetivoAtual\(\) \}/);
   assert.match(pais, /serie: serieEfetiva\(crianca\)/);
-  assert.match(pais, /AjusteFonteInline/);
-  const fonte = ler("../components/ControleFonte.jsx");
-  assert.match(fonte, /export function AjusteFonteInline/);
   assert.match(pais, /\{ bimestreManual: b\.id \}/);
   assert.match(pais, /\{ bimestreManual: null \}/);
   assert.match(pais, /bimestre: bimestreEfetivo\(crianca\.bimestreManual\)/);

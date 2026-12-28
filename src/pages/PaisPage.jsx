@@ -12,7 +12,6 @@ import GabaritoDiagnostico from "../components/GabaritoDiagnostico";
 import { functions } from "../services/firebaseFunctions";
 import { pinValido } from "../utils/pinParental";
 import { ehDiaLetivoISO, ehFeriasEscolaresISO, fmtDataSP, serieEfetiva, anoLetivoAtual } from "../utils/datas";
-import { AjusteFonteInline } from "../components/ControleFonte";
 import { precoFamilia, precoTexto, rotuloFilhos, rotuloAdicionarFilhos, tabelaPrecosTexto, textoPorDia } from "../utils/precos";
 import { comprimirFoto, validarArquivoFoto, mensagemErroFoto } from "../utils/fotoUpload";
 import { textoChaveEntrada, textoPlano } from "../utils/textoAcesso";
@@ -1777,7 +1776,12 @@ function OrientacaoTab({ c, e, filho, getMissoesConcluidas, totalConcluidas }) {
     rolarParaBaixo();
     try {
       const fn = httpsCallable(functions, "orientacaoFamiliar");
-      const res = await fn({ messages: novas });
+      // Dados reais agregados da criança (os mesmos do card de
+      // histórico): a orientação se apoia neles, sem inventar número.
+      const contexto = historico && historico.total > 0
+        ? { total: historico.total, mediaGeral: historico.mediaGeral, forte: historico.forte, reforcar: historico.reforcar }
+        : undefined;
+      const res = await fn({ messages: novas, contexto });
       setMensagens([
         ...novas,
         { role: "assistant", content: res.data.resposta },
@@ -1894,7 +1898,7 @@ function OrientacaoTab({ c, e, filho, getMissoesConcluidas, totalConcluidas }) {
           }}
         >
           Este espaço oferece orientações gerais de apoio educacional.{" "}
-          <strong>Não realiza diagnósticos</strong> e não substitui a avaliação
+          <strong>Não realiza diagnósticos</strong> e não substitui a consulta
           de um profissional de saúde, psicólogo ou professor. Em caso de
           dúvidas sérias, converse com a escola ou um especialista.
         </p>
@@ -2604,15 +2608,17 @@ function OrientacaoTab({ c, e, filho, getMissoesConcluidas, totalConcluidas }) {
 
       <p
         style={{
-          fontSize: "0.7rem",
+          fontSize: "0.78rem",
+          fontWeight: 700,
           color: c.textoSub,
           textAlign: "center",
           margin: "0 0 8px",
           lineHeight: 1.5,
         }}
       >
-        ⚠️ Este assistente não realiza diagnósticos. Para situações delicadas,
-        procure um profissional ou converse com o professor da sua criança.
+        ⚠️ Este assistente não realiza diagnósticos e não substitui a
+        consulta de um profissional. Para situações delicadas, converse com
+        a escola ou procure um profissional de saúde.
       </p>
     </div>
   );
@@ -7926,15 +7932,6 @@ export default function PaisPage({ userPai, timer }) {
                 ⚠️ {msgConfig}
               </p>
             )}
-            <div style={{ background: c.card, border: `1.5px solid ${c.borda}`, borderRadius: 16, padding: "16px 18px" }}>
-              <p style={{ fontSize: "0.8rem", fontWeight: 700, color: c.textoSub, margin: "0 0 6px", textTransform: "uppercase", letterSpacing: 1 }}>
-                🔤 Tamanho da letra
-              </p>
-              <p style={{ fontSize: "0.78rem", color: c.textoSub, margin: "0 0 12px", lineHeight: 1.5 }}>
-                Aumente ou diminua a letra do EduPlay neste aparelho. Vale para o painel e para a tela do aluno.
-              </p>
-              <AjusteFonteInline />
-            </div>
             <div
               style={{
                 background: c.card,

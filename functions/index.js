@@ -23,7 +23,7 @@ const { decidirPush, montarMensagemPush, montarMensagemRepeticao, ajustarForaDoS
 const { montarGabarito } = require('./diagnostico')
 const {
   MAX_TOKENS_MENSAGEM_PAIS, MAX_TOKENS_ORIENTACAO_PAIS,
-  montarPromptMensagemPais, SYSTEM_ORIENTACAO_PAIS,
+  montarPromptMensagemPais, SYSTEM_ORIENTACAO_PAIS, montarContextoOrientacao,
 } = require('./mensagemPais')
 
 const ANTHROPIC_KEY = defineSecret('ANTHROPIC_API_KEY')
@@ -2538,7 +2538,7 @@ exports.orientacaoFamiliar = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets
     const msg = await client.messages.create({
       model: 'claude-haiku-4-5-20251001',
       max_tokens: MAX_TOKENS_ORIENTACAO_PAIS,
-      system: SYSTEM_ORIENTACAO_PAIS,
+      system: SYSTEM_ORIENTACAO_PAIS + montarContextoOrientacao(request.data?.contexto),
       messages: messagesSanitizadas,
     })
 

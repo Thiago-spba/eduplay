@@ -2,7 +2,7 @@ const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const {
   MAX_TOKENS_MENSAGEM_PAIS, MAX_TOKENS_ORIENTACAO_PAIS,
-  montarPromptMensagemPais, SYSTEM_ORIENTACAO_PAIS,
+  montarPromptMensagemPais, SYSTEM_ORIENTACAO_PAIS, montarContextoOrientacao,
 } = require('./mensagemPais')
 
 test('prompt da mensagem aos pais é curto e leva só os dados calculados', () => {
@@ -28,9 +28,40 @@ test('sem atividade ainda, prompt não inventa desempenho', () => {
 
 test('saídas limitadas: mensagem e orientação curtas', () => {
   assert.ok(MAX_TOKENS_MENSAGEM_PAIS <= 240)
-  assert.ok(MAX_TOKENS_ORIENTACAO_PAIS <= 450)
+  assert.ok(MAX_TOKENS_ORIENTACAO_PAIS <= 320)
   // Antes: 887 caracteres pedindo 3 a 6 parágrafos.
-  assert.ok(SYSTEM_ORIENTACAO_PAIS.length < 400, `system com ${SYSTEM_ORIENTACAO_PAIS.length} caracteres`)
+  assert.ok(SYSTEM_ORIENTACAO_PAIS.length < 700, `system com ${SYSTEM_ORIENTACAO_PAIS.length} caracteres`)
   assert.match(SYSTEM_ORIENTACAO_PAIS, /1 parágrafo curto \+ 1 dica/)
+  assert.match(SYSTEM_ORIENTACAO_PAIS, /no máximo 120 palavras/)
   assert.doesNotMatch(SYSTEM_ORIENTACAO_PAIS, /3 e 6|3 a 6/)
+})
+
+test('orientação: sem diagnóstico nem rótulo, aviso de profissional claro', () => {
+  assert.match(SYSTEM_ORIENTACAO_PAIS, /Nunca diagnostique nem rotule/)
+  assert.match(SYSTEM_ORIENTACAO_PAIS, /personalidade/)
+  assert.match(SYSTEM_ORIENTACAO_PAIS, /comportamentos observáveis/)
+  assert.match(SYSTEM_ORIENTACAO_PAIS, /não substitui a consulta de um profissional/)
+  assert.match(SYSTEM_ORIENTACAO_PAIS, /sem inventar/)
+  assert.match(SYSTEM_ORIENTACAO_PAIS, /incentivando o estudo sem culpa/)
+})
+
+test('contexto da orientação: só dado real saneado, sem inventar', () => {
+  assert.equal(montarContextoOrientacao(undefined), '')
+  assert.equal(montarContextoOrientacao({ total: 0 }), '')
+  const ctx = montarContextoOrientacao({
+    total: 146, mediaGeral: 81,
+    forte: { disc: 'Ciências', media: 90 },
+    reforcar: { disc: 'Português', media: 65 },
+  })
+  assert.match(ctx, /146 missões concluídas/)
+  assert.match(ctx, /média geral de 81%/)
+  assert.match(ctx, /ponto forte: Ciências \(90%\)/)
+  assert.match(ctx, /para reforçar: Português \(65%\)/)
+  // Número fora da faixa é cortado, texto estranho não entra cru.
+  const estranho = montarContextoOrientacao({
+    total: 999999999, mediaGeral: 500,
+    forte: { disc: '<script>' + 'x'.repeat(100), media: -5 },
+  })
+  assert.doesNotMatch(estranho, /<script>/)
+  assert.match(estranho, /média geral de 100%/)
 })
