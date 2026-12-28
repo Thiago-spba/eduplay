@@ -56,7 +56,7 @@ export default defineConfig({
             urlPattern: ({ request }) => request.mode === 'navigate',
             handler: 'NetworkFirst',
             options: {
-              cacheName: 'paginas',
+              cacheName: 'paginas-v2',
               networkTimeoutSeconds: 3,
               cacheableResponse: { statuses: [200] },
             },

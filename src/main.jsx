@@ -7,6 +7,24 @@ import ErrorBoundary from "./components/ErrorBoundary";
 import ControleFonte from "./components/ControleFonte";
 import "./index.css";
 
+// Atualização do app: procura versão nova ao abrir e ao voltar para
+// a aba, para ninguém ficar preso numa tela antiga em cache (o login
+// velho apareceu num piscar depois da publicação de 28/12/2026).
+// Com autoUpdate + skipWaiting, achando versão nova o app recarrega
+// sozinho já atualizado.
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.ready
+    .then((registro) => {
+      const conferir = () => registro.update().catch(() => {});
+      conferir();
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") conferir();
+      });
+      setInterval(conferir, 60 * 60 * 1000);
+    })
+    .catch(() => {});
+}
+
 ReactDOM.createRoot(document.getElementById("root")).render(
   <React.StrictMode>
     <ErrorBoundary>
