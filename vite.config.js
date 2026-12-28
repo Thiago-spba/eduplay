@@ -2,6 +2,16 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 
+// Cada publicacao gera enderecos novos para TODOS os chunks (a versao
+// do build entra no nome do arquivo). Motivo:
+// aparelho que guardou HTML no lugar de um .js no estoque HTTP do
+// navegador (Cache-Control imutavel de 1 ano, envenenamento de
+// 28/12/2026) nao tem como ser limpo por resgate nem por SW novo —
+// o estoque HTTP nao e alcancavel por codigo da pagina. Endereco novo
+// nao casa com a copia envenenada e vem da rede. Custo: chunks sao
+// baixados de novo a cada publicacao, mesmo sem mudanca de codigo.
+const versaoBuild = process.env.GITHUB_SHA || String(Date.now())
+
 export default defineConfig({
   plugins: [
     react(),
@@ -165,6 +175,9 @@ export default defineConfig({
     chunkSizeWarningLimit: 600,
     rollupOptions: {
       output: {
+        entryFileNames: `assets/[name]-[hash]-${versaoBuild.slice(0, 8)}.js`,
+        chunkFileNames: `assets/[name]-[hash]-${versaoBuild.slice(0, 8)}.js`,
+        assetFileNames: `assets/[name]-[hash]-${versaoBuild.slice(0, 8)}[extname]`,
         manualChunks(id) {
           if (id.includes('node_modules/firebase/app') || id.includes('node_modules/@firebase/app')) {
             return 'firebase-app';

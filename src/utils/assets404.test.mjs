@@ -69,3 +69,17 @@ test("SW so guarda asset com tipo real e abandona estoque envenenado", () => {
   assert.match(vite, /cacheName: 'paginas-v4'/);
   assert.match(vite, /fetchOptions: \{ cache: 'reload' \}/);
 });
+
+// Mesmo envenenamento, camada que nenhum resgate alcanca: o estoque
+// HTTP do navegador guarda a copia errada com Cache-Control imutavel
+// de 1 ano e codigo da pagina nao consegue apaga-lo. A saida e cada
+// publicacao gerar enderecos novos para todos os chunks (versao do
+// build no nome do arquivo): endereco novo nao casa com a copia
+// envenenada e vem da rede. Sem isso, aparelho envenenado so se cura
+// com "Limpar e redefinir" manual no Chrome.
+test("cada build gera endereco novo para todos os chunks", () => {
+  assert.match(vite, /const versaoBuild = process\.env\.GITHUB_SHA/);
+  assert.match(vite, /entryFileNames: `assets\/\[name\]-\[hash\]-\$\{versaoBuild\.slice\(0, 8\)\}\.js`/);
+  assert.match(vite, /chunkFileNames: `assets\/\[name\]-\[hash\]-\$\{versaoBuild\.slice\(0, 8\)\}\.js`/);
+  assert.match(vite, /assetFileNames: `assets\/\[name\]-\[hash\]-\$\{versaoBuild\.slice\(0, 8\)\}\[extname\]`/);
+});
