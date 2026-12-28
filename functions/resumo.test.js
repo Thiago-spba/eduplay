@@ -94,7 +94,7 @@ test('montarResumo rico fica curto: no máximo 5 linhas, sem perder o essencial'
   assert.ok(linhas.length <= 5, `resumo com ${linhas.length} linhas`)
   const texto = linhas.join('\n')
   assert.match(texto, /10 missões concluídas/) // desempenho
-  assert.match(texto, /média 73%/)
+  assert.match(texto, /média das sessões avaliadas 73%/)
   assert.match(texto, /Atenção: 2 missões muito rápidas/) // onde precisa de atenção
   assert.match(texto, /Para conversar:/) // próximo passo
 })
@@ -177,7 +177,7 @@ test('semanal com temas, acertos, atenção e comparação — máximo 5 linhas'
   assert.ok(linhas.length <= 5, `resumo com ${linhas.length} linhas`)
   assert.match(texto, /3 missões concluídas nesta semana/)
   assert.match(texto, /Matemática \(Frações equivalentes\): 2/)
-  assert.match(texto, /acertos no quiz: 14 de 20/)
+  assert.match(texto, /acertos em 3 sessões avaliadas: 14 de 20/)
   assert.match(texto, /Foi bem em História \(90%\)/)
   assert.match(texto, /Precisa de atenção em Matemática \(45%/)
   assert.match(texto, /Comparando com semana passada: 3 missões \(antes: 1\)/)
@@ -204,7 +204,7 @@ test('veracidade: media nunca arredonda para cima', () => {
     progresso: {}, nomesDisciplina: { matematica: 'Matemática' },
   })
   const tudo = linhas.join(' ')
-  assert.match(tudo, /média 69%/)
+  assert.match(tudo, /média das sessões avaliadas 69%/)
   assert.doesNotMatch(tudo, /70%|Foi bem/)
   assert.match(tudo, /~1 min/)
 })

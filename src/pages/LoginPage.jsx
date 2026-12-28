@@ -196,7 +196,8 @@ export default function LoginPage() {
     setCarregando(true);
     try {
       await loginComGoogle();
-      navigate("/pais");
+      const destino = new URLSearchParams(window.location.search).get("destino");
+      navigate(destino && destino.startsWith("/pais") ? destino : "/pais");
     } catch {
       setErro("Não foi possível entrar com o Google. Tente de novo; se a janela do Google não abrir, permita janelas pop-up neste site.");
     } finally {

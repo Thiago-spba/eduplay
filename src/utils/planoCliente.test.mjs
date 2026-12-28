@@ -102,3 +102,9 @@ test("cartão agendado durante o Pix: Pix manda e agendamento é sinalizado", ()
   assert.equal(virada.ativo, true);
   assert.equal(virada.tipo, "cartao");
 });
+
+test("agendada com ponte paga libera; cobrança recusada vencida não", () => {
+  const agora = new Date("2026-12-28T12:00:00Z");
+  assert.equal(planoAtivoCliente({ assinaturaStatus: "agendada", primeiraCobrancaCartaoEm: "2027-01-10T12:00:00Z", acessoAte: "2027-01-10T12:00:00Z" }, agora).ativo, true);
+  assert.equal(planoAtivoCliente({ assinaturaAtiva: true, assinaturaStatus: "ativa", plano: "assinatura", cartaoCobrancaStatus: "recusada", cartaoPeriodoPagoAte: "2026-12-27T12:00:00Z" }, agora).ativo, false);
+});

@@ -3,6 +3,7 @@
 // nenhum número é estimado ou inventado para vender assinatura.
 
 import { calcularNivel } from "./trilha.js";
+import { totalDiasAtivos } from "./metricas.js";
 
 export const DISCIPLINAS_RESUMO = [
   { id: "matematica", label: "Matemática", icone: "📐" },
@@ -72,12 +73,10 @@ export function resumirAprendizado({
   // Mesma conta exibida nas conquistas: 10 XP por missão + bônus salvo.
   const xp = missoesFeitas * 10 + xpBonus;
 
-  const diasAtivos = Array.isArray(progresso?.diasAtivos)
-    ? progresso.diasAtivos.filter(
-        (dia) => typeof dia === "string" && /^\d{4}-\d{2}-\d{2}$/.test(dia),
-      )
-    : [];
-  const diasEstudados = new Set(diasAtivos).size;
+  const diasEstudados = totalDiasAtivos({
+    progresso,
+    missoes: disciplinas.flatMap((d) => d.missoes),
+  });
 
   const percentuais = Array.isArray(progresso?.historicoPercentuais)
     ? progresso.historicoPercentuais

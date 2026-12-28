@@ -139,6 +139,24 @@ function periodoAnteriorDe(periodo) {
   return { tipo: 'mensal', inicio, fim: fimRef.toISOString().slice(0, 10) }
 }
 
+function deduparPorId(lista) {
+  const vistos = new Set()
+  return (lista || []).filter(item => {
+    if (!item || typeof item !== 'object') return false
+    const titulo = item.titulo || item.tituloMissao
+    const quando = item.dia || item.criadoEm
+    // Sem id, só dedupa registro realmente idêntico e identificado;
+    // duas missões da mesma matéria no mesmo dia são duas missões.
+    const chave = item.id ? `id:${item.id}`
+      : titulo && quando
+        ? [item.disciplina, titulo, quando, item.acertos, item.total, item.percentual].join('|')
+        : null
+    if (!chave) return true
+    if (vistos.has(chave)) return false
+    vistos.add(chave)
+    return true
+  })
+}
 const mediaDe = (sessoes) => {
   const validas = (sessoes || []).filter(s => typeof s.percentual === 'number' && Number.isFinite(s.percentual))
   return validas.length ? Math.floor(validas.reduce((a, s) => a + s.percentual, 0) / validas.length) : null
@@ -156,7 +174,9 @@ const temaDaMissao = (m) => {
 // calculados no servidor — sem IA, custo de prompt zero. Só afirma o que
 // está nos dados: sem missão, diz que não houve atividade; sem sessão,
 // não inventa média nem acerto; comparação só com dado do período anterior.
-function montarResumo({ nome, periodo, missoes = [], sessoes = [], progresso, nomesDisciplina = {}, anterior = null }) {
+function montarResumo({ nome, periodo, missoes: missoesBrutas = [], sessoes: sessoesBrutas = [], progresso, nomesDisciplina = {}, anterior = null }) {
+  const missoes = deduparPorId(missoesBrutas)
+  const sessoes = deduparPorId(sessoesBrutas)
   const linhas = []
   const n = missoes.length
   const quando = periodo.tipo === 'diario' ? 'hoje' : periodo.tipo === 'semanal' ? 'nesta semana' : 'neste mês'
@@ -168,14 +188,36 @@ function montarResumo({ nome, periodo, missoes = [], sessoes = [], progresso, no
   }
   const tempos = sessoes.filter(s => typeof s.tempoSegundos === 'number')
   const min = tempos.length ? Math.floor(tempos.reduce((a, s) => a + s.tempoSegundos, 0) / 60) : null
-  const seq = progresso?.diasSeguidos || 0
+  // Sequência derivada dos dias reais quando disponíveis; contador
+  // antigo só como fallback (pode estar velho).
+  const diasReais = [...new Set([
+    ...(Array.isArray(progresso?.diasAtivos) ? progresso.diasAtivos : []),
+    ...missoes.map(m => m.dia).filter(Boolean),
+  ])].sort()
+  const seq = diasReais.length
+    ? (() => {
+        let n = 1
+        for (let i = diasReais.length - 1; i > 0; i--) {
+          let cursor = somarDias(diasReais[i - 1], 1)
+          let perdeuLetivo = false
+          while (cursor < diasReais[i]) {
+            const ds = diaSemana(cursor)
+            if (ds >= 1 && ds <= 5) { perdeuLetivo = true; break }
+            cursor = somarDias(cursor, 1)
+          }
+          if (perdeuLetivo) break
+          n++
+        }
+        return n
+      })()
+    : (progresso?.diasSeguidos || 0)
   const cabeca = [`✅ ${n} ${n === 1 ? 'missão concluída' : 'missões concluídas'} ${quando}`]
   if (periodo.tipo !== 'diario') {
     const dias = new Set(missoes.map(m => m.dia).filter(Boolean)).size
     if (dias) cabeca.push(`${dias} ${dias === 1 ? 'dia' : 'dias'} de estudo`)
   }
   if (min !== null) cabeca.push(`~${min} min`)
-  if (seq >= 2) cabeca.push(`🔥 ${seq} dias seguidos`)
+  if (seq >= 2) cabeca.push(`🔥 ${seq} dias seguidos de estudo`)
   linhas.push(cabeca.join(' · ') + '.')
 
   // Matérias e temas reais + acertos reais (quiz) e média das missões.
@@ -196,10 +238,10 @@ function montarResumo({ nome, periodo, missoes = [], sessoes = [], progresso, no
     const acertos = Math.min(comAcertos.reduce((a, s) => a + Math.max(0, Number(s.acertos)), 0),
       comAcertos.reduce((a, s) => a + Number(s.total), 0))
     const total = comAcertos.reduce((a, s) => a + Number(s.total), 0)
-    desempenho.push(`🎯 acertos no quiz: ${acertos} de ${total}`)
+    desempenho.push(`🎯 acertos em ${comAcertos.length} ${comAcertos.length === 1 ? 'sessão avaliada' : 'sessões avaliadas'}: ${acertos} de ${total}`)
   }
   const media = mediaDe(sessoes)
-  if (media !== null) desempenho.push(`média ${media}%`)
+  if (media !== null) desempenho.push(`média das sessões avaliadas ${media}%`)
   const comPrimeira = sessoes.filter(s => typeof s.notaPrimeiraTentativa === 'number')
   if (comPrimeira.length) {
     const deCara = comPrimeira.filter(s => s.tentativas === 1).length
@@ -245,7 +287,7 @@ function montarResumo({ nome, periodo, missoes = [], sessoes = [], progresso, no
       linhas.push(`📈 Comparando: ${rotulo} não houve missão concluída; ${quando} foram ${n}.`)
     } else {
       const partes = [`${n} ${n === 1 ? 'missão' : 'missões'} (antes: ${nAntes})`]
-      if (media !== null && mediaAntes !== null) partes.push(`média ${media}% (antes: ${mediaAntes}%)`)
+      if (media !== null && mediaAntes !== null) partes.push(`média das sessões ${media}% (antes: ${mediaAntes}%)`)
       linhas.push(`📈 Comparando com ${rotulo}: ${partes.join(' · ')}.`)
     }
   }

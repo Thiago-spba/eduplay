@@ -7,6 +7,7 @@ const crypto = require('crypto')
 const { planoValido, cartaoAtivo, cartaoAgendado, cartaoCanceladoComAcesso, pixValido, expiracaoPix, diasUteisTrial } = require('./plano')
 const {
   validarAssinaturaWebhookMP, decidirPagamento, decidirPreapproval,
+  decidirCobrancaCartao, chaveEventoMP, camposPlanoFamilia,
   refMascarada, hashCodigo, precoFamilia, primeiraCobrancaCartao,
 } = require('./pagamentos')
 const { normQuiz, validarQuiz, problemaDoExtra, problemaQualidadeQuiz, revisarMissaoIA } = require('./validador')
@@ -2231,7 +2232,71 @@ async function exigirCriancaDoResponsavel(request, codigoAcesso) {
 // do servidor (vínculo do webhook) + campo pendente no responsável.
 // Não altera nenhum campo de plano — plano ativo continua valendo até
 // o webhook confirmar o pagamento novo.
-async function registrarCheckoutPendente({ tipo, id, codigoAcesso, parentId, validadeDias, periodo = 'mensal', valorEsperado = null, qtdFilhos = 1, primeiraCobrancaEm = null }) {
+function validarPeriodoCheckout(periodo) {
+  if (!['mensal', 'anual'].includes(periodo)) {
+    throw new HttpsError('invalid-argument', 'Período inválido. Escolha mensal ou anual.')
+  }
+  return periodo
+}
+function emailCheckout(request, emailResponsavel) {
+  const doToken = request.auth?.token?.email
+  const email = String(doToken || emailResponsavel || '').trim().toLowerCase()
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new HttpsError('invalid-argument', 'Informe um e-mail válido para o pagamento.')
+  }
+  return email
+}
+function nomeCheckout(request, nomeResponsavel) {
+  const nome = String(request.auth?.token?.name || nomeResponsavel || 'Responsável')
+    .replace(/[<>]/g, '').trim().slice(0, 80)
+  return nome || 'Responsável'
+}
+// Referência opaca: o código da criança é credencial e não vai mais
+// para o Mercado Pago como external_reference.
+async function criarReferenciaCheckout({ codigoAcesso, parentId, tipo }) {
+  const referencia = `eduplay_${crypto.randomBytes(18).toString('hex')}`
+  await db.collection('referenciasCheckout').doc(referencia).set({
+    codigoAcesso, parentId, tipo,
+    criadoEm: admin.firestore.FieldValue.serverTimestamp(),
+  })
+  return referencia
+}
+async function registrarCheckoutComRetry(args) {
+  let ultimoErro = null
+  for (let tentativa = 0; tentativa < 3; tentativa++) {
+    try { await registrarCheckoutPendente(args); return } catch (err) {
+      ultimoErro = err
+      await new Promise(resolve => setTimeout(resolve, 250 * (tentativa + 1)))
+    }
+  }
+  throw ultimoErro
+}
+// Checkout de cartão pendente antigo é risco de cobrança duplicada:
+// antes de Pix/novo cartão, cancela no MP. Se não der para cancelar,
+// bloqueia com explicação em vez de fingir que está agendado.
+async function cancelarCheckoutCartaoPendente(parentId) {
+  const respSnap = await db.collection('responsaveis').doc(parentId).get()
+  const pendenteId = respSnap.exists ? respSnap.data().mpPreapprovalPendenteId : null
+  if (!pendenteId) return
+  const resp = await fetch(`https://api.mercadopago.com/preapproval/${encodeURIComponent(pendenteId)}`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${MP_ACCESS_TOKEN.value()}`,
+    },
+    body: JSON.stringify({ status: 'cancelled' }),
+  })
+  if (!resp.ok && resp.status !== 404) {
+    throw new HttpsError('failed-precondition',
+      'Existe um checkout de cartão anterior ainda aberto e não consegui cancelá-lo no Mercado Pago. Tente de novo em instantes para não correr risco de cobrança duplicada.')
+  }
+  await db.collection('responsaveis').doc(parentId).set({
+    mpPreapprovalPendenteId: null,
+    atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+  }, { merge: true })
+}
+
+async function registrarCheckoutPendente({ tipo, id, codigoAcesso, parentId, validadeDias, periodo = 'mensal', valorEsperado = null, qtdFilhos = 1, primeiraCobrancaEm = null, referencia = null }) {
   const agora = new Date()
   const batch = db.batch()
   batch.set(db.collection('checkoutPendentes').doc(`${tipo}_${id}`), {
@@ -2239,6 +2304,7 @@ async function registrarCheckoutPendente({ tipo, id, codigoAcesso, parentId, val
     // Hash, não o código: o vínculo confere o external_reference sem
     // espalhar a credencial da criança por mais uma coleção.
     codigoHash: hashCodigo(codigoAcesso),
+    referencia,
     periodo,
     // Valor do checkout da família: o webhook confere o pagamento
     // contra este valor, não contra qualquer valor de tabela.
@@ -2295,8 +2361,10 @@ async function estadoPagamentoFamilia(parentId, agora = new Date()) {
 exports.criarAssinatura = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [MP_ACCESS_TOKEN], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
-    const { codigoAcesso, emailResponsavel, nomeResponsavel, periodo } = request.data || {}
+    const { codigoAcesso, emailResponsavel, nomeResponsavel, periodo: periodoBruto } = request.data || {}
+    const periodo = validarPeriodoCheckout(periodoBruto)
     const anual = periodo === 'anual'
+    const emailFinal = emailCheckout(request, emailResponsavel)
 
     await exigirCriancaDoResponsavel(request, codigoAcesso)
     const agoraCheckout = new Date()
@@ -2314,6 +2382,10 @@ exports.criarAssinatura = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [
     const primeiraCobrancaEm = familia.primeiraCobrancaEm
     await consumirRateLimit('criarAssinatura', request.auth.uid, 5)
     await consumirRateLimit('criarCheckout', request.auth.uid, 6)
+    await cancelarCheckoutCartaoPendente(request.auth.uid)
+    const referencia = await criarReferenciaCheckout({
+      codigoAcesso: codigoAcesso.trim(), parentId: request.auth.uid, tipo: 'preapproval',
+    })
 
     try {
       const response = await fetch('https://api.mercadopago.com/preapproval', {
@@ -2332,9 +2404,9 @@ exports.criarAssinatura = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [
             ...(primeiraCobrancaEm
               ? { start_date: primeiraCobrancaEm.toISOString() } : {}),
           },
-          back_url: 'https://eduplay.olloapp.com.br/pais',
-          payer_email: emailResponsavel || '',
-          external_reference: codigoAcesso.trim(),
+          back_url: 'https://eduplay.olloapp.com.br/pais?secao=assinar&checkout=cartao',
+          payer_email: emailFinal,
+          external_reference: referencia,
           status: 'pending',
         }),
       })
@@ -2351,10 +2423,10 @@ exports.criarAssinatura = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [
       // Pendente fora da criança; plano ativo (Pix/cartão/trial) intacto
       // até o webhook confirmar. Link de checkout pode ser usado dias
       // depois: vínculo válido por 30 dias.
-      await registrarCheckoutPendente({
+      await registrarCheckoutComRetry({
         tipo: 'preapproval', id: data.id, codigoAcesso: codigoAcesso.trim(),
-        parentId: request.auth.uid, validadeDias: 30, periodo: anual ? 'anual' : 'mensal',
-        valorEsperado: valor, qtdFilhos, primeiraCobrancaEm,
+        parentId: request.auth.uid, validadeDias: 30, periodo,
+        valorEsperado: valor, qtdFilhos, primeiraCobrancaEm, referencia,
       })
 
       return {
@@ -2378,8 +2450,11 @@ exports.criarAssinatura = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [
 exports.criarPagamentoPix = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [MP_ACCESS_TOKEN], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
-    const { codigoAcesso, emailResponsavel, nomeResponsavel, periodo } = request.data || {}
+    const { codigoAcesso, emailResponsavel, nomeResponsavel, periodo: periodoBruto } = request.data || {}
+    const periodo = validarPeriodoCheckout(periodoBruto)
     const anual = periodo === 'anual'
+    const emailFinal = emailCheckout(request, emailResponsavel)
+    const nomeFinal = nomeCheckout(request, nomeResponsavel)
 
     await exigirCriancaDoResponsavel(request, codigoAcesso)
     const familiaPix = await estadoPagamentoFamilia(request.auth.uid)
@@ -2393,6 +2468,13 @@ exports.criarPagamentoPix = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets:
     const valor = precoFamilia(qtdFilhos, anual ? 'anual' : 'mensal')
     await consumirRateLimit('criarPagamentoPix', request.auth.uid, 5)
     await consumirRateLimit('criarCheckout', request.auth.uid, 6)
+    await cancelarCheckoutCartaoPendente(request.auth.uid)
+    const referencia = await criarReferenciaCheckout({
+      codigoAcesso: codigoAcesso.trim(), parentId: request.auth.uid, tipo: 'pix',
+    })
+    // 31 min: margem acima do mínimo de 30 min da documentação, para
+    // latência não fazer o MP recusar a expiração.
+    const expiraEmPix = new Date(Date.now() + 31 * 60 * 1000)
 
     try {
       const response = await fetch('https://api.mercadopago.com/v1/payments', {
@@ -2409,11 +2491,11 @@ exports.criarPagamentoPix = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets:
           description: `EduPlay — Família ${anual ? 'Anual (365 dias)' : 'Mensal (30 dias)'} (${qtdFilhos} ${qtdFilhos === 1 ? 'filho' : 'filhos'})`,
           payment_method_id: 'pix',
           payer: {
-            email: emailResponsavel || 'pagador@eduplay.com.br',
-            first_name: nomeResponsavel || 'Responsavel',
+            email: emailFinal,
+            first_name: nomeFinal,
           },
-          external_reference: codigoAcesso.trim(),
-          date_of_expiration: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+          external_reference: referencia,
+          date_of_expiration: expiraEmPix.toISOString(),
         }),
       })
 
@@ -2426,10 +2508,10 @@ exports.criarPagamentoPix = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets:
 
       // Pendente fora da criança (QR vale 30 min; vínculo por 7 dias
       // cobre atraso de webhook). Plano ativo intacto até confirmar.
-      await registrarCheckoutPendente({
+      await registrarCheckoutComRetry({
         tipo: 'pix', id: data.id, codigoAcesso: codigoAcesso.trim(),
-        parentId: request.auth.uid, validadeDias: 7, periodo: anual ? 'anual' : 'mensal',
-        valorEsperado: valor, qtdFilhos,
+        parentId: request.auth.uid, validadeDias: 7, periodo,
+        valorEsperado: valor, qtdFilhos, referencia,
       })
 
       return {
@@ -2437,7 +2519,9 @@ exports.criarPagamentoPix = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets:
         pixId: data.id,
         qrCode: data.point_of_interaction.transaction_data.qr_code,
         qrCodeBase64: data.point_of_interaction.transaction_data.qr_code_base64,
-        expiracao: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+        expiracao: expiraEmPix.toISOString(),
+        expiraEm: expiraEmPix.toISOString(),
+        periodo,
         valor, qtdFilhos,
       }
     } catch (err) {
@@ -2464,36 +2548,50 @@ function idsConhecidos(dadosCrianca, dadosResponsavel) {
 const idIgual = (a, b) => a != null && b != null && String(a) === String(b)
 
 /**
- * Aplica um evento já buscado na API do MP, numa única transação:
- * lê criança + responsável + checkout pendente + registro de
- * idempotência, decide (pagamentos.js) e grava plano + IDs atuais
- * (no responsável) + pagamentosProcessados juntos — ou nada.
+ * Aplica um evento já buscado na API do MP, numa única transação.
+ * Referência nova é opaca (referenciasCheckout, só servidor); legado
+ * com código da criança continua aceito para pagamentos antigos.
  */
 async function aplicarEventoMP({ tipo, recurso }) {
-  const codigo = typeof recurso.external_reference === 'string'
+  const referencia = typeof recurso.external_reference === 'string'
     ? recurso.external_reference.trim() : ''
+  let codigo = referencia
+  let parentIdReferencia = null
+  if (referencia.startsWith('eduplay_')) {
+    const refSnap = await db.collection('referenciasCheckout').doc(referencia).get()
+    if (!refSnap.exists) return 'sem_vinculo_referencia'
+    codigo = refSnap.data().codigoAcesso || ''
+    parentIdReferencia = refSnap.data().parentId || null
+  }
+  // Cobrança recorrente pode vir sem external_reference: localiza pela
+  // assinatura atual gravada no responsável.
+  if (!codigo && tipo === 'cobranca' && recurso.preapproval_id) {
+    const respQuery = await db.collection('responsaveis')
+      .where('mpPreapprovalAtualId', '==', recurso.preapproval_id).limit(1).get()
+    if (!respQuery.empty) {
+      parentIdReferencia = respQuery.docs[0].id
+      const criancas = await db.collection('criancas')
+        .where('parentId', '==', parentIdReferencia)
+        .where('status', '==', 'ativo').limit(1).get()
+      if (!criancas.empty) codigo = criancas.docs[0].id
+    }
+  }
   if (!codigo || codigo.includes('/')) return 'sem_codigo'
 
   const criancaRef = db.collection('criancas').doc(codigo)
   const pendenteRef = db.collection('checkoutPendentes').doc(`${tipo}_${recurso.id}`)
   const processadoRef = db.collection('pagamentosProcessados').doc(`${tipo}_${recurso.id}`)
-
-  // parentId para localizar o responsável (revalidado dentro da transação)
   const criancaSnap0 = await criancaRef.get()
   if (!criancaSnap0.exists) return 'crianca_inexistente'
   const parentId = criancaSnap0.data().parentId
+  if (parentIdReferencia && parentIdReferencia !== parentId) return 'responsavel_mudou'
   const respRef = parentId ? db.collection('responsaveis').doc(parentId) : null
-
-  // Plano família: o plano é espelhado em TODOS os filhos do
-  // responsável (planoValido continua lendo o documento de cada um).
   const irmaosQuery = parentId
     ? db.collection('criancas').where('parentId', '==', parentId)
     : null
   return db.runTransaction(async (tx) => {
     const [criancaSnap, pendenteSnap, processadoSnap, respSnap, irmaosSnap] = await Promise.all([
-      tx.get(criancaRef),
-      tx.get(pendenteRef),
-      tx.get(processadoRef),
+      tx.get(criancaRef), tx.get(pendenteRef), tx.get(processadoRef),
       respRef ? tx.get(respRef) : Promise.resolve(null),
       irmaosQuery ? tx.get(irmaosQuery) : Promise.resolve(null),
     ])
@@ -2503,23 +2601,18 @@ async function aplicarEventoMP({ tipo, recurso }) {
     const dadosResp = respSnap?.exists ? respSnap.data() : {}
     const ids = idsConhecidos(dadosCrianca, dadosResp)
     const agora = new Date()
-
-    // Vínculo: checkout pendente nosso (não expirado, mesmo código) OU
-    // ID atual/pendente já gravado para esta família.
     const pendente = pendenteSnap.exists ? pendenteSnap.data() : null
     const pendenteValido = !!pendente &&
       pendente.codigoHash === hashCodigo(codigo) &&
       (!pendente.expiraEm || pendente.expiraEm.toDate() > agora)
     const vinculado = pendenteValido || (tipo === 'pix'
       ? idIgual(recurso.id, ids.pixAtual) || idIgual(recurso.id, ids.pixPendente)
-      : idIgual(recurso.id, ids.preapprovalAtual) || idIgual(recurso.id, ids.preapprovalPendente))
-
+      : tipo === 'preapproval'
+        ? idIgual(recurso.id, ids.preapprovalAtual) || idIgual(recurso.id, ids.preapprovalPendente)
+        : idIgual(recurso.preapproval_id, ids.preapprovalAtual) ||
+          idIgual(recurso.preapproval_id, ids.preapprovalPendente))
     const statusProcessado = processadoSnap.exists
       ? processadoSnap.data().ultimoStatus : null
-
-    // Valor esperado do checkout da família (só quando o vínculo é o
-    // checkout pendente; renovação de cartão não tem pendente e vale
-    // pela tabela de preços).
     const valorEsperado = pendenteValido && pendente.valorEsperado != null
       ? pendente.valorEsperado : null
     const primeiraCobrancaEsperada = pendenteValido
@@ -2527,27 +2620,50 @@ async function aplicarEventoMP({ tipo, recurso }) {
           ? pendente.primeiraCobrancaEm.toDate()
           : pendente.primeiraCobrancaEm || null)
       : null
+    const historicoPix = Array.isArray(dadosResp.pixHistorico)
+      ? dadosResp.pixHistorico.map(e => ({
+          ...e,
+          base: e.base?.toDate ? e.base.toDate() : e.base,
+          expiraDepois: e.expiraDepois?.toDate ? e.expiraDepois.toDate() : e.expiraDepois,
+        }))
+      : []
     const decidirPara = (dados) => tipo === 'pix'
       ? decidirPagamento({
           pagamento: recurso, dadosCrianca: dados, idAtualPix: ids.pixAtual,
-          vinculado, statusProcessado, valorEsperado, agora,
+          vinculado, statusProcessado, valorEsperado, historicoPix, agora,
         })
-      : decidirPreapproval({
-          assinatura: recurso, dadosCrianca: dados,
-          idAtualPreapproval: ids.preapprovalAtual,
-          vinculado, statusProcessado, valorEsperado,
-          primeiraCobrancaEsperada, agora,
-        })
+      : tipo === 'preapproval'
+        ? decidirPreapproval({
+            assinatura: recurso, dadosCrianca: dados,
+            idAtualPreapproval: ids.preapprovalAtual,
+            vinculado, statusProcessado, valorEsperado,
+            primeiraCobrancaEsperada, agora,
+          })
+        : decidirCobrancaCartao({
+            cobranca: recurso, dadosCrianca: dados, vinculado,
+            statusProcessado, agora,
+          })
     const decisao = decidirPara(dadosCrianca)
-
     if (decisao.acao === 'ignorar' && decisao.motivo === 'ja_processado') {
       return decisao.motivo
     }
-
-    // Registro de idempotência (sem o código da criança, só hash).
+    // Sem vínculo/valor divergente NÃO vira registro terminal: webhook
+    // pode ter chegado antes do checkout pendente gravar. Erro
+    // repetível faz o MP reenviar; depois do vínculo, aplica.
+    if (decisao.acao === 'ignorar' &&
+        ['sem_vinculo', 'valor_moeda_divergente'].includes(decisao.motivo)) {
+      const erro = new Error(`evento_sem_vinculo_ainda:${decisao.motivo}`)
+      erro.repetivel = true
+      throw erro
+    }
+    const recursoChave = tipo === 'cobranca'
+      ? { status: recurso.payment?.status || recurso.status,
+          status_detail: recurso.payment?.status_detail || recurso.status_detail,
+          transaction_amount_refunded: recurso.payment?.transaction_amount_refunded }
+      : recurso
     tx.set(processadoRef, {
       tipo,
-      ultimoStatus: recurso.status || null,
+      ultimoStatus: chaveEventoMP(recursoChave),
       codigoHash: hashCodigo(codigo),
       resultado: decisao.acao,
       motivo: decisao.motivo,
@@ -2555,17 +2671,15 @@ async function aplicarEventoMP({ tipo, recurso }) {
     }, { merge: true })
 
     if (decisao.camposCrianca) {
-      // Um pagamento libera a família toda, mas a decisão é refeita
-      // para CADA filho: empilhamento do Pix e cartão agendado usam
-      // o vencimento real de cada documento, sem copiar a data de
-      // um irmão por cima da do outro.
-      const docs = irmaosSnap && !irmaosSnap.empty
-        ? irmaosSnap.docs : [criancaSnap]
+      const docs = (irmaosSnap && !irmaosSnap.empty ? irmaosSnap.docs : [criancaSnap])
+        .filter(d => d.data().status !== 'inativo')
       for (const docIrmao of docs) {
         const decisaoIrmao = docIrmao.id === criancaSnap.id
           ? decisao : decidirPara(docIrmao.data())
-        const camposBrutos = decisaoIrmao.camposCrianca || decisao.camposCrianca
-        const campos = { ...camposBrutos }
+        // Sem fallback para campos do irmão principal: decisão sem
+        // campos para este filho não escreve nada nele.
+        if (!decisaoIrmao.camposCrianca) continue
+        const campos = { ...decisaoIrmao.camposCrianca }
         for (const k of Object.keys(campos)) {
           if (campos[k] instanceof Date) campos[k] = admin.firestore.Timestamp.fromDate(campos[k])
         }
@@ -2574,20 +2688,29 @@ async function aplicarEventoMP({ tipo, recurso }) {
       }
     }
 
-    // ID atual mora no doc do responsável, nunca no da criança.
-    if (respRef && (decisao.idAtualPix !== undefined || decisao.idAtualPreapproval !== undefined)) {
+    if (respRef && (decisao.idAtualPix !== undefined ||
+        decisao.idAtualPreapproval !== undefined || decisao.historicoPix)) {
       const camposResp = { atualizadoEm: admin.firestore.FieldValue.serverTimestamp() }
       if (decisao.idAtualPix !== undefined) {
         camposResp.pixPaymentAtualId = decisao.idAtualPix
         camposResp.pixPaymentId = decisao.idAtualPix
+        if (idIgual(ids.pixPendente, recurso.id)) camposResp.pixPaymentPendenteId = null
+      }
+      if (decisao.historicoPix) {
+        camposResp.pixHistorico = decisao.historicoPix.map(e => ({
+          id: e.id,
+          base: admin.firestore.Timestamp.fromDate(e.base),
+          expiraDepois: admin.firestore.Timestamp.fromDate(e.expiraDepois),
+          dias: e.dias,
+        }))
       }
       if (decisao.idAtualPreapproval !== undefined) {
         camposResp.mpPreapprovalAtualId = decisao.idAtualPreapproval
         camposResp.mpPreapprovalId = decisao.idAtualPreapproval
+        if (idIgual(ids.preapprovalPendente, recurso.id)) camposResp.mpPreapprovalPendenteId = null
       }
       tx.set(respRef, camposResp, { merge: true })
     }
-
     return `${decisao.acao}:${decisao.motivo}`
   })
 }
@@ -2609,19 +2732,24 @@ exports.webhookMP = onRequest(
     }
 
     const tipoBruto = req.body?.type || req.body?.topic || req.query?.type || req.query?.topic
-    const dataId = req.query?.['data.id'] ?? req.body?.data?.id ?? req.query?.id
+    // Manifest oficial usa só o data.id da query; corpo não substitui
+    // par ausente. Busca do recurso pode usar corpo/id como fallback.
+    const dataIdAssinado = req.query?.['data.id']
+    const dataId = dataIdAssinado ?? req.body?.data?.id ?? req.query?.id
     const xSignature = req.headers['x-signature']
     const xRequestId = req.headers['x-request-id']
 
-    if (!validarAssinaturaWebhookMP({ secret: webhookSecret, xSignature, xRequestId, dataId })) {
+    if (!validarAssinaturaWebhookMP({ secret: webhookSecret, xSignature, xRequestId, dataId: dataIdAssinado })) {
       console.warn('[webhookMP] assinatura invalida — recusado')
       res.status(401).send('Invalid signature'); return
     }
 
-    // Tópicos aceitos: payment (Pix) e preapproval (cartão). Configurar
-    // estes dois no painel do MP apontando para esta função.
-    const tipo = tipoBruto === 'payment' ? 'pix'
+    // Tópicos: payment (Pix e cobrança do cartão), preapproval e
+    // subscription_authorized_payment (cobrança recorrente). Thiago
+    // precisa ligar os três na aplicação do MP.
+    const tipo = tipoBruto === 'payment' ? 'payment'
       : (tipoBruto === 'preapproval' || tipoBruto === 'subscription_preapproval') ? 'preapproval'
+      : tipoBruto === 'subscription_authorized_payment' ? 'cobranca'
       : null
     if (!tipo || dataId == null || String(dataId) === '') {
       res.status(200).send('OK'); return
@@ -2630,9 +2758,11 @@ exports.webhookMP = onRequest(
     let recurso = null
     try {
       // Nunca confiar no corpo da notificação — confere direto na API do MP
-      const url = tipo === 'pix'
+      const url = tipo === 'payment'
         ? `https://api.mercadopago.com/v1/payments/${encodeURIComponent(dataId)}`
-        : `https://api.mercadopago.com/preapproval/${encodeURIComponent(dataId)}`
+        : tipo === 'cobranca'
+          ? `https://api.mercadopago.com/authorized_payments/${encodeURIComponent(dataId)}`
+          : `https://api.mercadopago.com/preapproval/${encodeURIComponent(dataId)}`
       const mpResp = await fetch(url, {
         headers: { 'Authorization': `Bearer ${MP_ACCESS_TOKEN.value()}` },
       })
@@ -2650,7 +2780,17 @@ exports.webhookMP = onRequest(
         res.status(200).send('OK'); return
       }
 
-      const resultado = await aplicarEventoMP({ tipo, recurso })
+      // Payment que não é Pix é cobrança de assinatura: não cai na
+      // decisão de Pix (antes era ignorado como nao_e_pix).
+      const ehPix = recurso.payment_method_id === 'pix' ||
+        recurso.payment_type_id === 'bank_transfer'
+      const tipoEvento = tipo === 'payment' ? (ehPix ? 'pix' : 'cobranca') : tipo
+      if (tipoEvento === 'cobranca' && !recurso.preapproval_id &&
+          !(typeof recurso.external_reference === 'string' &&
+            recurso.external_reference.startsWith('eduplay_'))) {
+        res.status(200).send('OK'); return
+      }
+      const resultado = await aplicarEventoMP({ tipo: tipoEvento, recurso })
       console.log(`[webhookMP] ${tipo} ${refMascarada(recurso.external_reference)} -> ${resultado}`)
       res.status(200).send('OK')
     } catch (err) {
@@ -3222,11 +3362,27 @@ exports.verificarTrialExpirado = onSchedule(
           continue
         }
 
+        // Cartão autorizado sem cobrança paga confirmada só vale até
+        // o período pago/carência gravado pelo webhook de cobrança.
+        if (dados.assinaturaStatus === 'ativa' &&
+            dados.cartaoPeriodoPagoAte &&
+            ['aguardando', 'recusada', 'reembolsada', 'chargeback', 'mediacao']
+              .includes(dados.cartaoCobrancaStatus) &&
+            !cartaoAtivo(dados, agora) && !pixValido(dados, agora)) {
+          await gravar({ assinaturaAtiva: false, plano: 'expirado' })
+          expirados++
+          continue
+        }
+
         // 2. Pix pago: expira na data real gravada (renovação
         // antecipada empilha; não recalcular como 30/365 fixos).
+        // Pix futuro (comprado no trial) não expira antes de começar.
         if (dados.plano === 'pix' && dados.pixStatus === 'pago') {
           const expiraEm = expiracaoPix(dados)
           if (!expiraEm) continue
+          const inicioPix = dados.assinaturaInicio?.toDate
+            ? dados.assinaturaInicio.toDate() : null
+          if (inicioPix && inicioPix.getTime() > agora.getTime()) continue
           const diasRestantes = Math.ceil(
             (expiraEm.getTime() - agora.getTime()) / (24 * 60 * 60 * 1000))
           if (diasRestantes <= 0) {
@@ -3259,7 +3415,7 @@ exports.verificarTrialExpirado = onSchedule(
         // assinaturaAtiva residual não fique ligado sem plano válido.
         if (['expirado', 'pix_expirado'].includes(dados.plano) ||
             ['cancelled', 'paused'].includes(dados.assinaturaStatus) ||
-            ['refunded', 'charged_back'].includes(dados.pixStatus)) {
+            ['refunded', 'charged_back', 'in_mediation'].includes(dados.pixStatus)) {
           if (dados.assinaturaAtiva === true &&
               dados.assinaturaStatus !== 'agendada') {
             await gravar({ assinaturaAtiva: false, plano: 'expirado' })
@@ -3512,15 +3668,33 @@ exports.sincronizarTrialResponsavel = onCall({ enforceAppCheck: EXIGIR_APP_CHECK
       await resolverTrialResponsavel(request.auth.uid, emailVerificadoDoToken(request), aparelho)
     // Espelha também em criança criada depois do primeiro carimbo e
     // corrige espelho divergente (ex.: registro por e-mail mais antigo).
-    if (inicio) {
-      const ts = admin.firestore.Timestamp.fromDate(inicio)
+    {
       const criancas = await db.collection('criancas').where('parentId', '==', request.auth.uid).get()
       const batch = db.batch()
       let escreveu = false
+      // Criança nova/reativada herda o plano família já pago: espelha
+      // do irmão ativo mais forte, sem cliente poder forjar campo.
+      const camposPlano = camposPlanoFamilia(
+        criancas.docs.map(d => d.data()), new Date())
       criancas.docs.forEach(d => {
-        const espelho = paraDataServidor(d.data().trialInicioResponsavel)
-        if (!espelho || espelho.getTime() !== inicio.getTime()) {
-          batch.set(d.ref, { trialInicioResponsavel: ts }, { merge: true })
+        const campos = {}
+        if (inicio) {
+          const espelho = paraDataServidor(d.data().trialInicioResponsavel)
+          if (!espelho || espelho.getTime() !== inicio.getTime()) {
+            campos.trialInicioResponsavel = admin.firestore.Timestamp.fromDate(inicio)
+          }
+        }
+        if (camposPlano && d.data().status !== 'inativo') {
+          for (const [k, v] of Object.entries(camposPlano)) {
+            const atual = d.data()[k]
+            const atualMs = atual?.toDate ? atual.toDate().getTime() : null
+            const novoMs = v?.toDate ? v.toDate().getTime()
+              : v instanceof Date ? v.getTime() : null
+            if (novoMs !== null ? atualMs !== novoMs : atual !== v) campos[k] = v
+          }
+        }
+        if (Object.keys(campos).length) {
+          batch.set(d.ref, campos, { merge: true })
           escreveu = true
         }
       })

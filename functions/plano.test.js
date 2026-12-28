@@ -110,3 +110,10 @@ test('pix empilhado vale até a expiração gravada, além de 30 dias do início
   assert.equal(planoValido(dados, dias(SEG, 34)), true)
   assert.equal(planoValido(dados, dias(SEG, 36)), false)
 })
+
+test('cartão agendado preserva ponte paga; cobrança recusada vencida bloqueia', () => {
+  const agora = new Date('2026-12-28T12:00:00Z')
+  assert.equal(planoValido({ assinaturaStatus: 'agendada', primeiraCobrancaCartaoEm: new Date('2027-01-10T12:00:00Z'), acessoAte: new Date('2027-01-10T12:00:00Z') }, agora), true)
+  assert.equal(planoValido({ assinaturaAtiva: true, assinaturaStatus: 'ativa', plano: 'assinatura', cartaoCobrancaStatus: 'recusada', cartaoPeriodoPagoAte: new Date('2026-12-27T12:00:00Z') }, agora), false)
+  assert.equal(planoValido({ assinaturaAtiva: true, assinaturaStatus: 'ativa', plano: 'assinatura' }, agora), true) // legado sem campo
+})

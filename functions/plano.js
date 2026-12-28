@@ -45,6 +45,25 @@ function diasUteisTrial(inicio, agora) {
   return passados
 }
 
+// Fim do trial (instante em que os 5 dias úteis já passaram), para
+// pagamento feito durante o teste começar depois dele, sem sobrepor.
+function fimTrial(inicio) {
+  const ini = paraData(inicio)
+  if (!ini) return null
+  const cursor = new Date(ini)
+  for (let i = 0; i < 21 && diasUteisTrial(ini, cursor) < 5; i++) {
+    cursor.setTime(cursor.getTime() + 24 * 60 * 60 * 1000)
+  }
+  return cursor
+}
+function fimTrialDaCrianca(dados, agora = new Date()) {
+  const inicio = paraData(dados?.trialInicioResponsavel) ||
+    paraData(dados?.trialInicio) || paraData(dados?.criadoEm)
+  if (!inicio || inicio.getTime() > agora.getTime()) return null
+  const fim = fimTrial(inicio)
+  return fim && fim.getTime() > agora.getTime() ? fim : null
+}
+
 // Início do cartão: para assinatura agendada (primeira cobrança só
 // quando o Pix acabar), é a data futura gravada pelo webhook.
 function inicioCartao(dados) {
@@ -67,10 +86,25 @@ function cartaoAgendado(dados, agora = new Date()) {
 // começo do cartão.
 function cartaoAtivo(dados, agora = new Date()) {
   if (!dados) return false
-  if (dados.assinaturaAtiva === true && dados.assinaturaStatus === 'ativa') return true
+  const pagoAte = paraData(dados.cartaoPeriodoPagoAte)
+  const cobrancaRuim = ['recusada', 'reembolsada', 'chargeback', 'mediacao']
+    .includes(dados.cartaoCobrancaStatus)
+  if (dados.assinaturaAtiva === true && dados.assinaturaStatus === 'ativa') {
+    // Registros novos têm período pago/carência explícitos: assinatura
+    // autorizada não é prova eterna de cobrança paga. Registros antigos
+    // sem o campo continuam valendo até um evento financeiro chegar.
+    if (pagoAte && pagoAte.getTime() <= agora.getTime() &&
+        (cobrancaRuim || dados.cartaoCobrancaStatus === 'aguardando')) return false
+    if (cobrancaRuim && !pagoAte) return false
+    return true
+  }
   if (dados.assinaturaStatus !== 'agendada') return false
   const inicio = inicioCartao(dados)
-  return !!inicio && inicio.getTime() <= agora.getTime()
+  if (!inicio || inicio.getTime() > agora.getTime()) return false
+  if (pagoAte && pagoAte.getTime() <= agora.getTime() &&
+      (cobrancaRuim || dados.cartaoCobrancaStatus === 'aguardando')) return false
+  if (cobrancaRuim && !pagoAte) return false
+  return true
 }
 
 // Cancelamento do cartão NÃO bloqueia na hora: o acesso continua até
@@ -121,18 +155,26 @@ function planoValido(dados, agora = new Date(), opcoes = {}) {
 
   // 2. Pix: pago e dentro do período comprado (com empilhamento).
   if (pixValido(dados, agora)) return true
+  // Pix comprado durante o trial pode começar só no fim do trial:
+  // antes disso quem libera é o próprio trial, sem sobreposição.
+  const pixFuturo = dados.plano === 'pix' && dados.pixStatus === 'pago' &&
+    paraData(dados.assinaturaInicio)?.getTime() > agora.getTime()
   // Pix marcado como pago mas vencido não volta a valer pelo trial.
-  if (dados.plano === 'pix' && dados.pixStatus === 'pago') return false
+  if (dados.plano === 'pix' && dados.pixStatus === 'pago' && !pixFuturo) return false
 
   // Cartão agendado ainda não libera sozinho (e não ressuscita trial):
-  // até a primeira cobrança, quem vale é o Pix conferido acima.
-  if (dados.assinaturaStatus === 'agendada') return false
+  // até a primeira cobrança, quem vale é o Pix conferido acima — ou um
+  // período anterior já pago que a agendada não pode apagar.
+  if (dados.assinaturaStatus === 'agendada') {
+    const ponte = paraData(dados.acessoAte)
+    return !!ponte && ponte.getTime() > agora.getTime()
+  }
 
   // Plano marcado como expirado nunca volta a valer pelo trial.
   if (dados.plano === 'expirado' || dados.plano === 'pix_expirado') return false
   // Cancelamento/reembolso registrado também não ressuscita pelo trial.
   if (['cancelled', 'paused'].includes(dados.assinaturaStatus)) return false
-  if (['refunded', 'charged_back'].includes(dados.pixStatus)) return false
+  if (['refunded', 'charged_back', 'in_mediation'].includes(dados.pixStatus)) return false
 
   // 3. Trial: 5 dias úteis a partir de trialInicio (carimbado no primeiro
   // acesso da criança). Sem trialInicio, vale a data de criação do perfil
@@ -146,4 +188,4 @@ function planoValido(dados, agora = new Date(), opcoes = {}) {
   return diasUteisTrial(trialInicio, agora) < 5
 }
 
-module.exports = { planoValido, diasUteisTrial, paraData, inicioCartao, cartaoAtivo, cartaoAgendado, cartaoCanceladoComAcesso, expiracaoPix, pixValido }
+module.exports = { planoValido, diasUteisTrial, fimTrial, fimTrialDaCrianca, paraData, inicioCartao, cartaoAtivo, cartaoAgendado, cartaoCanceladoComAcesso, expiracaoPix, pixValido }

@@ -49,7 +49,7 @@ test("webhook decide empilhamento por filho, não copia a data de um irmão", ()
   const index = ler("functions/index.js");
   assert.match(index, /decidirPara\(docIrmao\.data\(\)\)/);
   const pagamentos = ler("functions/pagamentos.js");
-  assert.match(pagamentos, /Renovação antecipada EMPILHA/);
+  assert.match(pagamentos, /Empilha sobre Pix vigente/);
   assert.match(pagamentos, /pixExpiraAntesUltimoPagamento/);
 });
 
