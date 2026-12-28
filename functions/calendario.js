@@ -48,9 +48,26 @@ function ehFeriadoNacionalISO(iso) {
     iso === somarDiasISO(pascoa, 60)          // Corpus Christi
 }
 
+
+// Férias escolares (rede estadual SP, calendário oficial Seduc-SP):
+// 2026: julho 07-23/07; fim do ano letivo 18/12/2026, aulas de 2027
+// começam 11/02/2027. 2027: julho 07-25/07; fim das aulas 22/12/2027
+// (recesso 23-31/12; volta de 2028 ainda não publicada — atualizar
+// antes de dezembro de 2027). Nas férias: sem missão nova, sem
+// cobrança, criança em descanso.
+const FERIAS_ESCOLARES = [
+  { inicio: '2026-07-07', fim: '2026-07-23' },
+  { inicio: '2026-12-19', fim: '2027-02-10' },
+  { inicio: '2027-07-07', fim: '2027-07-25' },
+  { inicio: '2027-12-23', fim: '2027-12-31' },
+]
+const periodoFeriasISO = (iso) =>
+  FERIAS_ESCOLARES.find(p => iso >= p.inicio && iso <= p.fim) || null
+const ehFeriasEscolaresISO = (iso) => !!periodoFeriasISO(iso)
+
 const ehDiaLetivoISO = (iso) => {
   const dia = diaSemanaISO(iso)
-  return dia >= 1 && dia <= 5 && !ehFeriadoNacionalISO(iso)
+  return dia >= 1 && dia <= 5 && !ehFeriadoNacionalISO(iso) && !ehFeriasEscolaresISO(iso)
 }
 
 // Partes da data/hora no fuso de São Paulo.
@@ -75,7 +92,8 @@ function estadoDescanso(agora = new Date()) {
   const dia = diaSemanaISO(iso)
   const feriado = ehFeriadoNacionalISO(iso)
   let motivo = null
-  if (feriado && dia >= 1 && dia <= 5) motivo = 'feriado'
+  if (ehFeriasEscolaresISO(iso)) motivo = 'ferias'
+  else if (feriado && dia >= 1 && dia <= 5) motivo = 'feriado'
   else if (dia === 0 || dia === 6) motivo = 'fim-de-semana'
   else if (dia === 5 && hora >= 18) motivo = 'sexta-noite'
   else if (hora < 6 && (dia === 1 || ehFeriadoNacionalISO(somarDiasISO(iso, -1)))) motivo = 'antes-das-6'
@@ -90,8 +108,55 @@ function estadoDescanso(agora = new Date()) {
   }
   const voltaLabel = voltaISO === iso
     ? 'hoje às 6h'
-    : `${NOMES_DIA[diaSemanaISO(voltaISO)]} às 6h`
+    : motivo === 'ferias'
+      ? `${NOMES_DIA[diaSemanaISO(voltaISO)]}, ${voltaISO.slice(8, 10)}/${voltaISO.slice(5, 7)}, às 6h`
+      : `${NOMES_DIA[diaSemanaISO(voltaISO)]} às 6h`
   return { bloqueado: true, motivo, voltaISO, voltaLabel }
+}
+
+// Bimestre pelo calendário escolar: jan-abr 1º, mai-jul 2º, ago-set 3º,
+// out-dez 4º. A escolha do responsável (criancas.bimestreManual)
+// prevalece; sem escolha, vale o automático.
+const BIMESTRES_VALIDOS = ['1bimestre', '2bimestre', '3bimestre', '4bimestre']
+function bimestreAutomaticoISO(iso) {
+  // Férias de fim de ano: já é o 1º bimestre do ano seguinte.
+  const p = periodoFeriasISO(iso)
+  if (p && p.inicio.slice(0, 4) !== p.fim.slice(0, 4)) return '1bimestre'
+  const mes = Number(String(iso || '').slice(5, 7))
+  return mes <= 4 ? '1bimestre' : mes <= 7 ? '2bimestre' : mes <= 9 ? '3bimestre' : '4bimestre'
+}
+function bimestreEfetivo(bimestreManual, agora = new Date()) {
+  return BIMESTRES_VALIDOS.includes(bimestreManual)
+    ? bimestreManual
+    : bimestreAutomaticoISO(partesSP(agora).iso)
+}
+
+
+// Ano letivo da data: nas férias de fim de ano (dez-fev) já é o ano
+// seguinte — quem passou de ano já aparece na série nova e no 1º bimestre.
+function anoLetivoISO(iso) {
+  const p = periodoFeriasISO(iso)
+  if (p && p.inicio.slice(0, 4) !== p.fim.slice(0, 4)) return Number(p.fim.slice(0, 4))
+  return Number(String(iso || '').slice(0, 4))
+}
+const anoLetivoAtual = (agora = new Date()) => anoLetivoISO(partesSP(agora).iso)
+
+// Série que vale hoje: promove sozinha na virada do ano letivo
+// (6º em 2026 -> 7º em 2027). serieAno diz a que ano a série gravada
+// se refere; escolha manual do responsável grava serieAno do ano
+// vigente, então não é sobrescrita naquele ano. Sem serieAno
+// (cadastro antigo), infere do ano de criação.
+function serieEfetiva(crianca, agora = new Date()) {
+  const base = Number(String(crianca?.serie || '').replace('ano', ''))
+  if (![6, 7, 8, 9].includes(base)) return '6ano'
+  let anoBase = Number(crianca?.serieAno)
+  if (!Number.isInteger(anoBase) || anoBase < 2020) {
+    const criado = crianca?.criadoEm?.toDate ? crianca.criadoEm.toDate()
+      : crianca?.criadoEm ? new Date(crianca.criadoEm) : null
+    anoBase = criado && !isNaN(criado) ? anoLetivoISO(partesSP(criado).iso) : anoLetivoAtual(agora)
+  }
+  const diff = Math.max(0, anoLetivoAtual(agora) - anoBase)
+  return `${Math.min(9, base + diff)}ano`
 }
 
 const ehSextaSP = (agora = new Date()) => diaSemanaISO(partesSP(agora).iso) === 5
@@ -118,4 +183,7 @@ module.exports = {
   FERIADOS_FIXOS, pascoaISO, ehFeriadoNacionalISO, ehDiaLetivoISO,
   partesSP, estadoDescanso, ehSextaSP, ehSegundaSP, hojeISO_SP,
   segundaDaSemanaISO, proximaSegundaISO, somarDiasISO, diaSemanaISO,
+  BIMESTRES_VALIDOS, bimestreAutomaticoISO, bimestreEfetivo,
+  FERIAS_ESCOLARES, periodoFeriasISO, ehFeriasEscolaresISO,
+  anoLetivoISO, anoLetivoAtual, serieEfetiva,
 }

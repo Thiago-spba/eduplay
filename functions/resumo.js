@@ -88,6 +88,8 @@ function periodosDoResumo(freq, agora = new Date(), { ehFeriado = () => false, d
       const seg = somarDias(segundaAtual, -7 * volta)
       const sex = somarDias(seg, 4)
       if (volta === 0 && hoje < sex) continue // semana atual ainda não fechou
+      // Semana inteira sem dia útil (férias): sem resumo, sem cobrança.
+      if ([0,1,2,3,4].every(i => !util(somarDias(seg, i)))) continue
       periodos.push({ tipo: 'semanal', inicio: seg, fim: sex, chave: `s-${seg}`, titulo: `Resumo da semana ${dataBR(seg)} a ${dataBR(sex)}` })
     }
   } else if (freq === 'mensal') {

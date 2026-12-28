@@ -53,15 +53,14 @@ test("Aa não cobre texto do FAQ nem de cards", () => {
 });
 
 test("próximo resumo com data concreta por frequência", () => {
-  const qui = new Date("2026-12-24T14:00:00Z"); // quinta 11h SP
-  assert.equal(proximoResumo("diario", qui).label, "hoje, 24/12, às 20h");
-  assert.equal(proximoResumo("semanal", qui).label, "amanhã, 25/12, às 20h");
-  assert.equal(proximoResumo("mensal", qui).label, "quinta-feira, 31/12, às 20h");
+  const qui = new Date("2026-11-26T14:00:00Z"); // quinta 11h SP, fora das férias
+  assert.equal(proximoResumo("diario", qui).label, "hoje, 26/11, às 20h");
+  assert.equal(proximoResumo("semanal", qui).label, "amanhã, 27/11, às 20h");
+  assert.equal(proximoResumo("mensal", qui).label, "segunda-feira, 30/11, às 20h");
   assert.equal(proximoResumo("desligado", qui), null);
-  // Diário depois das 20h pula feriado (25) e fim de semana -> segunda 28
-  assert.equal(proximoResumo("diario", new Date("2026-12-24T23:30:00Z")).iso, "2026-12-28");
-  // Semanal sexta depois das 20h -> sexta seguinte
-  assert.equal(proximoResumo("semanal", new Date("2026-12-25T23:30:00Z")).iso, "2027-01-01");
+  // Férias de fim de ano: diário e semanal só voltam na volta às aulas
+  assert.equal(proximoResumo("diario", new Date("2026-12-24T14:00:00Z")).iso, "2027-02-11");
+  assert.equal(proximoResumo("semanal", new Date("2026-12-25T23:30:00Z")).iso, "2027-02-12");
   // Mensal no último dia depois das 20h -> fim do mês seguinte
   assert.equal(proximoResumo("mensal", new Date("2026-12-31T23:30:00Z")).iso, "2027-01-31");
   const caixa = ler("components/ResumoPais.jsx");

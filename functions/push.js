@@ -33,7 +33,9 @@ const TIPOS_PUSH = ['lembrete-quarta', 'resumo-sexta']
  * - Todos os resumos desligados: nenhum push.
  * - ultimoPushChave igual à de hoje: já enviado, não repete.
  */
-function decidirPush({ diaSemana, frequencias, ultimoPushChave, hojeISO }) {
+function decidirPush({ diaSemana, frequencias, ultimoPushChave, hojeISO, ferias = false }) {
+  // Férias escolares: sem cobrança por push.
+  if (ferias) return null
   const f = frequencias || {}
   let tipo = null
   if (diaSemana === 5 && f.semanal === true) tipo = 'resumo-sexta'

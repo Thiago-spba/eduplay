@@ -8,7 +8,7 @@ import {
   query, where, orderBy, serverTimestamp, increment, limit,
 } from "firebase/firestore";
 import { db } from "./firebaseDb";
-import { fmtDataSP, ehFimDeSemanaSP, ehFeriadoNacionalISO, ehFeriadoNacionalSP } from "../utils/datas";
+import { fmtDataSP, ehFimDeSemanaSP, ehFeriadoNacionalISO, ehFeriadoNacionalSP, periodoFeriasISO } from "../utils/datas";
 
 // Reexportado para quem já importava daqui (ex.: MapaPage)
 export { ehFimDeSemanaSP, ehFeriadoNacionalSP };
@@ -236,11 +236,29 @@ export async function getProgresso(codigoAcesso) {
  * jan-abr = 1º, mai-jul = 2º, ago-set = 3º, out-dez = 4º
  */
 export function bimestreAtualSP(data = new Date()) {
+  // Férias de fim de ano: já é o 1º bimestre do ano seguinte.
+  const p = periodoFeriasISO(fmtDataSP(data));
+  if (p && p.inicio.slice(0, 4) !== p.fim.slice(0, 4)) return "1bimestre";
   const mes = Number(fmtDataSP(data).slice(5, 7));
   if (mes <= 4) return "1bimestre";
   if (mes <= 7) return "2bimestre";
   if (mes <= 9) return "3bimestre";
   return "4bimestre";
+}
+
+export const BIMESTRES_VALIDOS = ["1bimestre", "2bimestre", "3bimestre", "4bimestre"];
+
+/**
+ * Bimestre que vale para a criança: a escolha do responsável
+ * (criancas.bimestreManual) prevalece sobre o calendário automático.
+ * Sem escolha (null/inválida), vale o automático pela data — em
+ * dezembro é o 4º; a virada para o 1º do ano seguinte só acontece em
+ * janeiro, por isso quem já passou de ano escolhe o 1º na mão.
+ */
+export function bimestreEfetivo(bimestreManual, data = new Date()) {
+  return BIMESTRES_VALIDOS.includes(bimestreManual)
+    ? bimestreManual
+    : bimestreAtualSP(data);
 }
 
 // Feriados nacionais: lista única em utils/datas.js (fixos + Carnaval,

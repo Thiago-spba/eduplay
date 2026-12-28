@@ -178,3 +178,10 @@ test('rotacao: nunca repete texto na mesma semana, muda na semana seguinte', () 
     }
   }
 })
+
+test('ferias escolares: nenhum push de cobranca', () => {
+  const { decidirPush } = require('./push')
+  assert.equal(decidirPush({ diaSemana: 3, frequencias: { diario: true, semanal: true }, hojeISO: '2026-12-30', ferias: true }), null)
+  assert.equal(decidirPush({ diaSemana: 5, frequencias: { semanal: true }, hojeISO: '2027-01-01', ferias: true }), null)
+  assert.ok(decidirPush({ diaSemana: 5, frequencias: { semanal: true }, hojeISO: '2027-02-12', ferias: false }))
+})

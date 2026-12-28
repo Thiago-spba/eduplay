@@ -60,10 +60,57 @@ export function ehFeriadoNacionalISO(iso) {
 export const ehFeriadoNacionalSP = (data = new Date()) =>
   ehFeriadoNacionalISO(fmtDataSP(data));
 
+
+// Férias escolares (rede estadual SP, calendário oficial Seduc-SP):
+// 2026: julho 07-23/07; fim do ano letivo 18/12/2026, aulas de 2027
+// começam 11/02/2027. 2027: julho 07-25/07; fim das aulas 22/12/2027
+// (recesso 23-31/12; volta de 2028 ainda não publicada — atualizar
+// antes de dezembro de 2027). Nas férias: sem missão nova, sem
+// cobrança, criança em descanso.
+export const FERIAS_ESCOLARES = [
+  { inicio: '2026-07-07', fim: '2026-07-23' },
+  { inicio: '2026-12-19', fim: '2027-02-10' },
+  { inicio: '2027-07-07', fim: '2027-07-25' },
+  { inicio: '2027-12-23', fim: '2027-12-31' },
+]
+export const periodoFeriasISO = (iso) =>
+  FERIAS_ESCOLARES.find(p => iso >= p.inicio && iso <= p.fim) || null
+export const ehFeriasEscolaresISO = (iso) => !!periodoFeriasISO(iso)
+
 export const ehDiaLetivoISO = (iso) => {
   const dia = diaSemanaISO(iso);
-  return dia >= 1 && dia <= 5 && !ehFeriadoNacionalISO(iso);
+  return dia >= 1 && dia <= 5 && !ehFeriadoNacionalISO(iso) && !ehFeriasEscolaresISO(iso);
 };
+
+
+// Ano letivo da data: nas férias de fim de ano (dez-fev) já é o ano
+// seguinte — quem passou de ano já aparece na série nova e no 1º bimestre.
+export function anoLetivoISO(iso) {
+  const p = periodoFeriasISO(iso)
+  if (p && p.inicio.slice(0, 4) !== p.fim.slice(0, 4)) return Number(p.fim.slice(0, 4))
+  return Number(String(iso || '').slice(0, 4))
+}
+export const anoLetivoAtual = (agora = new Date()) => anoLetivoISO(fmtDataSP(agora))
+
+// Série que vale hoje: promove sozinha na virada do ano letivo
+// (6º em 2026 -> 7º em 2027). serieAno diz a que ano a série gravada
+// se refere; escolha manual do responsável grava serieAno do ano
+// vigente, então não é sobrescrita naquele ano. Sem serieAno
+// (cadastro antigo), infere do ano de criação.
+export function serieEfetiva(crianca, agora = new Date()) {
+  const base = Number(String(crianca?.serie || '').replace('ano', ''))
+  if (![6, 7, 8, 9].includes(base)) return '6ano'
+  let anoBase = Number(crianca?.serieAno)
+  if (!Number.isInteger(anoBase) || anoBase < 2020) {
+    const bruto = crianca?.criadoEm
+    const criado = bruto?.toDate ? bruto.toDate()
+      : bruto?.seconds ? new Date(bruto.seconds * 1000)
+      : bruto ? new Date(bruto) : null
+    anoBase = criado && !isNaN(criado) ? anoLetivoISO(fmtDataSP(criado)) : anoLetivoAtual(agora)
+  }
+  const diff = Math.max(0, anoLetivoAtual(agora) - anoBase)
+  return `${Math.min(9, base + diff)}ano`
+}
 
 function partesSP(agora = new Date()) {
   const partes = new Intl.DateTimeFormat("en-CA", {
@@ -85,7 +132,8 @@ export function estadoDescanso(agora = new Date()) {
   const { iso, hora } = partesSP(agora);
   const dia = diaSemanaISO(iso);
   let motivo = null;
-  if (ehFeriadoNacionalISO(iso) && dia >= 1 && dia <= 5) motivo = "feriado";
+  if (ehFeriasEscolaresISO(iso)) motivo = "ferias";
+  else if (ehFeriadoNacionalISO(iso) && dia >= 1 && dia <= 5) motivo = "feriado";
   else if (dia === 0 || dia === 6) motivo = "fim-de-semana";
   else if (dia === 5 && hora >= 18) motivo = "sexta-noite";
   else if (hora < 6 && (dia === 1 || ehFeriadoNacionalISO(somarDiasISO(iso, -1)))) motivo = "antes-das-6";
@@ -97,7 +145,9 @@ export function estadoDescanso(agora = new Date()) {
   }
   const voltaLabel = voltaISO === iso
     ? "hoje às 6h"
-    : `${NOMES_DIA[diaSemanaISO(voltaISO)]} às 6h`;
+    : motivo === "ferias"
+      ? `${NOMES_DIA[diaSemanaISO(voltaISO)]}, ${voltaISO.slice(8, 10)}/${voltaISO.slice(5, 7)}, às 6h`
+      : `${NOMES_DIA[diaSemanaISO(voltaISO)]} às 6h`;
   return { bloqueado: true, motivo, voltaISO, voltaLabel };
 }
 
@@ -128,6 +178,9 @@ export function proximoResumo(freq, agora = new Date()) {
     const ds = diaSemanaISO(hoje);
     iso = somarDiasISO(hoje, (5 - ds + 7) % 7); // próxima sexta (ou hoje)
     if (iso === hoje && !antesDas20) iso = somarDiasISO(iso, 7);
+    // Semana inteira de férias não tem resumo (sem cobrança nas férias).
+    const semanaDeFerias = (sex) => [0,1,2,3,4].every((i) => ehFeriasEscolaresISO(somarDiasISO(sex, i - 4)));
+    while (semanaDeFerias(iso)) iso = somarDiasISO(iso, 7);
   } else {
     const ultimoDoMes = (refISO) => {
       const d = new Date(refISO.slice(0, 8) + "01T12:00:00Z");
