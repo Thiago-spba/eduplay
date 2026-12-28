@@ -45,36 +45,155 @@ function decidirPush({ diaSemana, frequencias, ultimoPushChave, hojeISO }) {
 }
 
 /**
- * Modelos de mensagem (título + corpo), aprovados pelo Thiago em
- * 28/12/2026. Curtos, voz para o responsável, dado real quando existe.
+ * Banco de variações escrito à mão (pedido do Thiago, 28/12/2026:
+ * "várias mensagens pra não se tornar repetitivo, nunca repetir a
+ * mesma durante aquela mesma semana, sem gastar prompt de IA").
+ * 5 variações por situação; a primeira de cada situação é o texto
+ * já aprovado por ele (repetições: texto apresentado a ele).
+ * As demais AGUARDAM APROVAÇÃO dele — envio real segue travado por
+ * config/push + chave VAPID. Nenhuma variação promete resultado;
+ * o fato real (nome, missões feitas, dias) é o centro da mensagem.
+ * Marcadores: {nome} {n} missões {d} dias {fato} frase do fato.
  */
-function montarMensagemPush({ tipo, nome, missoesSemana, diasSemana }) {
-  const n = Number.isFinite(missoesSemana) ? Math.max(0, Math.trunc(missoesSemana)) : 0
-  const d = Number.isFinite(diasSemana) ? Math.max(0, Math.trunc(diasSemana)) : 0
-  const quem = (nome || 'Seu filho').trim() || 'Seu filho'
-  if (tipo === 'resumo-sexta') {
-    if (n > 0) {
-      return {
-        title: `Resumo da semana de ${quem} 🌱`,
-        body: `${quem} fez ${n} ${n === 1 ? 'missão' : 'missões'} em ${d} ${d === 1 ? 'dia' : 'dias'} de estudo nesta semana. Toque para ver onde foi bem e onde precisa de atenção.`,
-      }
-    }
-    return {
-      title: `Resumo da semana de ${quem}`,
-      body: `Nesta semana, ${quem} não fez missões. Toque para ver o resumo e combinar o próximo passo.`,
-    }
-  }
-  // lembrete-quarta
-  if (n > 0) {
-    return {
-      title: `Como vai a semana de ${quem}?`,
-      body: `Até aqui, ${quem} fez ${n} ${n === 1 ? 'missão' : 'missões'} nesta semana. O resumo completo chega na sexta, às 16h.`,
-    }
-  }
+const BANCO_PUSH = {
+  'quarta-com': [
+    { title: 'Como vai a semana de {nome}?', body: 'Até aqui, {nome} fez {n} {missoes} nesta semana. O resumo completo chega na sexta, às 16h.' },
+    { title: '{nome} já começou a semana 🌱', body: '{nome} fez {n} {missoes} até agora nesta semana. Na sexta, às 16h, chega o resumo completo para você acompanhar.' },
+    { title: 'Meio da semana de {nome}', body: 'Até aqui foram {n} {missoes} feitas por {nome} nesta semana. Toque para ver como está o ritmo.' },
+    { title: 'Bom sinal por aqui 🌱', body: '{nome} já fez {n} {missoes} nesta semana. Acompanhar de perto ajuda a manter esse ritmo até sexta.' },
+    { title: 'Como está {nome} nesta semana?', body: '{nome} fez {n} {missoes} até aqui. Na sexta, às 16h, você recebe o resumo da semana.' },
+  ],
+  'quarta-sem': [
+    { title: 'Um lembrete sobre {nome}', body: '{nome} ainda não fez missão nesta semana. Uma missão curta hoje já mantém o ritmo.' },
+    { title: 'A semana de {nome} ainda não começou', body: '{nome} ainda não fez missão nesta semana. Que tal combinar um horário curto de estudo hoje?' },
+    { title: 'Um empurrãozinho para {nome} 🌱', body: '{nome} ainda não fez missão nesta semana. Poucos minutos hoje já colocam o estudo em dia.' },
+    { title: 'Lembrete do meio da semana', body: '{nome} ainda não fez missão nesta semana. Acompanhar agora ajuda a não acumular para o fim da semana.' },
+    { title: 'Ainda dá tempo nesta semana', body: '{nome} ainda não fez missão nesta semana. Uma missão hoje já muda o resumo de sexta.' },
+  ],
+  'sexta-com': [
+    { title: 'Resumo da semana de {nome} 🌱', body: '{nome} fez {n} {missoes} em {d} {dias} de estudo nesta semana. Toque para ver onde foi bem e onde precisa de atenção.' },
+    { title: 'A semana de {nome} em resumo', body: 'Foram {n} {missoes} feitas em {d} {dias} de estudo. Toque para ver o desempenho de {nome} no relatório.' },
+    { title: '{nome} estudou nesta semana 🌱', body: '{nome} fez {n} {missoes} em {d} {dias}. Veja no relatório onde foi bem e o que merece atenção.' },
+    { title: 'Chegou o resumo de {nome}', body: 'Nesta semana, {nome} fez {n} {missoes} em {d} {dias} de estudo. Toque para acompanhar o desenvolvimento de perto.' },
+    { title: 'Semana de {nome}: {n} {missoes}', body: '{nome} fez {n} {missoes} em {d} {dias} de estudo nesta semana. O relatório mostra os pontos fortes e os de atenção.' },
+  ],
+  'sexta-sem': [
+    { title: 'Resumo da semana de {nome}', body: 'Nesta semana, {nome} não fez missões. Toque para ver o resumo e combinar o próximo passo.' },
+    { title: 'A semana de {nome} em resumo', body: '{nome} não fez missões nesta semana. Toque para ver o resumo e pensar no próximo passo juntos.' },
+    { title: 'Resumo pronto, sem missões', body: 'Nesta semana, {nome} não fez missões. Acompanhar de perto ajuda a retomar o ritmo na próxima.' },
+    { title: 'Como foi a semana de {nome}', body: '{nome} não fez missões nesta semana. Veja o resumo e combine um horário curto para recomeçar.' },
+    { title: 'Semana encerrada para {nome}', body: 'Nesta semana, {nome} não fez missões. O relatório está pronto para você ver e planejar a próxima.' },
+  ],
+  'repeticao1-com': [
+    { title: 'Só para não passar despercebido 🌱', body: '{fato} É importante: é o desenvolvimento do seu filho. Toque para ver o resumo.' },
+    { title: 'Passando para lembrar 🌱', body: '{fato} Vale olhar o relatório e ver como está o desempenho.' },
+    { title: 'Não deixe para depois', body: '{fato} Acompanhar de perto faz diferença no desenvolvimento. Toque para ver.' },
+    { title: 'Um lembrete rápido', body: '{fato} O resumo está pronto no painel para você conferir.' },
+    { title: 'Para você não perder 🌱', body: '{fato} Veja onde foi bem e onde precisa de atenção.' },
+  ],
+  'repeticao1-sem': [
+    { title: 'Só para não passar despercebido 🌱', body: '{fato} É importante: é o desenvolvimento do seu filho. Toque para ver o resumo.' },
+    { title: 'Passando para lembrar 🌱', body: '{fato} Uma missão curta hoje já retoma o ritmo.' },
+    { title: 'Não deixe para depois', body: '{fato} Acompanhar de perto faz diferença no desenvolvimento. Toque para ver.' },
+    { title: 'Um lembrete rápido', body: '{fato} Que tal combinar um horário curto de estudo?' },
+    { title: 'Para você não perder 🌱', body: '{fato} Poucos minutos hoje já colocam o estudo em dia.' },
+  ],
+  'repeticao2-com': [
+    { title: 'Último lembrete sobre {nome}', body: '{fato} Não deixe passar: acompanhar de perto faz diferença no desenvolvimento dele. Toque para ver.' },
+    { title: 'Último aviso desta semana', body: '{fato} É o desenvolvimento do seu filho: toque para ver o resumo.' },
+    { title: 'Antes de fechar a semana', body: '{fato} Não deixe passar despercebido: veja o relatório no painel.' },
+    { title: 'Só mais este lembrete 🌱', body: '{fato} Acompanhar de perto ajuda {nome} a manter o ritmo. Toque para ver.' },
+    { title: 'Fechando os lembretes', body: '{fato} O resumo continua no painel quando você puder olhar.' },
+  ],
+  'repeticao2-sem': [
+    { title: 'Último lembrete sobre {nome}', body: '{fato} Não deixe passar: acompanhar de perto faz diferença no desenvolvimento dele. Toque para ver.' },
+    { title: 'Último aviso desta semana', body: '{fato} É o desenvolvimento do seu filho: toque para ver o resumo.' },
+    { title: 'Antes de fechar a semana', body: '{fato} Não deixe passar despercebido: uma missão curta já recomeça o ritmo.' },
+    { title: 'Só mais este lembrete 🌱', body: '{fato} Acompanhar de perto ajuda {nome} a retomar o estudo. Toque para ver.' },
+    { title: 'Fechando os lembretes', body: '{fato} O resumo continua no painel quando você puder olhar.' },
+  ],
+}
+
+/**
+ * Rotação determinística, sem IA e sem leitura extra: o índice sai
+ * de (responsável + número da semana + posição do aviso na semana).
+ * - Na mesma semana, cada aviso (quarta, repetições da quarta,
+ *   sexta, repetições da sexta) usa posição diferente e banco
+ *   próprio: nenhum texto se repete para o mesmo responsável.
+ * - Na semana seguinte o número da semana sobe 1: a variação de
+ *   cada situação muda em relação à semana anterior.
+ * - Responsáveis diferentes começam em pontos diferentes do banco.
+ */
+function hashEstavel(texto) {
+  let h = 0
+  const s = String(texto || '')
+  for (let i = 0; i < s.length; i++) h = ((h << 5) - h + s.charCodeAt(i)) | 0
+  return Math.abs(h)
+}
+
+function numeroDaSemana(semanaISO) {
+  const t = Date.parse(`${semanaISO}T12:00:00Z`)
+  if (!Number.isFinite(t)) return 0
+  return Math.floor(t / (7 * 24 * 3600 * 1000))
+}
+
+// Posição de cada aviso dentro da semana (quarta e sexta em bancos
+// diferentes; repetições deslocadas para nunca cair no mesmo texto).
+function posicaoNaSemana(tipo, etapa) {
+  if (!etapa) return 0
+  const base = tipo === 'resumo-sexta' ? 2 : 0
+  return base + etapa // rep1 quarta=1, rep2 quarta=2, rep1 sexta=3, rep2 sexta=4
+}
+
+function escolherVariacao({ situacao, tipo, etapa, responsavelId, semanaISO }) {
+  const banco = BANCO_PUSH[situacao]
+  const indice = (hashEstavel(responsavelId) + numeroDaSemana(semanaISO) + posicaoNaSemana(tipo, etapa)) % banco.length
+  return banco[indice]
+}
+
+function preencher(modelo, { nome, n, d }) {
+  const fato = n > 0
+    ? `${nome} fez ${n} ${n === 1 ? 'missão' : 'missões'} nesta semana.`
+    : `${nome} ainda não fez missão nesta semana.`
+  const troca = (texto) => texto
+    .replaceAll('{nome}', nome)
+    .replaceAll('{n}', String(n))
+    .replaceAll('{d}', String(d))
+    .replaceAll('{missoes}', n === 1 ? 'missão' : 'missões')
+    .replaceAll('{dias}', d === 1 ? 'dia' : 'dias')
+    .replaceAll('{fato}', fato)
+  return { title: troca(modelo.title), body: troca(modelo.body) }
+}
+
+function dadosMensagem({ nome, missoesSemana, diasSemana }) {
   return {
-    title: `Um lembrete sobre ${quem}`,
-    body: `${quem} ainda não fez missão nesta semana. Uma missão curta hoje já mantém o ritmo.`,
+    nome: (nome || 'Seu filho').trim() || 'Seu filho',
+    n: Number.isFinite(missoesSemana) ? Math.max(0, Math.trunc(missoesSemana)) : 0,
+    d: Number.isFinite(diasSemana) ? Math.max(0, Math.trunc(diasSemana)) : 0,
   }
+}
+
+/**
+ * Mensagem original (quarta 20h / sexta 16h), com variação da
+ * semana. Sem responsavelId/semanaISO cai na primeira variação,
+ * que é o texto aprovado pelo Thiago.
+ */
+function montarMensagemPush({ tipo, nome, missoesSemana, diasSemana, responsavelId, semanaISO }) {
+  const dados = dadosMensagem({ nome, missoesSemana, diasSemana })
+  const situacao = `${tipo === 'resumo-sexta' ? 'sexta' : 'quarta'}-${dados.n > 0 ? 'com' : 'sem'}`
+  return preencher(escolherVariacao({ situacao, tipo, etapa: 0, responsavelId, semanaISO }), dados)
+}
+
+/**
+ * Repetições do "receber depois" (original + até 2, máx. 3 no
+ * ciclo; para ao abrir o painel). Importância sem culpa, sem
+ * promessa, número real recalculado na hora do envio.
+ */
+function montarMensagemRepeticao({ tipo, etapa, nome, missoesSemana, responsavelId, semanaISO }) {
+  const dados = dadosMensagem({ nome, missoesSemana, diasSemana: 0 })
+  const e = etapa === 1 ? 1 : 2
+  const situacao = `repeticao${e}-${dados.n > 0 ? 'com' : 'sem'}`
+  return preencher(escolherVariacao({ situacao, tipo, etapa: e, responsavelId, semanaISO }), dados)
 }
 
 /**
@@ -110,27 +229,7 @@ function tokenMorto(codigoErro) {
 // resumo semanal escrito no painel continua sendo gerado às 20h.
 const HORARIOS_PUSH = { 'lembrete-quarta': '0 20 * * 3', 'resumo-sexta': '0 16 * * 5' }
 
-// Repetições (pedido do Thiago, 28/12/2026): original + até 2
-// repetições se tocar "receber depois" ou não abrir; para ao abrir o
-// painel. Textos AGUARDANDO APROVAÇÃO dele — envio real segue travado
-// por config/push. Importância sem culpa, sem promessa, número real.
-function montarMensagemRepeticao({ tipo, etapa, nome, missoesSemana }) {
-  const quem = (nome || 'Seu filho').trim() || 'Seu filho'
-  const n = Number.isFinite(missoesSemana) ? Math.max(0, Math.trunc(missoesSemana)) : 0
-  const fato = n > 0
-    ? `${quem} fez ${n} ${n === 1 ? 'missão' : 'missões'} nesta semana.`
-    : `${quem} ainda não fez missão nesta semana.`
-  if (etapa === 1) {
-    return {
-      title: `Só para não passar despercebido 🌱`,
-      body: `${fato} É importante: é o desenvolvimento do seu filho. Toque para ver o resumo.`,
-    }
-  }
-  return {
-    title: `Último lembrete sobre ${quem}`,
-    body: `${fato} Não deixe passar: acompanhar de perto faz diferença no desenvolvimento dele. Toque para ver.`,
-  }
-}
+
 
 // Horário de sono: repetição nunca cai de madrugada; empurra para 8h.
 function ajustarForaDoSono(data) {
@@ -154,4 +253,4 @@ function validarPedidoAdiar({ token, tipo } = {}) {
   return { token, tipo }
 }
 
-module.exports = { TIPOS_PUSH, HORARIOS_PUSH, ADIAR_PUSH_HORAS, montarMensagemRepeticao, ajustarForaDoSono, validarPedidoAdiar, decidirPush, montarMensagemPush, montarApresentacaoPush, tokenMorto }
+module.exports = { TIPOS_PUSH, HORARIOS_PUSH, ADIAR_PUSH_HORAS, BANCO_PUSH, escolherVariacao, montarMensagemRepeticao, ajustarForaDoSono, validarPedidoAdiar, decidirPush, montarMensagemPush, montarApresentacaoPush, tokenMorto }

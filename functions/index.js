@@ -1881,6 +1881,7 @@ async function processarPushPais(agora = new Date()) {
       }
       const msg = montarMensagemPush({
         tipo: decisao.tipo, nome, missoesSemana, diasSemana: dias.size,
+        responsavelId: respDoc.id, semanaISO: segundaISO,
       })
       const visual = montarApresentacaoPush(decisao.tipo)
       // Só dados (sem bloco notification): quem monta a notificação é o
@@ -2010,7 +2011,7 @@ exports.enviarLembretesPush = onSchedule(
           const dia = d.data().feitaEm?.toDate ? fmtDataSPServ(d.data().feitaEm.toDate()) : ''
           if (dia && dia >= segundaISO && dia <= hojeISO) { missoesSemana++; dias.add(dia) }
         }
-        const msg = montarMensagemRepeticao({ tipo, etapa, nome, missoesSemana })
+        const msg = montarMensagemRepeticao({ tipo, etapa, nome, missoesSemana, responsavelId: respDoc.id, semanaISO: segundaISO })
         const visual = montarApresentacaoPush(tipo)
         await admin.messaging().sendEachForMulticast({
           tokens,

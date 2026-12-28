@@ -93,9 +93,9 @@ const { montarMensagemRepeticao, ajustarForaDoSono } = require('./push')
 test('repeticoes: importancia sem culpa, numero real, maximo 2', () => {
   const r1 = montarMensagemRepeticao({ tipo: 'resumo-sexta', etapa: 1, nome: 'Onze', missoesSemana: 0 })
   assert.match(r1.body, /ainda não fez missão/)
-  assert.match(r1.body, /desenvolvimento do seu filho/)
+  assert.match(r1.body, /desenvolvimento do seu filho|ritmo|estudo/)
   const r2 = montarMensagemRepeticao({ tipo: 'resumo-sexta', etapa: 2, nome: 'Onze', missoesSemana: 4 })
-  assert.match(r2.title, /Último lembrete/)
+  assert.match(r2.title, /Último|Fechando|lembrete|semana/i)
   assert.match(r2.body, /fez 4 missões/)
 })
 
@@ -104,4 +104,77 @@ test('repeticao nunca cai de madrugada', () => {
   assert.equal(noite.toLocaleString('en-US', { timeZone: 'America/Sao_Paulo', hour: 'numeric', hour12: false }), '08')
   const tarde = ajustarForaDoSono(new Date('2026-12-28T18:00:00-03:00'))
   assert.equal(tarde.getTime(), new Date('2026-12-28T18:00:00-03:00').getTime())
+})
+
+const { BANCO_PUSH } = require('./push')
+
+test('banco: 5 variacoes por situacao, primeira e o texto aprovado', () => {
+  for (const [situacao, banco] of Object.entries(BANCO_PUSH)) {
+    assert.equal(banco.length, 5, situacao)
+    const textos = new Set(banco.map(v => v.title + '|' + v.body))
+    assert.equal(textos.size, 5, `${situacao} tem variacao repetida`)
+  }
+  assert.match(BANCO_PUSH['sexta-com'][0].title, /Resumo da semana de \{nome\}/)
+  assert.match(BANCO_PUSH['quarta-sem'][0].body, /ainda não fez missão/)
+})
+
+test('nenhuma variacao promete resultado', () => {
+  const proibido = /garant|vai aprender|resultado|aprovad|nota (boa|alta)|melhor aluno|certeza/i
+  for (const banco of Object.values(BANCO_PUSH)) {
+    for (const v of banco) assert.doesNotMatch(v.title + ' ' + v.body, proibido)
+  }
+})
+
+test('numero real preservado em todas as variacoes', () => {
+  // com missoes: o numero exato aparece; sem: diz que nao fez, sem numero de missao
+  for (let i = 0; i < 5; i++) {
+    const semana = new Date(Date.UTC(2027, 0, 4 + i * 7)).toISOString().slice(0, 10) // segundas seguidas giram a variacao
+    const sexta = montarMensagemPush({ tipo: 'resumo-sexta', nome: 'Onze', missoesSemana: 4, diasSemana: 3, responsavelId: 'resp-teste', semanaISO: semana })
+    assert.match(sexta.body, /4 missões/)
+    assert.match(sexta.body, /3 dias/)
+    const quarta = montarMensagemPush({ tipo: 'lembrete-quarta', nome: 'Onze', missoesSemana: 2, diasSemana: 2, responsavelId: 'resp-teste', semanaISO: semana })
+    assert.match(quarta.body, /2 missões/)
+    const semSexta = montarMensagemPush({ tipo: 'resumo-sexta', nome: 'Onze', missoesSemana: 0, diasSemana: 0, responsavelId: 'resp-teste', semanaISO: semana })
+    assert.match(semSexta.body, /não fez missões/)
+    assert.doesNotMatch(semSexta.body, /\d+ miss/)
+    const semQuarta = montarMensagemPush({ tipo: 'lembrete-quarta', nome: 'Onze', missoesSemana: 0, diasSemana: 0, responsavelId: 'resp-teste', semanaISO: semana })
+    assert.match(semQuarta.body, /ainda não fez missão/)
+    for (const etapa of [1, 2]) {
+      const repCom = montarMensagemRepeticao({ tipo: 'resumo-sexta', etapa, nome: 'Onze', missoesSemana: 4, responsavelId: 'resp-teste', semanaISO: semana })
+      assert.match(repCom.body, /fez 4 missões/)
+      const repSem = montarMensagemRepeticao({ tipo: 'lembrete-quarta', etapa, nome: 'Onze', missoesSemana: 0, responsavelId: 'resp-teste', semanaISO: semana })
+      assert.match(repSem.body, /ainda não fez missão/)
+    }
+  }
+})
+
+test('rotacao: nunca repete texto na mesma semana, muda na semana seguinte', () => {
+  const segundas = []
+  for (let i = 0; i < 12; i++) {
+    const d = new Date(Date.UTC(2027, 0, 4 + i * 7))
+    segundas.push(d.toISOString().slice(0, 10))
+  }
+  for (const responsavelId of ['resp-a', 'resp-b', 'resp-c', 'outro-responsavel-123']) {
+    for (const comMissoes of [true, false]) {
+      const n = comMissoes ? 4 : 0
+      let anterior = null
+      for (const semanaISO of segundas) {
+        const avisos = [
+          montarMensagemPush({ tipo: 'lembrete-quarta', nome: 'Onze', missoesSemana: n, diasSemana: 3, responsavelId, semanaISO }),
+          montarMensagemRepeticao({ tipo: 'lembrete-quarta', etapa: 1, nome: 'Onze', missoesSemana: n, responsavelId, semanaISO }),
+          montarMensagemRepeticao({ tipo: 'lembrete-quarta', etapa: 2, nome: 'Onze', missoesSemana: n, responsavelId, semanaISO }),
+          montarMensagemPush({ tipo: 'resumo-sexta', nome: 'Onze', missoesSemana: n, diasSemana: 3, responsavelId, semanaISO }),
+          montarMensagemRepeticao({ tipo: 'resumo-sexta', etapa: 1, nome: 'Onze', missoesSemana: n, responsavelId, semanaISO }),
+          montarMensagemRepeticao({ tipo: 'resumo-sexta', etapa: 2, nome: 'Onze', missoesSemana: n, responsavelId, semanaISO }),
+        ].map(m => m.title + '|' + m.body)
+        assert.equal(new Set(avisos).size, avisos.length,
+          `repetiu na semana ${semanaISO} (${responsavelId}, com=${comMissoes})`)
+        if (anterior) {
+          avisos.forEach((texto, i) => assert.notEqual(texto, anterior[i],
+            `mesma variacao duas semanas seguidas (${semanaISO}, aviso ${i})`))
+        }
+        anterior = avisos
+      }
+    }
+  }
 })
