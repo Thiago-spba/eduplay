@@ -17,14 +17,15 @@ test("permissão de notificação só é pedida no painel, nunca na inicial", ()
   assert.match(servico, /Notification\.requestPermission\(\)/);
   const painel = ler("src/components/ResumoPais.jsx");
   assert.match(painel, /Avisos no celular/);
-  assert.match(painel, /quarta e sexta, às 20h/);
+  assert.match(painel, /quarta às 20h e sexta às 16h/);
 });
 
 test("envio real travado por config/push até aprovação dos textos", () => {
   const servidor = ler("functions/index.js");
   assert.match(servidor, /collection\('config'\)\.doc\('push'\)/);
   assert.match(servidor, /ativado !== true/);
-  assert.match(servidor, /schedule: '0 20 \* \* 3,5'/);
+  assert.match(servidor, /HORARIOS_PUSH\['lembrete-quarta'\]/);
+  assert.match(servidor, /HORARIOS_PUSH\['resumo-sexta'\]/);
   // token inválido é removido do cadastro
   assert.match(servidor, /tokenMorto\(/);
 });

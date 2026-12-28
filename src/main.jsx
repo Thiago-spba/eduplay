@@ -23,6 +23,14 @@ if ("serviceWorker" in navigator) {
       setInterval(conferir, 60 * 60 * 1000);
     })
     .catch(() => {});
+  // SW novo assumiu (versão nova publicada): recarrega uma vez para
+  // ninguém ficar com tela velha misturada com arquivo novo.
+  let jaRecarregou = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (jaRecarregou) return;
+    jaRecarregou = true;
+    window.location.reload();
+  });
 }
 
 ReactDOM.createRoot(document.getElementById("root")).render(

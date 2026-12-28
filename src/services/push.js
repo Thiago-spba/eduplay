@@ -12,7 +12,13 @@ import { doc, getDoc, setDoc, arrayUnion, arrayRemove } from "firebase/firestore
 import { db } from "./firebaseDb";
 import { app } from "./firebaseApp";
 
-const CHAVE_VAPID = import.meta.env.VITE_FIREBASE_VAPID_KEY;
+// A chave PÚBLICA de Web Push não é segredo (vai no site de qualquer
+// jeito). Ela pode vir da variável de publicação OU ficar embutida
+// aqui — assim não depende de editar o workflow de publicação.
+// Preencher com a chave pública gerada no console do Firebase
+// (Configurações do projeto → Cloud Messaging → Configuração da Web).
+const CHAVE_PUBLICA_EMBUTIDA = "";
+const CHAVE_VAPID = import.meta.env.VITE_FIREBASE_VAPID_KEY || CHAVE_PUBLICA_EMBUTIDA;
 
 export function pushConfigurado() {
   return Boolean(CHAVE_VAPID);

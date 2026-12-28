@@ -246,7 +246,7 @@ export function CaixaResumos({ c, uid }) {
   );
 }
 
-/** Config: avisos push neste aparelho (quarta e sexta, às 20h) */
+/** Config: avisos push neste aparelho (quarta 20h, sexta 16h) */
 export function AvisosPush({ c, uid }) {
   const [estado, setEstado] = useState("carregando");
   const [erro, setErro] = useState("");
@@ -294,9 +294,9 @@ export function AvisosPush({ c, uid }) {
     preparando: "Os avisos no celular estão sendo preparados e ainda não estão ativos. Os resumos continuam chegando aqui no painel.",
     "nao-suportado": "Este aparelho ou navegador não recebe avisos do EduPlay. No iPhone, instale o EduPlay na tela inicial para receber. Os resumos continuam aqui no painel.",
     bloqueado: "Os avisos estão bloqueados nas configurações do navegador deste aparelho. Para receber, libere as notificações do EduPlay nas configurações do site e volte aqui.",
-    desativado: "Receba um aviso na quarta e outro na sexta, às 20h, junto do resumo da semana. Só nestes horários, sem propaganda.",
+    desativado: "Receba um aviso na quarta às 20h e outro na sexta às 16h. Se não puder ver na hora, toque em \u201cReceber depois\u201d e ele volta em 2 horas. Sem propaganda.",
     ativando: "Ativando... confirme a permissão que o aparelho pedir.",
-    ativado: "✅ Avisos ativados neste aparelho: quarta e sexta, às 20h, junto do resumo. Para parar, toque em desativar ou desligue os resumos acima.",
+    ativado: "✅ Avisos ativados neste aparelho: quarta às 20h e sexta às 16h. Para parar, toque em desativar ou desligue os resumos acima.",
   }[estado];
 
   return (

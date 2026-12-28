@@ -22,7 +22,7 @@ test("login: só a versão nova (Google) existe no código", () => {
 
 test("cache: página antiga não volta (cache novo + conferência de atualização)", () => {
   const vite = ler("../../vite.config.js");
-  assert.match(vite, /cacheName: 'paginas-v2'/);
+  assert.match(vite, /cacheName: 'paginas-v3'/);
   const main = ler("../main.jsx");
   assert.match(main, /registro\.update\(\)/);
 });
