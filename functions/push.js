@@ -8,10 +8,19 @@
 // ativou os avisos no painel e mantém resumo ligado.
 //
 // TRAVA DE APROVAÇÃO: o envio real só acontece com config/push
-// { ativado: true } no Firestore. Sem esse documento, nada é enviado —
-// os textos abaixo são MODELOS para o Thiago aprovar antes de ligar.
+// { ativado: true } no Firestore. Sem esse documento, nada é enviado.
+// Os textos abaixo foram APROVADOS pelo Thiago em 28/12/2026 às 14:54
+// ("Tá pode fazer sim"), sem mudança. Ligar continua sendo decisão
+// dele: gerar a chave VAPID no Firebase e criar config/push.
 // Nenhum número é inventado: missões e dias vêm dos dados reais da
 // semana; sem missão feita, a mensagem diz isso com todas as letras.
+//
+// PERSONALIZAÇÃO (pedido do Thiago, 28/12/2026: "cards personalizados,
+// com a cara do Play"): quem desenha a notificação é o sistema do
+// aparelho, não o site — não é um card livre. O que dá para mandar:
+// ícone do EduPlay, badge monocromático (Android), imagem grande do
+// card do resumo (Android/Chrome expandido; iPhone ignora), vibração
+// padrão e clique direto na seção certa do painel do responsável.
 
 const TIPOS_PUSH = ['lembrete-quarta', 'resumo-sexta']
 
@@ -35,8 +44,8 @@ function decidirPush({ diaSemana, frequencias, ultimoPushChave, hojeISO }) {
 }
 
 /**
- * Modelos de mensagem (título + corpo) para aprovação do Thiago.
- * Curtos, voz para o responsável, dado real quando existe.
+ * Modelos de mensagem (título + corpo), aprovados pelo Thiago em
+ * 28/12/2026. Curtos, voz para o responsável, dado real quando existe.
  */
 function montarMensagemPush({ tipo, nome, missoesSemana, diasSemana }) {
   const n = Number.isFinite(missoesSemana) ? Math.max(0, Math.trunc(missoesSemana)) : 0
@@ -67,6 +76,26 @@ function montarMensagemPush({ tipo, nome, missoesSemana, diasSemana }) {
   }
 }
 
+/**
+ * Apresentação com a cara do EduPlay + destino do clique.
+ * - Sexta (resumo da semana): abre o painel direto na aba Relatório.
+ * - Quarta (lembrete): abre a Visão, onde fica a caixa de resumos.
+ * A imagem é o card do resumo já usado no compartilhamento; só o
+ * Android/Chrome mostra imagem grande na notificação expandida.
+ */
+const SITE = 'https://eduplay.olloapp.com.br'
+function montarApresentacaoPush(tipo) {
+  const secao = tipo === 'resumo-sexta' ? 'relatorio' : 'visao'
+  return {
+    url: `/pais?secao=${secao}`,
+    link: `${SITE}/pais?secao=${secao}`,
+    icon: `${SITE}/icons/icon-512.png`,
+    badge: `${SITE}/icons/badge-96.png`,
+    image: `${SITE}/cards/pai-resumo.jpg`,
+    tag: `eduplay-${tipo}`,
+  }
+}
+
 /** Erros do FCM que significam token morto: remover do cadastro. */
 function tokenMorto(codigoErro) {
   return [
@@ -76,4 +105,4 @@ function tokenMorto(codigoErro) {
   ].includes(String(codigoErro || ''))
 }
 
-module.exports = { TIPOS_PUSH, decidirPush, montarMensagemPush, tokenMorto }
+module.exports = { TIPOS_PUSH, decidirPush, montarMensagemPush, montarApresentacaoPush, tokenMorto }

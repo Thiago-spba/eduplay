@@ -3152,7 +3152,14 @@ export default function PaisPage({ userPai, timer }) {
   const [msgBloqueio, setMsgBloqueio] = useState("");
   const [salvandoBloqueio, setSalvandoBloqueio] = useState(false);
 
-  const [secao, setSecao] = useState("visao");
+  // A seção pode vir no endereço (?secao=relatorio): é para onde o
+  // clique na notificação push leva o responsável direto.
+  const [secao, setSecao] = useState(() => {
+    const pedida = new URLSearchParams(window.location.search).get("secao");
+    return ["visao", "missoes", "relatorio", "orientacao", "config", "assinar"].includes(pedida)
+      ? pedida
+      : "visao";
+  });
   const [verDetalhesFilho, setVerDetalhesFilho] = useState(false);
   const [missoesExpandidas, setMissoesExpandidas] = useState({});
   const [config, setConfig] = useState({

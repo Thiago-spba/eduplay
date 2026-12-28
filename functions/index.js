@@ -19,7 +19,7 @@ const { exigirAppCheck } = require('./appcheck')
 const { estadoDescanso, ehFeriadoNacionalISO, ehSextaSP, hojeISO_SP, segundaDaSemanaISO, proximaSegundaISO } = require('./calendario')
 const { escolherPontoFraco, temaRevisao, relatorioDiagnostico } = require('./pontosFracos')
 const { periodosDosResumos, periodoAnteriorDe, montarResumo, normalizarFrequencias } = require('./resumo')
-const { decidirPush, montarMensagemPush, tokenMorto } = require('./push')
+const { decidirPush, montarMensagemPush, montarApresentacaoPush, tokenMorto } = require('./push')
 const { montarGabarito } = require('./diagnostico')
 const {
   MAX_TOKENS_MENSAGEM_PAIS, MAX_TOKENS_ORIENTACAO_PAIS,
@@ -1823,8 +1823,11 @@ exports.enviarResumos = onSchedule(
 // Só recebe quem ativou os avisos no painel (pushTokens no documento).
 //
 // TRAVA DE APROVAÇÃO (28/12/2026): sem config/push { ativado: true } no
-// Firestore, NADA é enviado. Os textos são modelos (functions/push.js)
-// aguardando aprovação do Thiago; ligar é criar esse documento.
+// Firestore, NADA é enviado. Os textos (functions/push.js) foram
+// aprovados pelo Thiago em 28/12/2026 às 14:54; ligar o envio é criar
+// esse documento depois de gerar a chave VAPID no Firebase.
+// Apresentação personalizada: ícone, badge, imagem do card e clique
+// direto na seção do painel (Relatório na sexta, Visão na quarta).
 // Token inválido é removido do cadastro; nenhum dado novo além do token.
 // ═══════════════════════════════════════════════════════════════════════
 async function processarPushPais(agora = new Date()) {
@@ -1872,10 +1875,21 @@ async function processarPushPais(agora = new Date()) {
       const msg = montarMensagemPush({
         tipo: decisao.tipo, nome, missoesSemana, diasSemana: dias.size,
       })
+      const visual = montarApresentacaoPush(decisao.tipo)
+      // Só dados (sem bloco notification): quem monta a notificação é o
+      // service worker, com ícone/badge/imagem/vibração. Se mandássemos
+      // os dois, o aparelho mostraria a notificação duplicada.
       const resultado = await admin.messaging().sendEachForMulticast({
         tokens,
-        data: { title: msg.title, body: msg.body, url: '/pais' },
-        webpush: { fcmOptions: { link: 'https://eduplay.olloapp.com.br/pais' } },
+        data: {
+          title: msg.title, body: msg.body,
+          url: visual.url, icon: visual.icon, badge: visual.badge,
+          image: visual.image, tag: visual.tag,
+        },
+        webpush: {
+          headers: { Urgency: 'normal', TTL: '86400' },
+          fcmOptions: { link: visual.link },
+        },
       })
       const vivos = tokens.filter((_, i) =>
         resultado.responses[i].success || !tokenMorto(resultado.responses[i].error?.code))

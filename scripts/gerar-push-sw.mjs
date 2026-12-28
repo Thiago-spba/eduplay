@@ -43,17 +43,27 @@ const messaging = firebase.messaging();
 messaging.onBackgroundMessage((payload) => {
   const dados = payload.data || {};
   const titulo = dados.title || "EduPlay";
+  // Apresentação com a cara do EduPlay (pedido do Thiago, 28/12/2026).
+  // Quem desenha é o sistema: Android/Chrome mostra ícone, badge,
+  // imagem grande ao expandir e o botão de ação; iPhone mostra só
+  // título, texto e ícone do app instalado.
   self.registration.showNotification(titulo, {
     body: dados.body || "",
-    icon: "/icons/icon-192.png",
-    badge: "/icons/icon-192.png",
-    data: { url: dados.url || "/pais" },
+    icon: dados.icon || "/icons/icon-512.png",
+    badge: dados.badge || "/icons/badge-96.png",
+    image: dados.image || "/cards/pai-resumo.jpg",
+    tag: dados.tag || "eduplay-aviso",
+    lang: "pt-BR",
+    dir: "ltr",
+    vibrate: [120, 60, 120],
+    actions: [{ action: "abrir", title: "Ver no EduPlay" }],
+    data: { url: dados.url || "/pais?secao=visao" },
   });
 });
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const destino = (event.notification.data && event.notification.data.url) || "/pais";
+  const destino = (event.notification.data && event.notification.data.url) || "/pais?secao=visao";
   event.waitUntil(
     clients.matchAll({ type: "window", includeUncontrolled: true }).then((janelas) => {
       for (const janela of janelas) {

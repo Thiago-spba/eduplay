@@ -47,3 +47,24 @@ test("privacidade explica o código do aparelho para avisos", () => {
   assert.match(privacidade, /digo do aparelho para avisos \(push\)/);
   assert.match(privacidade, /Avisos no celular/);
 });
+
+// Personalização aprovada pelo Thiago em 28/12/2026: cara do EduPlay
+// e clique direto na seção certa do painel, sem mudar os textos.
+test("push personalizado: ícone, badge, imagem e clique na seção certa", () => {
+  const push = ler("functions/push.js");
+  assert.match(push, /montarApresentacaoPush/);
+  assert.match(push, /secao=relatorio|relatorio/);
+  assert.match(push, /icons\/icon-512\.png/);
+  assert.match(push, /icons\/badge-96\.png/);
+  assert.match(push, /cards\/pai-resumo\.jpg/);
+  const servidor = ler("functions/index.js");
+  assert.match(servidor, /montarApresentacaoPush\(decisao\.tipo\)/);
+  const sw = ler("scripts/gerar-push-sw.mjs");
+  assert.match(sw, /badge:/);
+  assert.match(sw, /image:/);
+  assert.match(sw, /vibrate:/);
+  assert.match(sw, /actions:/);
+  const painel = ler("src/pages/PaisPage.jsx");
+  assert.match(painel, /URLSearchParams\(window\.location\.search\)\.get\("secao"\)/);
+  assert.ok(fs.existsSync(path.join(repo, "scripts/gerar-badge.py")));
+});
