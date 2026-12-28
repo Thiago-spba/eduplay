@@ -477,7 +477,7 @@ export default function HomePage({ playerName }) {
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div
                   style={{
-                    fontSize: "0.65rem",
+                    fontSize: "0.72rem",
                     color: c.verdeSub,
                     lineHeight: 1.2,
                   }}
@@ -499,7 +499,7 @@ export default function HomePage({ playerName }) {
                     <div style={{ height: 7, background: "rgba(255,255,255,0.2)", borderRadius: 4, overflow: "hidden", marginTop: 4 }}>
                       <div style={{ height: "100%", width: `${p.barra}%`, background: "linear-gradient(90deg,#FFD700,#FF8A3D)", borderRadius: 4, transition: "width 1s ease" }} />
                     </div>
-                    <div style={{ fontSize: "0.62rem", color: "#E1F5EE", marginTop: 3 }}>{p.sub}</div>
+                    <div style={{ fontSize: "0.72rem", color: "#E1F5EE", marginTop: 3 }}>{p.sub}</div>
                   </>
                 )}
               </div>
@@ -563,7 +563,7 @@ export default function HomePage({ playerName }) {
         )}
         <p
           style={{
-            fontSize: "0.66rem",
+            fontSize: "0.72rem",
             fontWeight: 700,
             color: c.textoSub,
             textTransform: "uppercase",
@@ -660,7 +660,7 @@ export default function HomePage({ playerName }) {
         {/* Semana */}
         <p
           style={{
-            fontSize: "0.66rem",
+            fontSize: "0.72rem",
             fontWeight: 700,
             color: c.textoSub,
             textTransform: "uppercase",
@@ -743,7 +743,7 @@ export default function HomePage({ playerName }) {
               </div>
               <span
                 style={{
-                  fontSize: "0.6rem",
+                  fontSize: "0.72rem",
                   color: d.hoje ? c.texto : c.textoSub,
                   fontWeight: d.hoje ? 700 : 400,
                 }}
@@ -768,7 +768,7 @@ export default function HomePage({ playerName }) {
         {(badges.length > 0 || !fimDeSemana) && (<>
             <p
               style={{
-                fontSize: "0.66rem",
+                fontSize: "0.72rem",
                 fontWeight: 700,
                 color: c.textoSub,
                 textTransform: "uppercase",

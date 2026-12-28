@@ -187,7 +187,7 @@ export default function LoginPage() {
       : "radial-gradient(circle at 50% 20%, #F0FFF8 0%, #E8F4F0 50%, #D4E5E4 100%)",
     card: e ? "rgba(26,43,60,0.85)" : "rgba(255,255,255,0.92)",
     texto: e ? "#E8F4F8" : "#1A2B3C",
-    textoSub: e ? "#8BAFC0" : "#5A7A8A",
+    textoSub: e ? "#A8C4D4" : "#3E5C6B",
     borda: e ? "#2A3F52" : "#E0EEF5",
   };
 
@@ -286,11 +286,11 @@ export default function LoginPage() {
               fontFamily: "'Fredoka', sans-serif",
               fontSize: "1.6rem",
               fontWeight: 700,
-              color: "#3B82F6",
+              color: e ? "#93C5FD" : "#2563EB",
               margin: "0 0 4px",
             }}
           >
-            Área do Responsável
+            Crie sua conta ou entre
           </h1>
           <p
             style={{
@@ -300,7 +300,7 @@ export default function LoginPage() {
               fontWeight: 600,
             }}
           >
-            Gerencie a jornada do seu filho
+            Área do responsável · 5 dias úteis grátis, sem cartão para testar
           </p>
         </div>
 
@@ -370,7 +370,7 @@ export default function LoginPage() {
                 padding: "10px 14px",
                 marginTop: 14,
                 fontSize: "0.82rem",
-                color: "#EF4444",
+                color: e ? "#FCA5A5" : "#B42318",
                 fontWeight: 700,
               }}
             >
@@ -411,6 +411,26 @@ export default function LoginPage() {
               conformidade com o ECA Digital (Lei 15.211/2025).
             </p>
           </div>
+
+          <p
+            style={{
+              margin: "16px 0 0",
+              fontSize: "0.78rem",
+              color: c.textoSub,
+              textAlign: "center",
+              lineHeight: 1.5,
+            }}
+          >
+            Ao entrar, você concorda com os{" "}
+            <a href="/termos" style={{ color: "inherit", fontWeight: 800 }}>
+              Termos de Uso
+            </a>{" "}
+            e a{" "}
+            <a href="/privacidade" style={{ color: "inherit", fontWeight: 800 }}>
+              Privacidade
+            </a>
+            .
+          </p>
         </div>
       </div>
 

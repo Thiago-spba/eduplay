@@ -14,6 +14,9 @@ import { pinValido } from "../utils/pinParental";
 import { precoFamilia, precoTexto, rotuloFilhos, rotuloAdicionarFilhos, tabelaPrecosTexto, textoPorDia } from "../utils/precos";
 import { comprimirFoto, validarArquivoFoto, mensagemErroFoto } from "../utils/fotoUpload";
 import { textoChaveEntrada, textoPlano } from "../utils/textoAcesso";
+import { mensagemPaiParaPai } from "../utils/compartilhar";
+import { compartilharComCard } from "../utils/compartilharCard";
+import { obterMarcaAparelho, marcarTesteUsadoNoAparelho } from "../utils/marcaAparelho";
 import { auth } from "../services/auth";
 import {
   getResponsavel,
@@ -831,7 +834,7 @@ function ModalExcluirConta({ c, e, onConfirmar, onCancelar, carregando }) {
             style={{
               fontFamily: "'Fredoka', sans-serif",
               fontSize: "1.4rem",
-              color: "#EF4444",
+              color: "var(--danger-text)",
               margin: "0 0 8px",
             }}
           >
@@ -927,7 +930,7 @@ function ModalExcluirConta({ c, e, onConfirmar, onCancelar, carregando }) {
             <span
               style={{
                 fontSize: "0.84rem",
-                color: "#EF4444",
+                color: "var(--danger-text)",
                 fontWeight: 700,
                 lineHeight: 1.5,
               }}
@@ -1981,7 +1984,7 @@ function OrientacaoTab({ c, e, filho, getMissoesConcluidas }) {
                     style={{
                       fontSize: "0.68rem",
                       fontWeight: 800,
-                      color: "#00D4AA",
+                      color: "var(--accent)",
                       margin: "0 0 6px",
                       textTransform: "uppercase",
                       letterSpacing: 1,
@@ -2506,8 +2509,8 @@ function OrientacaoTab({ c, e, filho, getMissoesConcluidas }) {
             height: 40,
             borderRadius: 12,
             border: "none",
-            background: !input.trim() || carregando ? c.borda : "#00D4AA",
-            color: "#fff",
+            background: !input.trim() || carregando ? c.borda : "var(--accent)",
+            color: !input.trim() || carregando ? c.textoSub : "var(--sobre-accent)",
             fontSize: "1.1rem",
             cursor: !input.trim() || carregando ? "not-allowed" : "pointer",
             flexShrink: 0,
@@ -2528,7 +2531,7 @@ function OrientacaoTab({ c, e, filho, getMissoesConcluidas }) {
             padding: "13px",
             borderRadius: 14,
             border: "none",
-            background: "#25D366",
+            background: "#0E7A5F",
             color: "#fff",
             fontWeight: 800,
             fontSize: "0.9rem",
@@ -2947,12 +2950,28 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
   );
 }
 
+// Sincroniza o teste grátis com o servidor levando a marca deste
+// aparelho (trava por e-mail + aparelho: quem já usou os 5 dias não
+// ganha outro teste). Se o servidor confirmar que o teste começou,
+// a marca local fica gravada neste aparelho.
+async function sincronizarTrialComAparelho() {
+  const marca = await obterMarcaAparelho().catch(() => null);
+  const res = await httpsCallable(functions, "sincronizarTrialResponsavel")({
+    aparelhoId: marca?.id || null,
+    aparelhoTesteUsadoEm: marca?.testeUsadoEm || null,
+  });
+  if (res.data?.trialInicio) {
+    await marcarTesteUsadoNoAparelho(res.data.trialInicio).catch(() => {});
+  }
+  return res.data;
+}
+
 export default function PaisPage({ userPai, timer }) {
   const navigate = useNavigate();
   // Ao abrir o painel: trial do responsável sincronizado/espelhado e PIN
   // antigo migrado para fora do documento da criança (silencioso).
   useEffect(() => {
-    httpsCallable(functions, "sincronizarTrialResponsavel")({}).catch(() => {});
+    sincronizarTrialComAparelho().catch(() => {});
     httpsCallable(functions, "migrarPinParental")({}).catch(() => {});
   }, []);
   const { tema, alternarTema } = useTema();
@@ -3079,7 +3098,7 @@ export default function PaisPage({ userPai, timer }) {
     texto: e ? "#E8F4F8" : "#1A2B3C",
     textoSub: e ? "#9FB8C6" : "#4F6B7A",
     borda: e ? "#2A4356" : "#D7E5F0",
-    accent: "#00D4AA",
+    accent: e ? "#00D4AA" : "#0A7C66",
     azul: "#3B82F6",
   };
 
@@ -3437,9 +3456,11 @@ export default function PaisPage({ userPai, timer }) {
         await criarCrianca(codigo, dados);
         novos.push({ id: codigo, ...dados });
       }
-      // Trial é do responsável: espelha o início já existente nas
-      // crianças novas, para não ganharem 5 dias novos.
-      httpsCallable(functions, "sincronizarTrialResponsavel")({}).catch(() => {});
+      // Trial é do responsável (e do e-mail dele): espelha o início já
+      // existente nas crianças novas, para não ganharem 5 dias novos.
+      // Aguarda a sincronização para a criança já nascer com o relógio
+      // certo — inclusive quem já usou o teste com este e-mail.
+      await sincronizarTrialComAparelho().catch(() => {});
       setFilhos((prev) => [...prev, ...novos]);
       setFilho(novos[0]);
       setCodigosGerados(novos);
@@ -3637,15 +3658,20 @@ export default function PaisPage({ userPai, timer }) {
       "_blank",
     );
   };
-  const compartilharOrgulhoWhatsApp = () => {
-    const nome = filho?.nome?.split(" ")[0] || "meu filho";
-    const dias = sequenciaAtual(progresso);
-    const total = Object.values(missoesPorDisc).reduce((a, arr) => a + (arr?.length || 0), 0);
-    const link = `https://eduplay.olloapp.com.br/agente/${gerarSlug(filho?.nome, filho?.id)}`;
-    const msg = dias >= 3
-      ? `${nome} esta estudando ha ${dias} dias seguidos com o EduPlay! Juntos ja completamos ${total} missoes. Experimenta gratis: ${link}`
-      : `Descobri um app que faz meu filho estudar sem reclamar. ${nome} acabou de concluir as missoes de hoje pelo EduPlay. Experimenta gratis: eduplay.olloapp.com.br`;
-    window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, "_blank");
+  // Pai indicando para outro pai: mensagem própria (compartilhar.js),
+  // com o link do site — nunca o link/código da criança.
+  const compartilharOrgulhoWhatsApp = async () => {
+    const msg = mensagemPaiParaPai({
+      nomeFilho: filho?.nome,
+      diasSeguidos: sequenciaAtual(progresso),
+      totalMissoes: Object.values(missoesPorDisc).reduce((a, arr) => a + (arr?.length || 0), 0),
+    });
+    // Card de imagem + texto quando o aparelho suporta; senão, link do
+    // WhatsApp só com texto (a prévia do link mostra o og-card).
+    const resultado = await compartilharComCard({ publico: "pai-pai", texto: msg });
+    if (resultado === "indisponivel") {
+      window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, "_blank");
+    }
   };
 
   const handleLogout = async () => {
@@ -3923,7 +3949,7 @@ export default function PaisPage({ userPai, timer }) {
                   padding: "10px 14px",
                   marginBottom: 14,
                   fontSize: "0.82rem",
-                  color: "#EF4444",
+                  color: "var(--danger-text)",
                   fontWeight: 700,
                 }}
               >
@@ -3941,7 +3967,7 @@ export default function PaisPage({ userPai, timer }) {
                 background:
                   !aceitouECA || !aceitouTermos || salvandoECA
                     ? c.borda
-                    : `linear-gradient(135deg, ${c.accent}, #0099FF)`,
+                    : `linear-gradient(135deg, ${c.accent}, #0066CC)`,
                 color: !aceitouECA || !aceitouTermos ? c.textoSub : "#fff",
                 fontWeight: 900,
                 fontSize: "1rem",
@@ -4199,7 +4225,7 @@ export default function PaisPage({ userPai, timer }) {
                     borderRadius: 10,
                     padding: "10px 14px",
                     fontSize: "0.82rem",
-                    color: "#EF4444",
+                    color: "var(--danger-text)",
                     fontWeight: 700,
                   }}
                 >
@@ -4216,7 +4242,7 @@ export default function PaisPage({ userPai, timer }) {
                   border: "none",
                   background: salvandoFilho
                     ? c.borda
-                    : `linear-gradient(135deg, ${c.accent}, #0099FF)`,
+                    : `linear-gradient(135deg, ${c.accent}, #0066CC)`,
                   color: "#fff",
                   fontWeight: 900,
                   fontSize: "1rem",
@@ -4265,7 +4291,7 @@ export default function PaisPage({ userPai, timer }) {
                 </div>
                 <button
                   onClick={() => window.open(`https://wa.me/?text=${encodeURIComponent(`${nome}, criei sua conta no EduPlay! 🎉\n\n${link}\n\nCódigo: *${f.id}*`)}`, "_blank")}
-                  style={{ width: "100%", padding: "14px", borderRadius: 14, border: "none", background: "#25D366", color: "#fff", fontWeight: 900, fontSize: "0.95rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", boxSizing: "border-box" }}
+                  style={{ width: "100%", padding: "14px", borderRadius: 14, border: "none", background: "#0E7A5F", color: "#fff", fontWeight: 900, fontSize: "0.95rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", boxSizing: "border-box" }}
                 >
                   📲 Enviar para {nome} pelo WhatsApp
                 </button>
@@ -4274,7 +4300,7 @@ export default function PaisPage({ userPai, timer }) {
           })}
           <button
             onClick={() => window.location.reload()}
-            style={{ width: "100%", padding: "14px", borderRadius: 14, border: "none", background: `linear-gradient(135deg, ${c.accent}, #0099FF)`, color: "#fff", fontWeight: 900, fontSize: "1rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", boxSizing: "border-box" }}
+            style={{ width: "100%", padding: "14px", borderRadius: 14, border: "none", background: `linear-gradient(135deg, ${c.accent}, #0066CC)`, color: "#fff", fontWeight: 900, fontSize: "1rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", boxSizing: "border-box" }}
           >
             Ir para o painel →
           </button>
@@ -4508,7 +4534,7 @@ export default function PaisPage({ userPai, timer }) {
                     lineHeight: 1.4,
                   }}
                 >
-                  Plano expirado: o período gratuito de {filho?.nome?.split(" ")[0]} terminou.
+                  Os 5 dias grátis já foram usados neste e-mail ou neste aparelho.
                 </p>
                 <p
                   style={{
@@ -4518,8 +4544,10 @@ export default function PaisPage({ userPai, timer }) {
                     lineHeight: 1.5,
                   }}
                 >
-                  As missões estão pausadas até a assinatura. Ele estudou, se
-                  dedicou, cresceu — não deixe esse momento ser o fim.
+                  As missões novas estão pausadas até a assinatura: R${" "}
+                  {precoFamilia(filhos.length || 1)}/mês para{" "}
+                  {rotuloFilhos(filhos.length || 1)}, no Pix ou cartão. O
+                  progresso de {filho?.nome?.split(" ")[0]} continua salvo.
                 </p>
               </div>
             </div>
@@ -4919,7 +4947,7 @@ export default function PaisPage({ userPai, timer }) {
                     padding: "10px",
                     borderRadius: 10,
                     border: "none",
-                    background: "#25D366",
+                    background: "#0E7A5F",
                     color: "#fff",
                     fontWeight: 900,
                     fontSize: "0.82rem",
@@ -5565,7 +5593,7 @@ export default function PaisPage({ userPai, timer }) {
                 onClick={compartilharOrgulhoWhatsApp}
                 style={{
                   width: "100%", padding: "13px 16px", borderRadius: 14,
-                  border: "none", background: "linear-gradient(135deg, #25D366, #128C7E)",
+                  border: "none", background: "linear-gradient(135deg, #0E7A5F, #075E54)",
                   color: "#fff", fontWeight: 800, fontSize: "0.88rem", cursor: "pointer",
                   fontFamily: "'Nunito', sans-serif", display: "flex",
                   alignItems: "center", justifyContent: "center", gap: 8,
@@ -5663,7 +5691,7 @@ export default function PaisPage({ userPai, timer }) {
                         style={{
                           fontSize: "0.72rem",
                           fontWeight: 800,
-                          color: "#F59E0B",
+                          color: e ? "#FBBF24" : "#92400E",
                           background: "#F59E0B15",
                           padding: "3px 10px",
                           borderRadius: 8,
@@ -5862,7 +5890,7 @@ export default function PaisPage({ userPai, timer }) {
                         style={{
                           fontSize: "0.72rem",
                           fontWeight: 800,
-                          color: "#00D4AA",
+                          color: "var(--accent)",
                           background: "#00D4AA15",
                           padding: "3px 10px",
                           borderRadius: 8,
@@ -5958,7 +5986,7 @@ export default function PaisPage({ userPai, timer }) {
                                 style={{
                                   fontSize: "0.75rem",
                                   fontWeight: 800,
-                                  color: "#00D4AA",
+                                  color: "var(--accent)",
                                   background: "#00D4AA15",
                                   padding: "3px 10px",
                                   borderRadius: 8,
@@ -6069,7 +6097,7 @@ export default function PaisPage({ userPai, timer }) {
                             {media7}%
                           </span>
                           {tendencia === "subindo" && (
-                            <span style={{ color: "#00D4AA" }}>
+                            <span style={{ color: "var(--accent)" }}>
                               {" "}
                               — evoluindo ↑
                             </span>
@@ -6433,7 +6461,7 @@ export default function PaisPage({ userPai, timer }) {
                     width: "100%", padding: "10px", borderRadius: 10,
                     border: `1.5px solid #F59E0B44`,
                     background: e ? "rgba(245,158,11,0.08)" : "rgba(245,158,11,0.06)",
-                    color: "#F59E0B", fontWeight: 800, fontSize: "0.8rem",
+                    color: e ? "#FBBF24" : "#92400E", fontWeight: 800, fontSize: "0.8rem",
                     cursor: "pointer", fontFamily: "'Nunito', sans-serif",
                   }}>
                     Definir premiação para {filho?.nome?.split(" ")[0]}
@@ -8676,7 +8704,7 @@ export default function PaisPage({ userPai, timer }) {
                         style={{
                           fontSize: "0.65rem",
                           fontWeight: 800,
-                          color: "#00D4AA",
+                          color: "var(--accent)",
                           background: "#00D4AA18",
                           border: "1px solid #00D4AA44",
                           borderRadius: 8,
@@ -8698,7 +8726,7 @@ export default function PaisPage({ userPai, timer }) {
                         borderRadius: "12px",
                         border: "1.5px solid #00D4AA44",
                         background: "#00D4AA15",
-                        color: "#00D4AA",
+                        color: "var(--accent)",
                         fontWeight: 800,
                         cursor: "pointer",
                         fontSize: "0.9rem",
@@ -8760,7 +8788,7 @@ export default function PaisPage({ userPai, timer }) {
                         borderRadius: "12px",
                         border: "1.5px solid #EF444440",
                         background: "#EF444410",
-                        color: "#EF4444",
+                        color: "var(--danger-text)",
                         fontWeight: 800,
                         cursor: "pointer",
                         fontSize: "0.9rem",
@@ -8887,7 +8915,7 @@ export default function PaisPage({ userPai, timer }) {
                         style={{
                           padding: "8px 16px",
                           background: "#00D4AA20",
-                          color: "#00D4AA",
+                          color: "var(--accent)",
                           border: "1.5px solid #00D4AA",
                           borderRadius: "8px",
                           fontWeight: "bold",
@@ -9106,7 +9134,7 @@ export default function PaisPage({ userPai, timer }) {
                   borderRadius: 12,
                   border: "1.5px solid #EF444440",
                   background: "#EF444410",
-                  color: "#EF4444",
+                  color: "var(--danger-text)",
                   fontWeight: 800,
                   fontSize: "0.85rem",
                   cursor: "pointer",

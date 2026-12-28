@@ -119,7 +119,7 @@ function VerificacaoPlano({ erro = false, navigate }) {
                 border: "none",
                 borderRadius: 999,
                 background: "var(--accent)",
-                color: "#fff",
+                color: "var(--sobre-accent)",
                 fontWeight: 900,
                 cursor: "pointer",
               }}

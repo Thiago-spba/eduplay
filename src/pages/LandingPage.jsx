@@ -1,161 +1,36 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTema } from "../context/ThemeContext";
 import FooterEduPlay from "../components/FooterEduPlay";
 import VendasResponsavel from "../components/VendasResponsavel";
 import { precoTexto } from "../utils/precos";
 
-const FRASES = {
-  estudante: [
-    "Sua missão começa aqui.",
-    "Aprenda como um detetive.",
-    "Cada desafio vale fragmentos.",
-    "Desvende História. Conquiste Geografia.",
-    "O conhecimento é sua maior arma.",
-    "Seja o agente que o mundo precisa.",
-  ],
-  responsavel: [
-    "Seu filho aprende sem perceber.",
-    "Currículo Paulista. Em casa.",
-    "Acompanhe cada passo em tempo real.",
-    "Diversão que virou aprendizado.",
-    "Resumo claro para a família, toda semana.",
-    "A escola continua em casa.",
-  ],
+// Promessa fixa e concreta (2026-12-28): nos primeiros segundos o
+// responsável entende o que é, para quem é e o próximo passo. Nada de
+// frase digitando e trocando.
+const PROMESSA = {
+  responsavel:
+    "Missões diárias do 6º ao 9º ano, no celular — e você recebe o resumo do que ele aprendeu.",
+  estudante:
+    "Missões diárias do 6º ao 9º ano: leitura, quiz e desafio, com XP e medalhas.",
 };
 
-/* ── Typewriter ── */
-function TypewriterCreativo({ frases, cor, tema }) {
-  const [texto, setTexto] = useState("");
-  const [indice, setIndice] = useState(0);
-  const [digitando, setDigitando] = useState(true);
-  const [cursor, setCursor] = useState(true);
-  const timeout = useRef(null);
-
-  useEffect(() => {
-    const iv = setInterval(() => setCursor((v) => !v), 500);
-    return () => clearInterval(iv);
-  }, []);
-
-  useEffect(() => {
-    setTexto("");
-    setIndice(0);
-    setDigitando(true);
-  }, [frases]);
-
-  const fraseAtual = frases[indice] || "";
-
-  useEffect(() => {
-    if (digitando) {
-      if (texto.length < fraseAtual.length) {
-        timeout.current = setTimeout(
-          () => setTexto(fraseAtual.slice(0, texto.length + 1)),
-          52,
-        );
-      } else {
-        timeout.current = setTimeout(() => setDigitando(false), 2000);
-      }
-    } else {
-      if (texto.length > 0) {
-        timeout.current = setTimeout(() => setTexto((t) => t.slice(0, -1)), 28);
-      } else {
-        setIndice((i) => (i + 1) % frases.length);
-        setDigitando(true);
-      }
-    }
-    return () => clearTimeout(timeout.current);
-  }, [texto, digitando, fraseAtual, frases.length, indice]);
-
-  return (
-    <div
-      style={{
-        position: "relative",
-        width: "100%",
-        borderRadius: 18,
-        padding: "16px 20px",
-        minHeight: 68,
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        background:
-          tema === "escuro"
-            ? `linear-gradient(135deg, #1A2B3C, ${cor}15)`
-            : `linear-gradient(135deg, #fff, ${cor}10)`,
-        border: `2px solid ${cor}44`,
-        boxShadow: `0 4px 24px ${cor}20`,
-        boxSizing: "border-box",
-      }}
-    >
-      <div
-        style={{
-          position: "absolute",
-          top: 8,
-          right: 12,
-          fontSize: 13,
-          opacity: 0.4,
-          animation: "piscar 2s ease-in-out infinite",
-        }}
-      >
-        ✦
-      </div>
-      <div
-        style={{
-          position: "absolute",
-          bottom: 8,
-          left: 12,
-          fontSize: 9,
-          opacity: 0.3,
-          animation: "piscar 3s ease-in-out infinite 1s",
-        }}
-      >
-        ✦
-      </div>
-      <span
-        style={{
-          fontSize: "clamp(0.9rem, 2.5vw, 1.1rem)",
-          fontWeight: 800,
-          color: tema === "escuro" ? "#E8F4F8" : "#1A2B3C",
-          fontFamily: "'Nunito', sans-serif",
-          textAlign: "center",
-          lineHeight: 1.4,
-        }}
-      >
-        {texto}
-        <span
-          style={{
-            display: "inline-block",
-            width: 2.5,
-            height: "1em",
-            background: cor,
-            marginLeft: 3,
-            verticalAlign: "text-bottom",
-            borderRadius: 2,
-            opacity: cursor ? 1 : 0,
-            transition: "opacity 0.1s",
-            boxShadow: `0 0 8px ${cor}`,
-          }}
-        />
-      </span>
-    </div>
-  );
-}
-
 /* ── Planta mascote ── */
-function PlantaMini() {
+function PlantaMini({ altura = 230 }) {
   const rastro = Array.from({ length: 8 });
   return (
     <div
       style={{
         position: "relative",
-        width: 180,
-        height: 230,
+        width: Math.round(altura * 0.78),
+        height: altura,
         animation: "plantaFlutuar 4s ease-in-out infinite",
         flexShrink: 0,
       }}
     >
       <svg
-        width="180"
-        height="230"
+        width={Math.round(altura * 0.78)}
+        height={altura}
         viewBox="0 0 240 300"
         xmlns="http://www.w3.org/2000/svg"
       >
@@ -345,7 +220,7 @@ function CardBeneficios({ tema }) {
         style={{
           fontSize: "0.72rem",
           fontWeight: 800,
-          color: "#3B82F6",
+          color: e ? "#93C5FD" : "#2563EB",
           textTransform: "uppercase",
           letterSpacing: 1,
           margin: "0 0 12px",
@@ -374,7 +249,7 @@ function CardBeneficios({ tema }) {
               <p
                 style={{
                   fontSize: "0.72rem",
-                  color: e ? "#8BAFC0" : "#5A7A8A",
+                  color: e ? "#A8C4D4" : "#3E5C6B",
                   margin: 0,
                   lineHeight: 1.4,
                 }}
@@ -395,8 +270,8 @@ function CardBeneficios({ tema }) {
 export default function LandingPage({ onComecar, onResponsavel, mostrarDemo = true }) {
   const { tema, alternarTema } = useTema();
   const navigate = useNavigate();
-  const [publico, setPublico] = useState("estudante");
-  const [isMobile, setIsMobile] = useState(false);
+  const [publico, setPublico] = useState("responsavel");
+  const [isMobile, setIsMobile] = useState(() => typeof window !== "undefined" && window.innerWidth < 768);
 
   useEffect(() => {
     const fn = () => setIsMobile(window.innerWidth < 768);
@@ -405,15 +280,15 @@ export default function LandingPage({ onComecar, onResponsavel, mostrarDemo = tr
     return () => window.removeEventListener("resize", fn);
   }, []);
 
-  const cor = publico === "estudante" ? "#00C896" : "#3B82F6";
+  const cor = publico === "estudante" ? "#0A7C66" : "#2563EB";
 
   const c = {
     bg:
       tema === "escuro"
         ? "radial-gradient(circle at 50% 20%, #0D1820 0%, #0F1923 60%, #0A1628 100%)"
         : "radial-gradient(circle at 50% 20%, #F0FFF8 0%, #E8F4F0 50%, #D4E5E4 100%)",
-    textoSub: tema === "escuro" ? "#8BAFC0" : "#5A7A8A",
-    rodape: tema === "escuro" ? "#4A6A7A" : "#8A9BAA",
+    textoSub: tema === "escuro" ? "#A8C4D4" : "#3E5C6B",
+    rodape: tema === "escuro" ? "#9DB8C6" : "#46616F",
     borda: tema === "escuro" ? "#1A2B3C" : "#E0EEF5",
   };
 
@@ -486,8 +361,8 @@ export default function LandingPage({ onComecar, onResponsavel, mostrarDemo = tr
           flexDirection: isMobile ? "column" : "row",
           alignItems: "center",
           justifyContent: "center",
-          gap: isMobile ? 16 : 48,
-          padding: isMobile ? "48px 20px 80px" : "40px 60px",
+          gap: isMobile ? 10 : 48,
+          padding: isMobile ? "40px 20px 80px" : "40px 60px",
           maxWidth: 1100,
           margin: "0 auto",
           width: "100%",
@@ -498,7 +373,7 @@ export default function LandingPage({ onComecar, onResponsavel, mostrarDemo = tr
         <div
           style={{ display: "flex", justifyContent: "center", flexShrink: 0 }}
         >
-          <PlantaMini />
+          <PlantaMini altura={isMobile ? 118 : 230} />
         </div>
 
         {/* Conteúdo */}
@@ -524,7 +399,7 @@ export default function LandingPage({ onComecar, onResponsavel, mostrarDemo = tr
                 fontFamily: "'Fredoka', sans-serif",
                 fontSize: "clamp(2rem, 5vw, 3rem)",
                 fontWeight: 700,
-                color: "#00C896",
+                color: tema === "escuro" ? "#00D4AA" : "#0A7C66",
                 margin: 0,
                 letterSpacing: "-0.5px",
                 lineHeight: 1,
@@ -541,7 +416,7 @@ export default function LandingPage({ onComecar, onResponsavel, mostrarDemo = tr
                 textAlign: isMobile ? "center" : "left",
               }}
             >
-              Semeando o conhecimento, cultivando o futuro.
+              História, Geografia, Matemática, Ciências e Português — no ritmo da escola.
             </p>
           </div>
 
@@ -553,9 +428,9 @@ export default function LandingPage({ onComecar, onResponsavel, mostrarDemo = tr
                 flex: 1,
                 padding: "10px 8px",
                 borderRadius: 50,
-                border: "2px solid #00C896",
-                background: publico === "estudante" ? "#00C896" : "transparent",
-                color: publico === "estudante" ? "#fff" : "#00C896",
+                border: "2px solid #0A7C66",
+                background: publico === "estudante" ? "#0A7C66" : "transparent",
+                color: publico === "estudante" ? "#fff" : tema === "escuro" ? "#00D4AA" : "#0A7C66",
                 fontWeight: 800,
                 fontSize: "clamp(0.78rem, 1.5vw, 0.9rem)",
                 cursor: "pointer",
@@ -571,10 +446,10 @@ export default function LandingPage({ onComecar, onResponsavel, mostrarDemo = tr
                 flex: 1,
                 padding: "10px 8px",
                 borderRadius: 50,
-                border: "2px solid #3B82F6",
+                border: "2px solid #2563EB",
                 background:
-                  publico === "responsavel" ? "#3B82F6" : "transparent",
-                color: publico === "responsavel" ? "#fff" : "#3B82F6",
+                  publico === "responsavel" ? "#2563EB" : "transparent",
+                color: publico === "responsavel" ? "#fff" : tema === "escuro" ? "#93C5FD" : "#2563EB",
                 fontWeight: 800,
                 fontSize: "clamp(0.78rem, 1.5vw, 0.9rem)",
                 cursor: "pointer",
@@ -586,10 +461,18 @@ export default function LandingPage({ onComecar, onResponsavel, mostrarDemo = tr
             </button>
           </div>
 
-          <TypewriterCreativo frases={FRASES[publico]} cor={cor} tema={tema} />
-
-          {/* ── Card de benefícios — só aparece para responsável ── */}
-          {publico === "responsavel" && <CardBeneficios tema={tema} />}
+          <p
+            style={{
+              margin: 0,
+              fontSize: "clamp(1.02rem, 2.6vw, 1.25rem)",
+              fontWeight: 800,
+              lineHeight: 1.4,
+              color: tema === "escuro" ? "#E8F4F8" : "#1A2B3C",
+              textAlign: isMobile ? "center" : "left",
+            }}
+          >
+            {PROMESSA[publico]}
+          </p>
 
           <button
             onClick={handleAcaoBotao}
@@ -598,7 +481,7 @@ export default function LandingPage({ onComecar, onResponsavel, mostrarDemo = tr
               padding: "15px",
               borderRadius: 50,
               border: "none",
-              background: `linear-gradient(135deg, ${cor}, ${publico === "estudante" ? "#00A57A" : "#1D4ED8"})`,
+              background: `linear-gradient(135deg, ${cor}, ${publico === "estudante" ? "#0B5C4B" : "#1D4ED8"})`,
               color: "#fff",
               fontWeight: 900,
               fontSize: "clamp(1rem, 2vw, 1.1rem)",
@@ -615,10 +498,7 @@ export default function LandingPage({ onComecar, onResponsavel, mostrarDemo = tr
             {publico === "estudante" ? (
               "Começar minha aventura →"
             ) : (
-              <>
-                <span style={{ fontSize: "1.1rem" }}>🔒</span> Acessar Painel
-                dos Pais →
-              </>
+              "Testar 5 dias úteis grátis →"
             )}
           </button>
 
@@ -658,6 +538,10 @@ export default function LandingPage({ onComecar, onResponsavel, mostrarDemo = tr
           >
             5 dias úteis grátis · Sem compromisso · Cancele quando quiser
           </p>
+
+          {/* Benefícios depois dos botões: no celular, o próximo passo
+              aparece na primeira tela, sem rolar. */}
+          {publico === "responsavel" && <CardBeneficios tema={tema} />}
 
           {/* Seções de venda para o responsável */}
           {publico === "responsavel" && (
@@ -701,7 +585,7 @@ export default function LandingPage({ onComecar, onResponsavel, mostrarDemo = tr
             textAlign: "right",
           }}
         >
-          Já é responsável?
+          Já tenho conta
         </span>
         <button
           onClick={() => navigate("/pais")}
@@ -711,9 +595,9 @@ export default function LandingPage({ onComecar, onResponsavel, mostrarDemo = tr
             flex: "0 1 auto",
             minWidth: 0,
             borderRadius: 20,
-            border: "2px solid #3B82F6",
+            border: "2px solid #2563EB",
             background: "transparent",
-            color: "#3B82F6",
+            color: tema === "escuro" ? "#93C5FD" : "#2563EB",
             fontWeight: 800,
             fontSize: "0.78rem",
             lineHeight: 1.25,
@@ -723,7 +607,7 @@ export default function LandingPage({ onComecar, onResponsavel, mostrarDemo = tr
             touchAction: "manipulation",
           }}
         >
-          Entrar no painel →
+          Entrar →
         </button>
       </div>
 

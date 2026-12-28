@@ -1,16 +1,21 @@
-// Mensagem pronta para a criança enviar ao responsável no fim da amostra
-// grátis (WhatsApp/compartilhar/copiar). Voz da criança, com o resultado
-// dela na mini-missão, o que a versão completa tem, trial, preço e link.
+// Mensagens prontas para a criança enviar ao responsável no fim da
+// amostra grátis (WhatsApp/compartilhar/copiar).
 //
-// Texto honesto: a revisão pedagógica (professores especialistas e pedagogos) é focada nos
-// itens que o validador automático de coerência sinaliza — nunca prometer
-// revisão humana de todas as missões.
+// Voz de criança de verdade: curta, com o resultado real dela e um
+// chamariz de orgulho ou desafio. Nada de parágrafo de adulto sobre
+// revisão pedagógica na boca da criança — essa explicação fica na
+// página, onde o responsável lê com calma.
+//
+// Cada compartilhamento sorteia uma variação, evitando repetir a
+// última usada naquele aparelho. Preço e teste vêm da fonte única
+// (precos.js), sem esconder que depois do teste é pago.
 
 import { precoTexto } from "./precos.js";
+import { escolherVariacao } from "./compartilhar.js";
 
 export const LINK_EDUPLAY = "https://eduplay.olloapp.com.br";
 
-export function mensagemParaResponsavel({
+function montarResultado({
   disciplina,
   assunto,
   serie,
@@ -24,23 +29,79 @@ export function mensagemParaResponsavel({
     serie || bimestre
       ? `(${[serie, bimestre].filter(Boolean).join(", ")})`
       : null,
-  ].filter(Boolean).join(" ");
-  const resultado =
-    percentual !== null && percentual !== undefined && percentual !== ""
-      ? `Fiz a mini-missão ${onde} e tirei ${percentual}%${detalhe ? ` (${detalhe})` : ""}.`
-      : `Fiz a mini-missão ${onde}.`;
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const missao = onde ? `a mini-missão ${onde}` : "uma mini-missão no EduPlay";
+  const temPercentual =
+    percentual !== null && percentual !== undefined && percentual !== "";
 
-  return [
-    "Oi! Acabei de testar a amostra grátis do EduPlay 🎓",
+  return {
+    temPercentual,
+    percentual,
+    disciplina,
+    resultado: temPercentual
+      ? `Fiz ${missao} e tirei ${percentual}%${detalhe ? ` (${detalhe})` : ""}.`
+      : `Fiz ${missao}.`,
+  };
+}
+
+const FECHAMENTO_CRIANCA_PARA_PAIS = () => [
+  `Dá para testar 5 dias úteis grátis, sem cartão. Depois é a partir de ${precoTexto(1)}. Você libera para mim?`,
+  LINK_EDUPLAY,
+];
+
+const VARIACOES_CRIANCA_PARA_PAIS = [
+  // Orgulho: mostrar a conquista primeiro.
+  ({ resultado }) => [
+    "Olha o que eu consegui! 🎓",
     "",
-    resultado,
-    "Teve leitura, quiz, atividade, explicação com minhas palavras e vídeos do tema. Quero continuar!",
+    `${resultado} Teve leitura, quiz, atividade e eu expliquei com minhas palavras. Quero continuar!`,
     "",
-    "Na versão completa tem missões novas todo dia de aula no conteúdo da minha série, leitura em áudio, assistente para tirar dúvidas, trilha com XP e medalhas, e um painel para você acompanhar minhas notas e evolução.",
+    ...FECHAMENTO_CRIANCA_PARA_PAIS(),
+  ],
+  // Desafio: não foi só chutar resposta.
+  ({ resultado }) => [
+    "Eu achei que era só quiz, mas tive que explicar com minhas palavras! 😄",
     "",
-    "As missões passam por uma revisão automática de coerência, e a revisão pedagógica de professores especialistas e pedagogos é focada nos itens que essa revisão sinaliza.",
+    `${resultado} Se eu continuar, tem missão nova todo dia de aula e você recebe o resumo do que eu aprendi.`,
     "",
-    `São 5 dias úteis grátis para testar, depois a partir de ${precoTexto(1)} no plano família (2 filhos ${precoTexto(2)}, 3 filhos ${precoTexto(3)}). Você pode liberar para mim aqui:`,
-    LINK_EDUPLAY,
-  ].join("\n");
+    ...FECHAMENTO_CRIANCA_PARA_PAIS(),
+  ],
+  // Curiosidade: convidar o responsável a ver.
+  ({ resultado }) => [
+    "Posso te mostrar uma coisa? 👀",
+    "",
+    `Testei o EduPlay. ${resultado} Tem áudio, assistente para tirar dúvida, XP e medalhas — e um painel para você acompanhar.`,
+    "",
+    ...FECHAMENTO_CRIANCA_PARA_PAIS(),
+  ],
+  // Rotina: querer transformar em hábito.
+  ({ resultado }) => [
+    "Quero fazer uma missão todo dia de aula. Posso? 🙏",
+    "",
+    `${resultado} No EduPlay é pelo celular, na matéria da minha série, e você recebe o resumo do dia e da sexta para ver se eu estudei.`,
+    "",
+    ...FECHAMENTO_CRIANCA_PARA_PAIS(),
+  ],
+  // Pedido direto, falando do preço sem esconder.
+  ({ resultado }) => [
+    "Tenho um pedido: deixa eu continuar no EduPlay? 🎯",
+    "",
+    `${resultado} Gostei porque não é só assistir vídeo: eu leio, respondo, faço atividade e explico do meu jeito.`,
+    "",
+    ...FECHAMENTO_CRIANCA_PARA_PAIS(),
+  ],
+];
+
+export const TOTAL_VARIACOES_CRIANCA_PARA_PAIS =
+  VARIACOES_CRIANCA_PARA_PAIS.length;
+
+export function mensagemParaResponsavel(dados = {}, opcoes = {}) {
+  const indice = escolherVariacao(
+    "crianca-para-pais",
+    VARIACOES_CRIANCA_PARA_PAIS.length,
+    opcoes,
+  );
+  return VARIACOES_CRIANCA_PARA_PAIS[indice](montarResultado(dados)).join("\n");
 }

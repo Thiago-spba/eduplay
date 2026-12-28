@@ -105,7 +105,7 @@ export default function DiagnosticoCrianca({ c, codigoAcesso, onConcluir }) {
           5 disciplinas, para saber onde você já está bem e onde vale revisar.
         </p>
         {erro && (
-          <p style={{ fontSize: "0.85rem", color: "#EF4444", fontWeight: 700, lineHeight: 1.5, margin: "0 0 12px" }}>{erro}</p>
+          <p style={{ fontSize: "0.85rem", color: "var(--danger-text)", fontWeight: 700, lineHeight: 1.5, margin: "0 0 12px" }}>{erro}</p>
         )}
         <button onClick={comecar} style={botaoPrincipal}>
           {etapa === "erro" ? "Tentar de novo" : "Começar a avaliação →"}

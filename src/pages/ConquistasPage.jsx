@@ -631,7 +631,7 @@ export default function ConquistasPage() {
             <AvatarCrianca fotoUrl={crianca?.fotoUrl} avatar={crianca?.avatar} nome={nome} tamanho={54} />
             <p
               style={{
-                fontSize: "0.65rem",
+                fontSize: "0.72rem",
                 letterSpacing: 1.2,
                 color: "#9FE1CB",
                 margin: 0,
@@ -872,7 +872,7 @@ export default function ConquistasPage() {
               </div>
               <div
                 style={{
-                  fontSize: "0.65rem",
+                  fontSize: "0.72rem",
                   color: c.textoSub,
                   marginTop: 2,
                   lineHeight: 1.3,
@@ -946,7 +946,7 @@ export default function ConquistasPage() {
                   </div>
                   <div
                     style={{
-                      fontSize: "0.68rem",
+                      fontSize: "0.72rem",
                       fontWeight: 800,
                       color: c.texto,
                       marginBottom: 2,
@@ -956,7 +956,7 @@ export default function ConquistasPage() {
                   </div>
                   <div
                     style={{
-                      fontSize: "0.6rem",
+                      fontSize: "0.72rem",
                       color: cq.ok ? (e ? "#5DCAA5" : "#0B5C4B") : c.textoSub,
                       lineHeight: 1.3,
                     }}
@@ -1010,7 +1010,7 @@ export default function ConquistasPage() {
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "center",
-                      fontSize: "0.6rem",
+                      fontSize: "0.72rem",
                       fontWeight: 700,
                       animation: `edu-pop 0.3s ease ${i * 0.04}s backwards`,
                     }}
@@ -1148,7 +1148,7 @@ export default function ConquistasPage() {
                       <div key={i} style={{ textAlign: "center" }}>
                         <div
                           style={{
-                            fontSize: "0.6rem",
+                            fontSize: "0.72rem",
                             color: c.textoSub,
                             marginBottom: 4,
                           }}

@@ -136,7 +136,7 @@ function Pares({ dados, onConcluir, cor, c }) {
       ))}
       {sel !== null && (
         <>
-          <Feedback acertou={acertou} c={c} texto={acertou ? "" : `"${par.conceito}" combina com: ${par.explicacao}`} />
+          <Feedback acertou={acertou} c={c} texto={`"${par.conceito}" combina com: ${par.explicacao}`} />
           <BotaoPrincipal cor={cor} onClick={proximo}>{i + 1 >= pares.length ? "🏁 Concluir" : "Próximo →"}</BotaoPrincipal>
         </>
       )}

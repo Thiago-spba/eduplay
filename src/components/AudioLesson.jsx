@@ -62,7 +62,7 @@ function FraseAnimada({ c }) {
     <p
       style={{
         fontSize: "clamp(0.68rem, 2vw, 0.76rem)",
-        color: "#00D4AA",
+        color: "var(--accent)",
         margin: 0,
         fontWeight: 700,
         fontStyle: "italic",
@@ -218,7 +218,7 @@ function Controles({
           cursor: "pointer",
           background: "rgba(239,68,68,0.08)",
           border: "1.5px solid rgba(239,68,68,0.25)",
-          color: "#EF4444",
+          color: "var(--danger-text)",
           fontSize: "0.82rem",
           display: "flex",
           alignItems: "center",
@@ -449,7 +449,7 @@ function ModoOuvir({ texto, c, velIdx, setVelIdx, audioAtivo, setAudioAtivo }) {
               style={{
                 fontFamily: "'Fredoka', sans-serif",
                 fontSize: "clamp(0.88rem, 2vw, 1rem)",
-                color: "#00D4AA",
+                color: "var(--accent)",
                 margin: 0,
                 fontWeight: 700,
               }}
@@ -465,7 +465,7 @@ function ModoOuvir({ texto, c, velIdx, setVelIdx, audioAtivo, setAudioAtivo }) {
           style={{
             textAlign: "center",
             fontSize: "0.72rem",
-            color: "#EF4444",
+            color: "var(--danger-text)",
             fontWeight: 700,
             margin: 0,
           }}
@@ -655,7 +655,7 @@ function ModoLer({ texto, c, velIdx, setVelIdx, audioAtivo, setAudioAtivo }) {
               style={{
                 fontFamily: "'Fredoka', sans-serif",
                 fontSize: "clamp(0.88rem, 2vw, 1rem)",
-                color: "#3B82F6",
+                color: "var(--azul-texto)",
                 margin: 0,
                 fontWeight: 700,
               }}
@@ -798,7 +798,7 @@ export default function AudioLesson({
           <div
             style={{
               fontSize: "clamp(0.6rem, 1.5vw, 0.68rem)",
-              color: "#00D4AA",
+              color: "var(--accent)",
               fontWeight: 800,
               textTransform: "uppercase",
               letterSpacing: 1,
@@ -931,7 +931,7 @@ export default function AudioLesson({
                 style={{
                   fontSize: "clamp(0.62rem, 1.8vw, 0.7rem)",
                   fontWeight: 800,
-                  color: "#00D4AA",
+                  color: "var(--accent)",
                   textTransform: "uppercase",
                   letterSpacing: 1,
                   margin: "0 0 10px",

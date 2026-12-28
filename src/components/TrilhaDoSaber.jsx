@@ -371,7 +371,7 @@ export default function TrilhaDoSaber({
             >
               {b.aberto ? "🎁" : "🔒"}
             </span>
-            <span style={{ display: "block", fontSize: "0.65rem", fontWeight: 800, color: c.textoSub, lineHeight: 1.25 }}>
+            <span style={{ display: "block", fontSize: "0.72rem", fontWeight: 800, color: c.textoSub, lineHeight: 1.25 }}>
               {b.missoes} missões
             </span>
           </button>
@@ -433,7 +433,7 @@ export default function TrilhaDoSaber({
                 <p style={{ margin: 0, fontSize: "0.85rem", fontWeight: 900, color: c.texto, fontFamily: "'Fredoka', sans-serif" }}>
                   {mundo.icone} {mundo.mundo}
                 </p>
-                <p style={{ margin: 0, fontSize: "0.68rem", fontWeight: 800, color: c.textoSub }}>
+                <p style={{ margin: 0, fontSize: "0.72rem", fontWeight: 800, color: c.textoSub }}>
                   {mundo.label} · {mundo.totalFeitas} {mundo.totalFeitas === 1 ? "missão feita" : "missões feitas"}
                 </p>
               </div>

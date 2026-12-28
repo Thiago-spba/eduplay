@@ -55,6 +55,23 @@ function valorCanonico(opcao) {
 }
 
 
+// Qualidade mínima do quiz (vitrine e missão do teste): o prompt já pede
+// pergunta que faz pensar, mas sem trava a IA às vezes entrega definição
+// decorada com explicação de uma linha — o pai testa, acha fácil e não
+// assina. Trava determinística e conservadora: só barra quando o problema
+// se repete (2+ das 3 perguntas), para não gastar regeneração à toa nem
+// punir uma pergunta de vocabulário isolada, que pode ser legítima.
+const PERGUNTA_DEFINICAO_DECORADA = /^(qual e a (definicao|significado) de|o que significa|como se chama|qual e o nome d[eo]|defina)\b/
+function problemaQualidadeQuiz(quiz) {
+  if (!Array.isArray(quiz) || !quiz.length) return null
+  const decoradas = quiz.filter(q => PERGUNTA_DEFINICAO_DECORADA.test(normQuiz(q?.pergunta))).length
+  if (decoradas >= 2) return `quiz de definicao decorada (${decoradas} perguntas)`
+  // Explicação é o ensinamento do feedback: "É isso." não corrige ninguém.
+  const explicacoesCurtas = quiz.filter(q => String(q?.explicacao || '').trim().length < 35).length
+  if (explicacoesCurtas >= 2) return `explicacoes do quiz curtas demais (${explicacoesCurtas} perguntas)`
+  return null
+}
+
 // ── "Ache o erro": conferência determinística ─────────────────────────
 // Caso real (23/12/2026, demo 9º ano): os 4 passos estavam TODOS corretos
 // (soma de PA), o gabarito marcava um passo certo como errado
@@ -231,7 +248,7 @@ function montarPromptRevisao(missao) {
   return `Voce e um revisor pedagogico rigoroso do EduPlay (alunos de 11 a 14 anos). Audite as atividades abaixo, geradas por IA. A opcao 0 do quiz e o gabarito; na "ordem", os itens ja estao na ordem considerada correta.
 
 REPROVE um item se:
-- Quiz: mais de uma alternativa pode ser defendida como certa (falta condicao no enunciado, ex.: eixo, base de calculo, unidade, "na vertical/horizontal"); a alternativa do gabarito esta errada; a explicacao discorda do gabarito ou ensina algo errado; duas opcoes dizem a mesma coisa com palavras diferentes.
+- Quiz: mais de uma alternativa pode ser defendida como certa; alternativa absurda que qualquer aluno elimina sem saber o conteudo (fato de outro assunto, valor impossivel no contexto) tambem reprova — troque pelo erro comum de quem entendeu pela metade; (falta condicao no enunciado, ex.: eixo, base de calculo, unidade, "na vertical/horizontal"); a alternativa do gabarito esta errada; a explicacao discorda do gabarito ou ensina algo errado; duas opcoes dizem a mesma coisa com palavras diferentes.
 - Ordem certa: a ordem nao e a UNICA logica (dois itens poderiam trocar de lugar sem erro), um passo depende de outro que vem depois, ou a explicacao/feedback contradiz a ordem do gabarito.
 - Pares/fakenews: conceito ligado a explicacao errada ou ambigua, afirmacao marcada verdadeira sendo falsa (ou o contrario).
 - Ache o erro (extra tipo "erro") — AUDITORIA OBRIGATORIA PASSO A PASSO: primeiro resolva o enunciado do zero, por conta propria. Depois classifique CADA um dos 4 passos como certo ou errado, recalculando cada conta e conferindo cada fato, sem confiar no "passoErrado" nem na "explicacao". So aprove se EXATAMENTE UM passo estiver errado, esse passo for o do indice "passoErrado", o "passoCorreto" for a versao certa dele (diferente do passo errado) e a "explicacao" apontar somente esse erro. REPROVE se: nenhum passo estiver errado (atividade sem erro para achar — ja aconteceu: soma de PA com os 4 passos certos e gabarito marcando passo certo); mais de um passo estiver errado; o passo errado for outro; ou a explicacao admitir que esta tudo certo, disser que nao ha erro ou contradizer o gabarito de qualquer forma.
@@ -330,7 +347,7 @@ async function revisarMissaoIA(client, missao, origem = 'revisao') {
 }
 
 module.exports = {
-  normQuiz, validarQuiz, valorCanonico, problemaDoExtra,
+  normQuiz, validarQuiz, valorCanonico, problemaDoExtra, problemaQualidadeQuiz,
   inconsistenciaAritmetica, explicacaoAdmiteSemErro,
   montarPromptRevisao, interpretarRevisao, aplicarCorrecoes, revisarMissaoIA,
   MODELO_REVISAO,
