@@ -340,7 +340,7 @@ export default function EmBreve() {
               fontFamily: "'Fredoka', sans-serif",
               fontSize: "clamp(2.2rem, 6vw, 3rem)",
               fontWeight: 700,
-              color: "#00C896",
+              color: "var(--accent)",
               margin: 0,
               letterSpacing: "-0.5px",
               lineHeight: 1,
@@ -390,7 +390,7 @@ export default function EmBreve() {
           <span
             style={{
               fontSize: "0.75rem",
-              color: "#00C896",
+              color: "var(--accent)",
               fontWeight: 800,
               letterSpacing: 1.5,
               textTransform: "uppercase",

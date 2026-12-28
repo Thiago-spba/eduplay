@@ -49,7 +49,7 @@ export default function TermosPage() {
               borderRadius: "999px",
               fontSize: "0.72rem",
               fontWeight: 700,
-              color: "#4A90E2",
+              color: escuro ? "#93C5FD" : "#1D4ED8",
             }}
           >
             {badge}

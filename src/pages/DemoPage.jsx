@@ -10,6 +10,7 @@ import { notaFinalMissao, mensagemResultado } from "../utils/notaMissao";
 import { buscaVideos, linkBuscaVideos } from "../utils/videos";
 import { mensagemParaResponsavel } from "../utils/compartilharDemo";
 import { mensagemCriancaParaColega } from "../utils/compartilhar";
+import { compartilharComCard } from "../utils/compartilharCard";
 import { precoTexto } from "../utils/precos";
 import { httpsCallable } from "firebase/functions";
 import { functions } from "../services/firebaseFunctions";
@@ -154,11 +155,11 @@ function QuizDemo({ perguntas, onConcluir, cor, c, textoFinal = "🏁 Ver Result
             if (i === q.correta) {
               bg = "#00D4AA18";
               brd = "#00D4AA";
-              clr = "#00D4AA";
+              clr = "var(--accent)";
             } else if (i === sel) {
               bg = "#FF6B6B18";
               brd = "#FF6B6B";
-              clr = "#FF6B6B";
+              clr = "var(--danger-text)";
             }
           }
           return (
@@ -208,8 +209,9 @@ function QuizDemo({ perguntas, onConcluir, cor, c, textoFinal = "🏁 Ver Result
           }}
         >
           <strong>
-            {sel === q.correta ? "🎉 Correto! " : "📚 Saiba mais: "}
+            {sel === q.correta ? "🎉 Correto! " : "📚 Não foi dessa vez — veja por quê: "}
           </strong>
+          {sel !== q.correta && <>A resposta certa era <strong>“{q.opcoes[q.correta]}”</strong>. </>}
           {q.explicacao}
         </div>
       )}
@@ -220,7 +222,7 @@ function QuizDemo({ perguntas, onConcluir, cor, c, textoFinal = "🏁 Ver Result
           style={{
             width: "100%",
             padding: "16px",
-            background: "linear-gradient(135deg, #00D4AA, #0099FF)",
+            background: "linear-gradient(135deg, #0A7C66, #2563EB)",
             border: "none",
             borderRadius: 16,
             color: "#FFF",
@@ -260,16 +262,16 @@ function EnviarResponsavel({ c, mensagem, mensagemColega }) {
     }
   };
   const compartilhar = async () => {
-    try {
-      await navigator.share({ title: "EduPlay", text: mensagem });
+    // Imagem do card + texto quando o aparelho suporta arquivo;
+    // senão só texto (o link do WhatsApp continua como reserva).
+    const resultado = await compartilharComCard({ publico: "crianca-pais", texto: mensagem });
+    if (resultado === "imagem" || resultado === "texto") {
       setRetorno("Mensagem compartilhada. Se não foi para o seu responsável, use o botão verde ou copie a mensagem.");
-    } catch (err) {
-      if (err?.name === "AbortError") {
-        setRetorno("Compartilhamento cancelado. Você ainda pode enviar pelo WhatsApp ou copiar a mensagem.");
-      } else {
-        setMostrarTexto(true);
-        setRetorno("O compartilhamento deste aparelho não respondeu. Copie a mensagem abaixo ou use o link do WhatsApp.");
-      }
+    } else if (resultado === "cancelado") {
+      setRetorno("Compartilhamento cancelado. Você ainda pode enviar pelo WhatsApp ou copiar a mensagem.");
+    } else {
+      setMostrarTexto(true);
+      setRetorno("O compartilhamento deste aparelho não respondeu. Copie a mensagem abaixo ou use o link do WhatsApp.");
     }
   };
   const copiarMensagem = async () => {
@@ -352,7 +354,16 @@ function EnviarResponsavel({ c, mensagem, mensagemColega }) {
       {mensagemColega && (
         <button
           type="button"
-          onClick={() => {
+          onClick={async () => {
+            const resultado = await compartilharComCard({ publico: "crianca-colega", texto: mensagemColega });
+            if (resultado === "imagem" || resultado === "texto") {
+              setRetorno("Desafio compartilhado — agora é torcer para ele tentar!");
+              return;
+            }
+            if (resultado === "cancelado") {
+              setRetorno("Compartilhamento cancelado. Você ainda pode desafiar um colega depois.");
+              return;
+            }
             const janela = window.open(
               `https://wa.me/?text=${encodeURIComponent(mensagemColega)}`,
               "_blank",
@@ -507,7 +518,7 @@ function TelaConversao({ c, e, alternarTema, demoInfo, resultadoInfo, navigate }
               style={{
                 fontFamily: "'Fredoka', sans-serif",
                 fontSize: "1.4rem",
-                color: "#00D4AA",
+                color: "var(--accent)",
                 margin: "0 0 4px",
                 fontWeight: 700,
               }}
@@ -553,7 +564,7 @@ function TelaConversao({ c, e, alternarTema, demoInfo, resultadoInfo, navigate }
               padding: "16px",
               borderRadius: 16,
               border: "none",
-              background: "linear-gradient(135deg, #00D4AA, #0099FF)",
+              background: "linear-gradient(135deg, #0A7C66, #2563EB)",
               color: "#fff",
               fontWeight: 900,
               fontSize: "1.05rem",
@@ -935,7 +946,7 @@ export default function DemoPage() {
               style={{
                 fontFamily: "'Fredoka', sans-serif",
                 fontSize: "1.8rem",
-                color: "#00D4AA",
+                color: "var(--accent)",
                 margin: "0 0 6px",
               }}
             >
@@ -992,7 +1003,7 @@ export default function DemoPage() {
                     borderRadius: 10,
                     border: `2px solid ${serieSel === s.id ? "#00D4AA" : c.borda}`,
                     background: serieSel === s.id ? "#00D4AA15" : "transparent",
-                    color: serieSel === s.id ? "#00D4AA" : c.textoSub,
+                    color: serieSel === s.id ? "var(--accent)" : c.textoSub,
                     fontWeight: 800,
                     fontSize: "0.78rem",
                     cursor: "pointer",
@@ -1036,7 +1047,7 @@ export default function DemoPage() {
                     borderRadius: 10,
                     border: `2px solid ${bimestreSel === b.id ? "#00D4AA" : c.borda}`,
                     background: bimestreSel === b.id ? "#00D4AA15" : "transparent",
-                    color: bimestreSel === b.id ? "#00D4AA" : c.textoSub,
+                    color: bimestreSel === b.id ? "var(--accent)" : c.textoSub,
                     fontWeight: 800,
                     fontSize: "0.78rem",
                     cursor: "pointer",
@@ -1153,7 +1164,7 @@ export default function DemoPage() {
                 border: "none",
                 background: !disciplinaSel
                   ? c.borda
-                  : "linear-gradient(135deg, #00D4AA, #0099FF)",
+                  : "linear-gradient(135deg, #0A7C66, #2563EB)",
                 color: !disciplinaSel ? c.textoSub : "#fff",
                 fontWeight: 900,
                 fontSize: "1rem",
@@ -1499,7 +1510,7 @@ export default function DemoPage() {
                 onClick={() => { setPasso("quiz"); window.scrollTo({ top: 0 }); }}
                 style={{
                   width: "100%", padding: "16px", borderRadius: 16, border: "none",
-                  background: "linear-gradient(135deg, #00D4AA, #0099FF)", color: "#fff",
+                  background: "linear-gradient(135deg, #0A7C66, #2563EB)", color: "#fff",
                   fontWeight: 900, fontSize: "1rem", cursor: "pointer",
                   fontFamily: "'Fredoka', sans-serif",
                   boxShadow: "0 6px 20px rgba(0,212,170,0.35)",
@@ -1661,7 +1672,7 @@ export default function DemoPage() {
               style={{
                 fontFamily: "'Fredoka', sans-serif",
                 fontSize: "3rem",
-                color: pct >= 60 ? "#00D4AA" : "#FF6B6B",
+                color: pct >= 60 ? "var(--accent)" : "var(--danger-text)",
                 fontWeight: 700,
               }}
             >
@@ -1698,19 +1709,6 @@ export default function DemoPage() {
             </div>
           </div>
 
-          {/* Vídeos do tema, como na tela final da missão completa */}
-          {videos && (
-            <VideoAula
-              destaque
-              busca={videos.busca}
-              serie={missao.serie || serieSel}
-              tema={videos.tema}
-              linkFallback={linkBuscaVideos(videos.busca)}
-              c={c}
-              buscar={buscarVideosDemo}
-            />
-          )}
-
           {/* O que a versão completa tem a mais + convite */}
           <div
             style={{
@@ -1738,7 +1736,7 @@ export default function DemoPage() {
                 padding: "16px",
                 borderRadius: 16,
                 border: "none",
-                background: "linear-gradient(135deg, #00D4AA, #0099FF)",
+                background: "linear-gradient(135deg, #0A7C66, #2563EB)",
                 color: "#fff",
                 fontWeight: 900,
                 fontSize: "1rem",
@@ -1775,6 +1773,20 @@ export default function DemoPage() {
 
           {/* Enviar o resultado para quem pode liberar a versão completa */}
           <EnviarResponsavel c={c} mensagem={mensagemResponsavel} mensagemColega={mensagemCriancaParaColega({ disciplina: disc.label, percentual: pct })} />
+
+          {/* Vídeos do tema por último: primeiro o convite e o envio ao responsável, que é quem libera a versão completa */}
+          {videos && (
+            <VideoAula
+              destaque
+              busca={videos.busca}
+              serie={missao.serie || serieSel}
+              tema={videos.tema}
+              linkFallback={linkBuscaVideos(videos.busca)}
+              c={c}
+              buscar={buscarVideosDemo}
+            />
+          )}
+
 
           <button
             onClick={() => {

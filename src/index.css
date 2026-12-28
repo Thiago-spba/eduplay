@@ -17,6 +17,10 @@
 
   --accent:             #0A7C66;
   --accent-claro:       #D9F2EA;
+  /* Texto sobre fundo --accent: branco no claro, verde bem escuro
+     no escuro (branco sobre #00D4AA tem contraste 1,91 — ilegível). */
+  --sobre-accent:       #FFFFFF;
+  --azul-texto:         #2563EB;
 
   --text-principal:     #1E293B;
   --text-secundario:    #52657A;
@@ -47,6 +51,8 @@
 
   --accent:             #00D4AA;
   --accent-claro:       #14332B;
+  --sobre-accent:       #06231B;
+  --azul-texto:         #93C5FD;
 
   --text-principal:     #E2E8F0;
   --text-secundario:    #A8B8C4;
@@ -97,6 +103,18 @@ h1, h2, h3, h4, h5, h6 {
 button {
   font-family: 'Nunito', sans-serif;
   cursor: pointer;
+}
+
+/* Foco visível para quem navega por teclado: nunca some. */
+:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Imagem nunca estoura a largura da tela nem deforma. */
+img {
+  max-width: 100%;
+  height: auto;
 }
 
 input {

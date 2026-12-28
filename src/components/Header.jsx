@@ -11,7 +11,7 @@ export default function Header({ timer, nivelAtual, fragmentos }) {
     sub: tema === "escuro" ? "#8BAFC0" : "#5A7A8A",
     borda: tema === "escuro" ? "#2A3F52" : "#E0EEF5",
     card2: tema === "escuro" ? "#1E3347" : "#F8FBFF",
-    accent: "#00D4AA",
+    accent: tema === "escuro" ? "#00D4AA" : "#0A7C66",
   };
 
   return (
@@ -71,7 +71,7 @@ export default function Header({ timer, nivelAtual, fragmentos }) {
           {nivelAtual && (
             <div
               style={{
-                fontSize: "0.6rem",
+                fontSize: "0.72rem",
                 color: c.accent,
                 fontWeight: 700,
                 letterSpacing: "1px",

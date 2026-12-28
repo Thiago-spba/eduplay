@@ -9,10 +9,11 @@ const {
   validarAssinaturaWebhookMP, decidirPagamento, decidirPreapproval,
   refMascarada, hashCodigo, precoFamilia,
 } = require('./pagamentos')
-const { normQuiz, validarQuiz, problemaDoExtra, revisarMissaoIA } = require('./validador')
+const { normQuiz, validarQuiz, problemaDoExtra, problemaQualidadeQuiz, revisarMissaoIA } = require('./validador')
 const { ordenarVideosPorSerie } = require('./videos')
-const { MAX_TOKENS_DEMO, montarPromptDemo, problemaDaMissaoDemo, chaveAmostraDemo } = require('./demo')
+const { MAX_TOKENS_DEMO, montarPromptDemo, problemaDaMissaoDemo, chaveAmostraDemo, blocoCalibragem } = require('./demo')
 const { validarEmailDemo, estruturaVerificacaoEmailFutura } = require('./emailDemo')
+const { chaveTrialEmail, decidirRegistroTrial, chaveTrialAparelho, decidirRegistrosTrial } = require('./trialEmail')
 const { ehAdminToken, montarItemFila, itemParaTela } = require('./revisao')
 const { exigirAppCheck } = require('./appcheck')
 const { estadoDescanso, ehFeriadoNacionalISO, ehSextaSP, hojeISO_SP, segundaDaSemanaISO, proximaSegundaISO } = require('./calendario')
@@ -67,6 +68,8 @@ function problemaDaMissao(m, serie) {
   const quiz = m.atividades?.quiz
   if (!Array.isArray(quiz) || quiz.length < 3) return 'quiz com menos de 3 perguntas'
   if (!validarQuiz(quiz)) return 'quiz invalido: ' + JSON.stringify(quiz).slice(0, 300)
+  const pq = problemaQualidadeQuiz(quiz)
+  if (pq) return pq
   // Resposta certa muito mais longa que as erradas entrega o gabarito pelo tamanho
   const entregaPeloTamanho = quiz.filter(q => {
     const certa = String(q.opcoes[0]).trim().length
@@ -366,7 +369,7 @@ async function pontoFracoDaSemana(codigoAcesso) {
  * responsável autenticado (mesma regra do firestore.rules) antes de
  * conferir se o trial/assinatura ainda está válido.
  */
-async function exigirAcessoValido(uid, codigoAcesso) {
+async function exigirAcessoValido(uid, codigoAcesso, emailToken) {
   if (!codigoAcesso || typeof codigoAcesso !== 'string' || codigoAcesso.trim() === '') {
     throw new HttpsError('invalid-argument', 'Código de acesso obrigatório.')
   }
@@ -378,7 +381,7 @@ async function exigirAcessoValido(uid, codigoAcesso) {
   if (dados.parentId !== uid) {
     throw new HttpsError('permission-denied', 'Este perfil não pertence a esta conta.')
   }
-  const trialResp = await trialInicioDoResponsavel(uid)
+  const trialResp = await trialInicioDoResponsavel(uid, emailToken)
   if (!planoValido(dados, new Date(), { trialInicioResponsavel: trialResp })) {
     throw new HttpsError('permission-denied', 'ASSINATURA_EXPIRADA')
   }
@@ -411,10 +414,10 @@ async function exigirVagaDeMissao(uid, codigoAcesso) {
  * libera se PELO MENOS UM dos filhos do responsável estiver com o
  * trial/assinatura válidos.
  */
-async function exigirResponsavelComAcessoValido(uid) {
+async function exigirResponsavelComAcessoValido(uid, emailToken) {
   const [snap, trialResp] = await Promise.all([
     db.collection('criancas').where('parentId', '==', uid).get(),
-    trialInicioDoResponsavel(uid),
+    trialInicioDoResponsavel(uid, emailToken),
   ])
   const algumValido = snap.docs.some(doc => planoValido(doc.data(), new Date(), { trialInicioResponsavel: trialResp }))
   if (!algumValido) {
@@ -429,28 +432,138 @@ async function exigirResponsavelComAcessoValido(uid) {
 // antigo entre os filhos (trialInicio ou criação) — ninguém ganha dias
 // novos nem perde dias já usados. Criança criada depois entra no trial
 // que já está correndo (ou já acabou).
+//
+// Travas por e-mail e por aparelho (28/12/2026): além do uid, o início
+// fica em registros permanentes por e-mail (testesGratisUsados/{hash do
+// e-mail canônico}) e por aparelho (testesGratisAparelhos/{hash do
+// identificador aleatório da marca local}), só servidor — ver
+// trialEmail.js. Apagar conta/criança, voltar com conta Google
+// recriada (uid novo, mesmo e-mail) ou trocar de e-mail no mesmo
+// aparelho não zera o relógio: vale o início mais antigo. Quem já pagou não
+// é afetado — planoValido confere cartão/Pix antes do trial. O e-mail
+// preferido é o verificado do token Google; o campo `email` do
+// documento é editável pelo cliente, então só serve de reserva (jobs
+// agendados e acesso da criança, sem token do responsável).
 const paraDataServidor = (v) => {
   if (!v) return null
   const d = v.toDate ? v.toDate() : new Date(v)
   return Number.isNaN(d.getTime()) ? null : d
 }
-async function trialInicioDoResponsavel(uid) {
-  if (!uid) return null
+function emailVerificadoDoToken(request) {
+  const token = request?.auth?.token
+  return token?.email && token.email_verified === true ? token.email : null
+}
+// Grava um registro permanente (e-mail ou aparelho) sem nunca deixar
+// um início mais novo passar por cima do mais antigo, mesmo com
+// pedidos simultâneos. Devolve o início que ficou no registro.
+async function gravarRegistroTrial(ref, inicioCandidato, uid) {
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref)
+    const atual = snap.exists ? paraDataServidor(snap.data().trialInicio) : null
+    const vencedor = decidirRegistroTrial({ inicioConta: inicioCandidato, inicioRegistro: atual })
+    if (vencedor.gravarRegistro) {
+      tx.set(ref, {
+        trialInicio: admin.firestore.Timestamp.fromDate(vencedor.inicioEfetivo),
+        primeiroUid: snap.exists ? (snap.data().primeiroUid || uid) : uid,
+        atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true })
+    }
+    return vencedor.inicioEfetivo
+  })
+}
+
+async function resolverTrialResponsavel(uid, emailToken, aparelho) {
+  const vazio = { inicio: null, jaUsouNesteEmail: false, jaUsouNesteAparelho: false }
+  if (!uid) return vazio
   const respRef = db.collection('responsaveis').doc(uid)
   const respSnap = await respRef.get()
-  const gravado = respSnap.exists ? paraDataServidor(respSnap.data().trialInicio) : null
-  if (gravado) return gravado
-  const criancas = await db.collection('criancas').where('parentId', '==', uid).get()
-  const inicios = criancas.docs
-    .map(d => paraDataServidor(d.data().trialInicio) || paraDataServidor(d.data().criadoEm))
+  const dadosResp = respSnap.exists ? respSnap.data() : null
+  const gravado = dadosResp ? paraDataServidor(dadosResp.trialInicio) : null
+
+  const chaveEmail = chaveTrialEmail(emailToken || dadosResp?.email)
+  const registroEmailRef = chaveEmail ? db.collection('testesGratisUsados').doc(chaveEmail) : null
+  const chaveAparelho = chaveTrialAparelho(aparelho?.id)
+  const registroAparelhoRef = chaveAparelho
+    ? db.collection('testesGratisAparelhos').doc(chaveAparelho)
+    : null
+  // Marca local do aparelho: só aceita data plausível (passada).
+  let marcaAparelhoEm = paraDataServidor(aparelho?.testeUsadoEm)
+  if (marcaAparelhoEm && marcaAparelhoEm.getTime() > Date.now()) marcaAparelhoEm = null
+
+  const [snapEmail, snapAparelho] = await Promise.all([
+    registroEmailRef ? registroEmailRef.get() : null,
+    registroAparelhoRef ? registroAparelhoRef.get() : null,
+  ])
+  let inicioEmail = snapEmail?.exists ? paraDataServidor(snapEmail.data().trialInicio) : null
+  let inicioAparelho = snapAparelho?.exists ? paraDataServidor(snapAparelho.data().trialInicio) : null
+
+  // Início desta conta: gravado, ou o mais antigo entre os filhos
+  // (famílias antigas). Só busca os filhos quando precisa.
+  let criancas = null
+  let inicioConta = gravado
+  const registroAnterior = [inicioEmail, inicioAparelho, marcaAparelhoEm]
     .filter(Boolean)
-  if (!inicios.length) return null
-  const inicio = new Date(Math.min(...inicios.map(d => d.getTime())))
+    .some(d => !inicioConta || d < inicioConta)
+  if (!inicioConta || registroAnterior) {
+    criancas = await db.collection('criancas').where('parentId', '==', uid).get()
+    if (!inicioConta) {
+      const inicios = criancas.docs
+        .map(d => paraDataServidor(d.data().trialInicio) || paraDataServidor(d.data().criadoEm))
+        .filter(Boolean)
+      if (inicios.length) inicioConta = new Date(Math.min(...inicios.map(d => d.getTime())))
+    }
+  }
+
+  let decisao = decidirRegistrosTrial({
+    inicioConta, inicioEmail, inicioAparelho, marcaAparelhoEm,
+  })
+  if (!decisao.inicioEfetivo) return vazio
+
+  // Registros permanentes (backfill de conta antiga entra com a data
+  // que já tinha — ninguém ganha nem perde dias).
+  if (registroEmailRef && decisao.gravarEmail) {
+    inicioEmail = await gravarRegistroTrial(registroEmailRef, inicioConta, uid)
+  }
+  if (registroAparelhoRef && decisao.gravarAparelho && decisao.inicioParaAparelho) {
+    inicioAparelho = await gravarRegistroTrial(
+      registroAparelhoRef, decisao.inicioParaAparelho, uid)
+  }
+  decisao = decidirRegistrosTrial({
+    inicioConta, inicioEmail, inicioAparelho, marcaAparelhoEm,
+  })
+  const inicio = decisao.inicioEfetivo
+
+  // Espelha o início efetivo na conta e nos filhos quando ele difere
+  // do que estava gravado (ex.: voltou com o mesmo e-mail/aparelho e o
+  // registro é antigo). Nunca cria documento de responsável parcial:
+  // quem ainda não fez o cadastro não pode pular o aceite dos termos
+  // por causa deste carimbo — o registro sozinho já segura o relógio.
   const ts = admin.firestore.Timestamp.fromDate(inicio)
   const batch = db.batch()
-  batch.set(respRef, { trialInicio: ts }, { merge: true })
-  criancas.docs.forEach(d => batch.set(d.ref, { trialInicioResponsavel: ts }, { merge: true }))
-  await batch.commit()
+  let escreveu = false
+  if (respSnap.exists && (!gravado || gravado.getTime() !== inicio.getTime())) {
+    batch.set(respRef, { trialInicio: ts }, { merge: true })
+    escreveu = true
+  }
+  if (criancas) {
+    criancas.docs.forEach(d => {
+      const espelho = paraDataServidor(d.data().trialInicioResponsavel)
+      if (!espelho || espelho.getTime() !== inicio.getTime()) {
+        batch.set(d.ref, { trialInicioResponsavel: ts }, { merge: true })
+        escreveu = true
+      }
+    })
+  }
+  if (escreveu) await batch.commit()
+  return {
+    inicio,
+    jaUsouNesteEmail: decisao.jaUsouNesteEmail,
+    jaUsouNesteAparelho: decisao.jaUsouNesteAparelho,
+  }
+}
+
+async function trialInicioDoResponsavel(uid, emailToken, aparelho) {
+  const { inicio } = await resolverTrialResponsavel(uid, emailToken, aparelho)
   return inicio
 }
 
@@ -998,7 +1111,7 @@ exports.gerarMissao = onCall(
       await consumirRateLimit('gerarMissao', uidMissao, 10)
       // Fora da demo gratuita, só gera missão pra quem tem um filho com
       // trial ativo ou assinatura em dia — ver planoValido() acima.
-      const criancaMissao = await exigirAcessoValido(uidMissao, codigoAcesso)
+      const criancaMissao = await exigirAcessoValido(uidMissao, codigoAcesso, emailVerificadoDoToken(request))
       // Revisão de sexta (manual): o servidor escolhe o ponto fraco da
       // semana — o cliente não decide disciplina/tema da revisão.
       if (tipo === 'revisao-sexta') {
@@ -1057,7 +1170,7 @@ const antiRepeticao = titulosJaGerados && titulosJaGerados.length > 0
 Crie uma missão educacional para o EduPlay — Instituto do Saber.
 
 CONTEXTO PEDAGÓGICO:
-- Faixa etária: 11-14 anos (6º ao 9º ano do Ensino Fundamental II). Ajuste vocabulário e profundidade à série indicada: 6º ano = frases curtas e exemplos do cotidiano; 9º ano = mais abstração e conexões entre conceitos
+- Faixa etária: 11-14 anos (6º ao 9º ano do Ensino Fundamental II), calibrada pela série e pelo bimestre abaixo — a mesma régua da amostra grátis, para o teste não cair de nível depois da demonstração
 - Fase do desenvolvimento: identidade em construção (Erikson)
 - A criança é um "Agente Pesquisador" que investiga mistérios
 - Tom: investigativo, desafiador, respeitoso — NÃO infantilizado
@@ -1069,6 +1182,8 @@ DADOS DA MISSÃO:
 - Bimestre: ${NOMES.bimestre[bimestre]}
 - Tema específico: ${temaSanitizado}
 - Currículo SP/Paulista (${NOMES.serie[serie]} - ${NOMES.bimestre[bimestre]}): ${curriculoEspecifico}${infoTemporal}${antiRepeticao}${conteudosRecentes}
+
+${blocoCalibragem({ serie, serieNome: NOMES.serie[serie], bimestre })}
 
 PRINCÍPIOS PSICOLÓGICOS A APLICAR:
 1. Efeito Zeigarnik: termine com gancho — deixe o aluno querendo saber mais
@@ -1708,7 +1823,7 @@ exports.gerarMensagemMotivacional = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, 
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
 
     if (ehAnonimo(request)) throw new HttpsError('permission-denied', 'Acesso restrito ao responsável.')
-    await exigirResponsavelComAcessoValido(request.auth.uid)
+    await exigirResponsavelComAcessoValido(request.auth.uid, emailVerificadoDoToken(request))
     await consumirRateLimit('gerarMensagemMotivacional', request.auth.uid, 10)
 
     const { nomeFilho: nomeBruto, serie, totalMissoes, ultimoPercentual, diasAtivos, tituloMissao: tituloBruto, topicos } = request.data || {}
@@ -2178,7 +2293,7 @@ exports.orientacaoFamiliar = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
 
     if (ehAnonimo(request)) throw new HttpsError('permission-denied', 'Acesso restrito ao responsável.')
-    await exigirResponsavelComAcessoValido(request.auth.uid)
+    await exigirResponsavelComAcessoValido(request.auth.uid, emailVerificadoDoToken(request))
     const totalHoje = await consumirRateLimit('orientacao', request.auth.uid, 10)
 
     const { messages } = request.data
@@ -2489,7 +2604,8 @@ async function processarLoteAutoMissoes() {
   - Bimestre: ${NOMES.bimestre[bimestre] || bimestre}
   - Curriculo: ${curriculoTema}${foco ? `\n- Foco desta missao (siga a ordem do bimestre, sem pular conteudo): ${foco}` : ''}${antiRep}
 
-  Faixa etaria: 11-14 anos (6o ao 9o ano). Ajuste vocabulario e profundidade a serie indicada: 6o ano = frases curtas e exemplos do cotidiano; 9o ano = mais abstracao e conexoes entre conceitos. Tom: investigativo, desafiador, NAO infantilizado.
+  Faixa etaria: 11-14 anos (6o ao 9o ano), calibrada pela serie e pelo bimestre abaixo — a mesma regua da amostra gratis. Tom: investigativo, desafiador, NAO infantilizado.
+  ${blocoCalibragem({ serie, serieNome: NOMES.serie[serie] || serie, bimestre })}
   A crianca e um "Agente Pesquisador" que investiga misterios.
 
   Gere EXATAMENTE este JSON, sem texto adicional, sem markdown:
@@ -2974,18 +3090,37 @@ exports.sincronizarTrialResponsavel = onCall({ enforceAppCheck: EXIGIR_APP_CHECK
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
     if (ehAnonimo(request)) throw new HttpsError('permission-denied', 'Acesso restrito ao responsável.')
-    const inicio = await trialInicioDoResponsavel(request.auth.uid)
-    // Espelha também em criança criada depois do primeiro carimbo.
+    const aparelho = {
+      id: request.data?.aparelhoId,
+      testeUsadoEm: request.data?.aparelhoTesteUsadoEm,
+    }
+    const { inicio, jaUsouNesteEmail, jaUsouNesteAparelho } =
+      await resolverTrialResponsavel(request.auth.uid, emailVerificadoDoToken(request), aparelho)
+    // Espelha também em criança criada depois do primeiro carimbo e
+    // corrige espelho divergente (ex.: registro por e-mail mais antigo).
     if (inicio) {
       const ts = admin.firestore.Timestamp.fromDate(inicio)
       const criancas = await db.collection('criancas').where('parentId', '==', request.auth.uid).get()
       const batch = db.batch()
+      let escreveu = false
       criancas.docs.forEach(d => {
-        if (!d.data().trialInicioResponsavel) batch.set(d.ref, { trialInicioResponsavel: ts }, { merge: true })
+        const espelho = paraDataServidor(d.data().trialInicioResponsavel)
+        if (!espelho || espelho.getTime() !== inicio.getTime()) {
+          batch.set(d.ref, { trialInicioResponsavel: ts }, { merge: true })
+          escreveu = true
+        }
       })
-      await batch.commit()
+      if (escreveu) await batch.commit()
     }
-    return { ok: true, trialInicio: inicio ? inicio.toISOString() : null }
+    return {
+      ok: true,
+      trialInicio: inicio ? inicio.toISOString() : null,
+      // Teste deste e-mail já acabou: a tela mostra a oferta de
+      // assinar, sem prometer um teste novo.
+      trialJaUsado: !!inicio && diasUteisTrial(inicio, new Date()) >= 5,
+      jaUsouNesteEmail,
+      jaUsouNesteAparelho,
+    }
   }
 )
 

@@ -394,7 +394,7 @@ export default function CodigoPage({ mostrarDemo = true }) {
                 borderRadius: 10,
                 padding: "10px 14px",
                 fontSize: "0.82rem",
-                color: "#EF4444",
+                color: "var(--danger-text)",
                 fontWeight: 700,
               }}
             >

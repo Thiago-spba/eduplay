@@ -16,8 +16,8 @@ function paleta(tema) {
     texto: e ? "#E8F4F8" : "#1A2B3C",
     sub: e ? "#A8C4D4" : "#3E5C6B",
     borda: e ? "#1F3448" : "#DCE8F2",
-    azul: "#3B82F6",
-    verde: "#00C896",
+    azul: e ? "#93C5FD" : "#2563EB",
+    verde: e ? "#00D4AA" : "#0A7C66",
   };
 }
 

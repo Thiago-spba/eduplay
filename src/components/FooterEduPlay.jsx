@@ -10,8 +10,8 @@ export default function FooterEduPlay() {
   const cor = {
     bg: e ? "#080f16" : "#F8FAFB",
     borda: e ? "#1A2B3C" : "#E0EEF5",
-    label: e ? "#8AA8B8" : "#5A7A8A",
-    texto: e ? "#6B8A9A" : "#7A9AAA",
+    label: e ? "#9DB8C6" : "#46616F",
+    texto: e ? "#8AA8B8" : "#52657A",
     link: e ? "#A8C4D4" : "#33566B",
   };
 
@@ -148,7 +148,7 @@ export default function FooterEduPlay() {
                     fontFamily: "'Fredoka', sans-serif",
                     fontWeight: 700,
                     fontSize: "0.85rem",
-                    color: "#00C896",
+                    color: "var(--accent)",
                   }}
                 >
                   EduPlay
@@ -157,9 +157,9 @@ export default function FooterEduPlay() {
 
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                 {[
-                  { texto: "ECA 8.069/1990", cor: "#00D4AA" },
-                  { texto: "LGPD", cor: "#4A90E2" },
-                  { texto: "Currículo Paulista", cor: "#F59E0B" },
+                  { texto: "ECA 8.069/1990", cor: e ? "#00D4AA" : "#0A7C66" },
+                  { texto: "LGPD", cor: e ? "#93C5FD" : "#1D4ED8" },
+                  { texto: "Currículo Paulista", cor: e ? "#FBBF24" : "#92400E" },
                 ].map((b) => (
                   <span
                     key={b.texto}
@@ -167,7 +167,7 @@ export default function FooterEduPlay() {
                       padding: "3px 9px",
                       border: `1px solid ${b.cor}60`,
                       borderRadius: 99,
-                      fontSize: 10,
+                      fontSize: 12,
                       fontWeight: 700,
                       color: b.cor,
                     }}
@@ -179,7 +179,7 @@ export default function FooterEduPlay() {
 
               <p
                 style={{
-                  fontSize: 11,
+                  fontSize: 12,
                   color: cor.label,
                   fontWeight: 500,
                   margin: 0,

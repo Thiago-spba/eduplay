@@ -48,7 +48,7 @@ test('prompt pede a mini-missão completa e dificuldade de verdade', () => {
 
 const pergunta = (n) => ({
   pergunta: `Pergunta ${n} sobre o tema?`,
-  explicacao: `Explicação da pergunta ${n}.`,
+  explicacao: `Explicação completa da pergunta ${n}, resolvendo passo a passo.`,
   respostaCorreta: `Certa ${n}`,
   opcoes: [`Certa ${n}`, `Errada ${n}a`, `Errada ${n}b`, `Errada ${n}c`],
   correta: 0,
@@ -124,4 +124,34 @@ test('amostra guardada é uma por série + bimestre + disciplina', () => {
     chaveAmostraDemo({ serie: '7ano', bimestre: '2bimestre', disciplina: 'matematica' }),
     chaveAmostraDemo({ serie: '7ano', bimestre: '3bimestre', disciplina: 'matematica' }),
   )
+})
+
+test('bloco de calibragem é o mesmo para demo e missão do teste', () => {
+  const { blocoCalibragem } = require('./demo')
+  const bloco = blocoCalibragem({ serie: '8ano', serieNome: '8º ano', bimestre: '2bimestre' })
+  assert.match(bloco, /causa e consequência/)
+  assert.match(bloco, /conteúdo do 1º bimestre desta série/)
+  assert.match(bloco, /nada de pergunta de definição decorada nem distrator absurdo/)
+  assert.match(bloco, /erros comuns de quem entendeu pela metade/)
+  assert.match(bloco, /habilidades diferentes e sobem de nível/)
+})
+
+test('quiz de definição decorada ou explicação de uma linha não entra na amostra', () => {
+  const decorada = missaoBoa()
+  decorada.atividades.quiz[0] = { ...decorada.atividades.quiz[0], pergunta: 'O que significa média aritmética?' }
+  decorada.atividades.quiz[1] = { ...decorada.atividades.quiz[1], pergunta: 'Como se chama o valor do meio?' }
+  assert.match(problemaDaMissaoDemo(decorada), /definicao decorada/)
+
+  // Uma pergunta de vocabulário isolada não derruba a amostra
+  const umaSo = missaoBoa()
+  umaSo.atividades.quiz[0] = { ...umaSo.atividades.quiz[0], pergunta: 'O que significa média aritmética?' }
+  assert.strictEqual(problemaDaMissaoDemo(umaSo), null)
+
+  const curta = missaoBoa()
+  curta.atividades.quiz = curta.atividades.quiz.map((q) => ({ ...q, explicacao: 'É isso.' }))
+  assert.match(problemaDaMissaoDemo(curta), /explicacoes do quiz curtas/)
+
+  const tituloLongo = missaoBoa()
+  tituloLongo.titulo = 'Um título enorme que vira parágrafo e ninguém lê na abertura da missão inteira'
+  assert.match(problemaDaMissaoDemo(tituloLongo), /titulo longo/)
 })

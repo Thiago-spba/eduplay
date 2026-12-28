@@ -83,7 +83,7 @@ export function ConfigResumo({ c, uid }) {
                 }} />
               </span>
               <span>
-                <span style={{ display: "block", fontWeight: 800, fontSize: "0.88rem", color: ativo ? "#3B82F6" : c.texto }}>
+                <span style={{ display: "block", fontWeight: 800, fontSize: "0.88rem", color: ativo ? "var(--azul-texto)" : c.texto }}>
                   {f.label} {ativo ? "· ligado" : "· desligado"}
                 </span>
                 <span style={{ display: "block", fontSize: "0.76rem", color: c.textoSub, lineHeight: 1.45 }}>
@@ -179,6 +179,7 @@ export function CaixaResumos({ c, uid }) {
       {itens !== null && !erro && itens.length === 0 && (
         <p style={{ margin: 0, fontSize: "0.82rem", color: c.textoSub, lineHeight: 1.55 }}>
           Nenhum resumo gerado ainda. O primeiro chega no horário ligado em Config — mesmo que não haja missão feita, ele mostra isso.
+          Para acompanhar dia a dia (principalmente nos 5 dias úteis grátis), ligue o <strong style={{ color: c.texto }}>resumo diário</strong> em Config → “Resumo para você”: ele chega todo dia útil às 20h, junto com o de sexta se você quiser os dois.
         </p>
       )}
       {(itens || []).map((r, i) => {

@@ -15,7 +15,7 @@
 // uma combinação ou mini-missão com e-mail) respeita 5/IP/dia e 100/dia
 // no index.js; a gerada com e-mail é 1 por e-mail, para sempre.
 
-const { validarQuiz, problemaDoExtra } = require('./validador')
+const { validarQuiz, problemaDoExtra, problemaQualidadeQuiz } = require('./validador')
 
 // Teto de saída da geração da demo. A mini-missão inteira (leitura de
 // ~100 palavras + 3 perguntas + atividade + explique) cabe com folga;
@@ -42,6 +42,19 @@ const CALIBRAGEM_BIMESTRE = {
   '4bimestre': 'fim do ano: pode cobrar, como base, os bimestres anteriores desta série e pedir conexões entre eles; o foco é o conteúdo do 4º bimestre',
 }
 
+// Bloco de nível compartilhado: a missão do teste (manual e automática)
+// usa a MESMA calibragem da amostra. Antes só a demo tinha: a criança
+// provava uma amostra no nível certo e, ao entrar no teste, recebia
+// missão calibrada só por "11-14 anos" — mais fácil ou fora do bimestre.
+function blocoCalibragem({ serie, serieNome, bimestre }) {
+  return `NÍVEL (obrigatório — dificuldade de verdade para a faixa, nem fácil nem impossível):
+- Série (${serieNome}): ${CALIBRAGEM_SERIE[serie] || CALIBRAGEM_SERIE['6ano']}.
+- Bimestre: ${CALIBRAGEM_BIMESTRE[bimestre] || CALIBRAGEM_BIMESTRE['1bimestre']}. Nunca cobre conteúdo de bimestre seguinte nem de série acima.
+- nada de pergunta de definição decorada nem distrator absurdo que qualquer um elimina (ex.: "o que significa...", "como se chama..."): as alternativas erradas são os erros comuns de quem entendeu pela metade. Um aluno mediano do ${serieNome} que leu a leitura com atenção deve precisar pensar — acertar tudo sem esforço significa que ficou fácil demais; não acertar nada, que passou do nível da série.
+- As perguntas do quiz avaliam habilidades diferentes e sobem de nível: a 1ª aplica o conceito, a 2ª compara ou interpreta uma situação, a 3ª exige analisar, prever ou justificar. Use números, exemplos e situações DIFERENTES dos da leitura.
+- A explicação de cada pergunta ensina: resolve a certa e, quando houver um erro comum, diz por que ele não serve.`
+}
+
 const contaPalavras = (t) => String(t || '').trim().split(/\s+/).filter(Boolean).length
 
 // Prompt da mini-missão. `modeloExtra` é o formato da atividade variada
@@ -52,11 +65,8 @@ function montarPromptDemo({ disciplinaNome, serie, serieNome, bimestre, bimestre
 Tema: ${tema}
 Currículo do bimestre (${serieNome} - ${bimestreNome}): ${curriculo}
 
-NÍVEL DA AMOSTRA (obrigatório — é uma amostra do produto real, não um joguinho):
-- Série: ${CALIBRAGEM_SERIE[serie] || CALIBRAGEM_SERIE['6ano']}.
-- Bimestre: ${CALIBRAGEM_BIMESTRE[bimestre] || CALIBRAGEM_BIMESTRE['1bimestre']}.
-- Dificuldade de verdade para a faixa: nada de pergunta de definição decorada nem distrator absurdo que qualquer um elimina. As alternativas erradas são os erros comuns de quem entendeu pela metade. Um aluno mediano do ${serieNome} que leu a leitura com atenção deve precisar pensar — acertar tudo sem esforço significa que ficou fácil demais; não acertar nada, que passou do nível da série.
-- As 3 perguntas do quiz avaliam habilidades diferentes e sobem de nível: a 1ª aplica o conceito, a 2ª compara ou interpreta uma situação, a 3ª exige analisar, prever ou justificar. Use números, exemplos e situações DIFERENTES dos da leitura.
+É uma amostra do produto real, não um joguinho.
+${blocoCalibragem({ serie, serieNome, bimestre })}
 - Ensinar antes de cobrar: tudo que o quiz, a atividade e o "explique" cobram precisa estar ensinado na leitura, com um exemplo. Conceito que não é cobrado não entra na leitura.
 
 Responda APENAS JSON puro, sem markdown:
@@ -86,11 +96,17 @@ REGRAS: exatamente 3 perguntas, factualmente corretas e adequadas à série e ao
 function problemaDaMissaoDemo(m) {
   if (!m || typeof m !== 'object') return 'missao vazia'
   if (!m.titulo || !m.perguntaCentral) return 'sem titulo ou perguntaCentral'
+  // Título/pergunta central são a abertura que desperta curiosidade:
+  // longos demais viram parágrafo e a criança nem lê (prompt pede 50/100).
+  if (String(m.titulo).length > 70) return 'titulo longo demais'
+  if (String(m.perguntaCentral).length > 140) return 'perguntaCentral longa demais'
   if (typeof m.resumo !== 'string' || contaPalavras(m.resumo) < 50) return 'leitura curta demais'
   if (contaPalavras(m.resumo) > 170) return `leitura longa demais (${contaPalavras(m.resumo)} palavras)`
   if (!Array.isArray(m.topicos) || m.topicos.filter(t => typeof t === 'string' && t.trim()).length < 3) return 'sem topicos'
   const quiz = m.atividades?.quiz
   if (!Array.isArray(quiz) || quiz.length !== 3 || !validarQuiz(quiz)) return 'quiz invalido'
+  const pq = problemaQualidadeQuiz(quiz)
+  if (pq) return pq
   // Resposta certa muito mais longa que as erradas entrega o gabarito pelo tamanho
   const entregaPeloTamanho = quiz.filter(q => {
     const certa = String(q.opcoes[0]).trim().length
@@ -114,4 +130,4 @@ function chaveAmostraDemo({ serie, bimestre, disciplina }) {
   return `${serie}_${bimestre}_${disciplina}`
 }
 
-module.exports = { MAX_TOKENS_DEMO, CALIBRAGEM_SERIE, CALIBRAGEM_BIMESTRE, montarPromptDemo, problemaDaMissaoDemo, chaveAmostraDemo }
+module.exports = { MAX_TOKENS_DEMO, CALIBRAGEM_SERIE, CALIBRAGEM_BIMESTRE, blocoCalibragem, montarPromptDemo, problemaDaMissaoDemo, chaveAmostraDemo }

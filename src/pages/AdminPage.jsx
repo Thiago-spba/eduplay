@@ -82,7 +82,7 @@ function FilaRevisao({ c }) {
       <button onClick={carregar} style={{ padding: "8px 16px", borderRadius: 10, border: `2px solid ${c.accent}`, background: "transparent", color: c.accent, fontWeight: 800, fontSize: "0.82rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", marginBottom: 12 }}>
         Atualizar fila
       </button>
-      {erro && <p style={{ fontSize: "0.82rem", color: "#EF4444", fontWeight: 700, margin: "0 0 12px", lineHeight: 1.45 }}>{erro}</p>}
+      {erro && <p style={{ fontSize: "0.82rem", color: "var(--danger-text)", fontWeight: 700, margin: "0 0 12px", lineHeight: 1.45 }}>{erro}</p>}
       {itens === null ? (
         <p style={{ color: c.textoSub, fontSize: "0.85rem" }}>Carregando a fila...</p>
       ) : itens.length === 0 ? (
@@ -195,7 +195,7 @@ function ListaInteressadosDemo({ c }) {
           ⬇️ Exportar CSV
         </button>
       </div>
-      {erro && <p style={{ fontSize: "0.82rem", color: "#EF4444", fontWeight: 700, margin: "0 0 12px", lineHeight: 1.45 }}>{erro}</p>}
+      {erro && <p style={{ fontSize: "0.82rem", color: "var(--danger-text)", fontWeight: 700, margin: "0 0 12px", lineHeight: 1.45 }}>{erro}</p>}
       {itens === null ? (
         <p style={{ color: c.textoSub, fontSize: "0.85rem" }}>Carregando interessados...</p>
       ) : itens.length === 0 ? (

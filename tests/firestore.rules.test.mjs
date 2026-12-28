@@ -339,6 +339,13 @@ test("amostrasDemo e interessadosDemo: só servidor/admin, cliente não lê nem 
   await assertFails(getDoc(doc(anon1, "interessadosDemo/abc")));
   await assertFails(setDoc(doc(anon1, "interessadosDemo/abc"), { email: "a@b.com" }));
   await assertFails(getDoc(doc(paiEmail(), "interessadosDemo/abc")));
+  // Registros permanentes do teste grátis (e-mail e aparelho): só servidor.
+  await assertFails(getDoc(doc(paiEmail(), "testesGratisUsados/abc")));
+  await assertFails(setDoc(doc(paiEmail(), "testesGratisUsados/abc"), { trialInicio: Timestamp.now() }));
+  await assertFails(deleteDoc(doc(paiEmail(), "testesGratisUsados/abc")));
+  await assertFails(getDoc(doc(paiEmail(), "testesGratisAparelhos/abc")));
+  await assertFails(setDoc(doc(paiEmail(), "testesGratisAparelhos/abc"), { trialInicio: Timestamp.now() }));
+  await assertFails(deleteDoc(doc(paiEmail(), "testesGratisAparelhos/abc")));
 });
 test("bloqueio por tempo: pai configura limite/PIN; criança e estranho não", async () => {
   const ref = doc(paiEmail(), "criancas/abc123");

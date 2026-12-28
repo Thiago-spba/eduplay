@@ -394,7 +394,7 @@ function Quiz({ perguntas, onConcluir, cor, c, comoFazer }) {
             } else if (i === sel) {
               bg = "#FF6B6B18";
               brd = "#FF6B6B";
-              clr = "#FF6B6B";
+              clr = "var(--danger-text)";
             }
           }
           return (
@@ -444,6 +444,7 @@ function Quiz({ perguntas, onConcluir, cor, c, comoFazer }) {
           }}
         >
           <strong>{acertou ? msgAcerto : msgErro} </strong>
+          {!acertou && <>A resposta certa era <strong>“{q.opcoes[q.correta]}”</strong>. </>}
           {q.explicacao}
         </div>
       )}
@@ -690,7 +691,7 @@ function Forca({ dados, onConcluir, cor, c }) {
                 ) : letrasUsadas.has(s.base) ? (
                   s.ch
                 ) : perdeu ? (
-                  <span style={{ color: "#FF6B6B" }}>{s.ch}</span>
+                  <span style={{ color: "var(--danger-text)" }}>{s.ch}</span>
                 ) : (
                   ""
                 )}
@@ -725,7 +726,7 @@ function Forca({ dados, onConcluir, cor, c }) {
                 borderRadius: 10,
                 border: `2px solid ${certa ? cor : errada ? "#FF6B6B44" : c.borda}`,
                 background: certa ? `${cor}22` : errada ? "#FF6B6B11" : c.card,
-                color: certa ? cor : errada ? "#FF6B6B" : c.texto,
+                color: certa ? cor : errada ? "var(--danger-text)" : c.texto,
                 fontSize: "1rem",
                 fontWeight: 700,
                 cursor: usada ? "default" : "pointer",
@@ -1422,7 +1423,7 @@ export default function SubjectPage() {
                 )}
                 <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
                   <div style={{ background: "linear-gradient(135deg, #00D4AA15, #0099FF10)", borderRadius: 14, padding: "14px 16px", border: "1.5px solid #00D4AA44" }}>
-                    <p style={{ fontSize: "0.72rem", color: "#00D4AA", fontWeight: 800, textTransform: "uppercase", letterSpacing: 1, margin: "0 0 6px" }}>Ficou com dúvida?</p>
+                    <p style={{ fontSize: "0.72rem", color: "var(--accent)", fontWeight: 800, textTransform: "uppercase", letterSpacing: 1, margin: "0 0 6px" }}>Ficou com dúvida?</p>
                     <p style={{ fontSize: "0.82rem", color: c.texto, lineHeight: 1.6, margin: 0 }}>
                       Use o <strong>Assistente de Missão</strong> aqui em cima para entender melhor o que errou ou qualquer parte do assunto!
                     </p>
@@ -1810,7 +1811,7 @@ export default function SubjectPage() {
             }}>
               <span style={{ fontSize: "1.2rem" }}>💡</span>
               <p style={{ margin: 0, fontSize: "0.8rem", color: c.texto, lineHeight: 1.5 }}>
-                <strong style={{ color: "#00D4AA" }}>Dica:</strong> Comece pela leitura ou áudio para entender o assunto. Depois as atividades ficam muito mais fáceis!
+                <strong style={{ color: "var(--accent)" }}>Dica:</strong> Comece pela leitura ou áudio para entender o assunto. Depois as atividades ficam muito mais fáceis!
               </p>
             </div>
           )}

@@ -220,7 +220,7 @@ function CardBeneficios({ tema }) {
         style={{
           fontSize: "0.72rem",
           fontWeight: 800,
-          color: "#3B82F6",
+          color: e ? "#93C5FD" : "#2563EB",
           textTransform: "uppercase",
           letterSpacing: 1,
           margin: "0 0 12px",
@@ -280,7 +280,7 @@ export default function LandingPage({ onComecar, onResponsavel, mostrarDemo = tr
     return () => window.removeEventListener("resize", fn);
   }, []);
 
-  const cor = publico === "estudante" ? "#00C896" : "#3B82F6";
+  const cor = publico === "estudante" ? "#0A7C66" : "#2563EB";
 
   const c = {
     bg:
@@ -399,7 +399,7 @@ export default function LandingPage({ onComecar, onResponsavel, mostrarDemo = tr
                 fontFamily: "'Fredoka', sans-serif",
                 fontSize: "clamp(2rem, 5vw, 3rem)",
                 fontWeight: 700,
-                color: "#00C896",
+                color: tema === "escuro" ? "#00D4AA" : "#0A7C66",
                 margin: 0,
                 letterSpacing: "-0.5px",
                 lineHeight: 1,
@@ -428,9 +428,9 @@ export default function LandingPage({ onComecar, onResponsavel, mostrarDemo = tr
                 flex: 1,
                 padding: "10px 8px",
                 borderRadius: 50,
-                border: "2px solid #00C896",
-                background: publico === "estudante" ? "#00C896" : "transparent",
-                color: publico === "estudante" ? "#fff" : "#00C896",
+                border: "2px solid #0A7C66",
+                background: publico === "estudante" ? "#0A7C66" : "transparent",
+                color: publico === "estudante" ? "#fff" : tema === "escuro" ? "#00D4AA" : "#0A7C66",
                 fontWeight: 800,
                 fontSize: "clamp(0.78rem, 1.5vw, 0.9rem)",
                 cursor: "pointer",
@@ -446,10 +446,10 @@ export default function LandingPage({ onComecar, onResponsavel, mostrarDemo = tr
                 flex: 1,
                 padding: "10px 8px",
                 borderRadius: 50,
-                border: "2px solid #3B82F6",
+                border: "2px solid #2563EB",
                 background:
-                  publico === "responsavel" ? "#3B82F6" : "transparent",
-                color: publico === "responsavel" ? "#fff" : "#3B82F6",
+                  publico === "responsavel" ? "#2563EB" : "transparent",
+                color: publico === "responsavel" ? "#fff" : tema === "escuro" ? "#93C5FD" : "#2563EB",
                 fontWeight: 800,
                 fontSize: "clamp(0.78rem, 1.5vw, 0.9rem)",
                 cursor: "pointer",
@@ -481,7 +481,7 @@ export default function LandingPage({ onComecar, onResponsavel, mostrarDemo = tr
               padding: "15px",
               borderRadius: 50,
               border: "none",
-              background: `linear-gradient(135deg, ${cor}, ${publico === "estudante" ? "#00A57A" : "#1D4ED8"})`,
+              background: `linear-gradient(135deg, ${cor}, ${publico === "estudante" ? "#0B5C4B" : "#1D4ED8"})`,
               color: "#fff",
               fontWeight: 900,
               fontSize: "clamp(1rem, 2vw, 1.1rem)",
@@ -595,9 +595,9 @@ export default function LandingPage({ onComecar, onResponsavel, mostrarDemo = tr
             flex: "0 1 auto",
             minWidth: 0,
             borderRadius: 20,
-            border: "2px solid #3B82F6",
+            border: "2px solid #2563EB",
             background: "transparent",
-            color: "#3B82F6",
+            color: tema === "escuro" ? "#93C5FD" : "#2563EB",
             fontWeight: 800,
             fontSize: "0.78rem",
             lineHeight: 1.25,

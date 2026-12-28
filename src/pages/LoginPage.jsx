@@ -286,7 +286,7 @@ export default function LoginPage() {
               fontFamily: "'Fredoka', sans-serif",
               fontSize: "1.6rem",
               fontWeight: 700,
-              color: "#3B82F6",
+              color: e ? "#93C5FD" : "#2563EB",
               margin: "0 0 4px",
             }}
           >
@@ -370,7 +370,7 @@ export default function LoginPage() {
                 padding: "10px 14px",
                 marginTop: 14,
                 fontSize: "0.82rem",
-                color: "#EF4444",
+                color: e ? "#FCA5A5" : "#B42318",
                 fontWeight: 700,
               }}
             >

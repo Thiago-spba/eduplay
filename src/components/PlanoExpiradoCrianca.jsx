@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTema } from "../context/ThemeContext";
 import { precoTexto, tabelaPrecosTexto } from "../utils/precos";
+import { compartilharComCard } from "../utils/compartilharCard";
 import {
   DISCIPLINAS_RESUMO,
   resumirAprendizado,
@@ -387,11 +388,25 @@ export default function PlanoExpiradoCrianca({ navigate, nome = "", codigo = "" 
         href={linkWhatsApp}
         target="_blank"
         rel="noopener noreferrer"
-        onClick={() =>
-          setAvisoWhatsApp(
-            "Abrindo o WhatsApp com a mensagem pronta — é só escolher seu responsável e enviar.",
-          )
-        }
+        onClick={async (e) => {
+          // Tenta imagem do card + texto; sem suporte, segue o link
+          // do WhatsApp (só texto) como antes.
+          e.preventDefault();
+          const resultado = await compartilharComCard({
+            publico: "crianca-pais",
+            texto: textoWhatsApp,
+          });
+          if (resultado === "imagem" || resultado === "texto") {
+            setAvisoWhatsApp("Mensagem compartilhada — é só escolher seu responsável e enviar.");
+          } else if (resultado === "cancelado") {
+            setAvisoWhatsApp("Compartilhamento cancelado. Você pode tentar de novo quando quiser.");
+          } else {
+            setAvisoWhatsApp(
+              "Abrindo o WhatsApp com a mensagem pronta — é só escolher seu responsável e enviar.",
+            );
+            window.open(linkWhatsApp, "_blank");
+          }
+        }}
         aria-describedby={`${idPrefixo}-aviso-whatsapp`}
         style={{
           width: "100%",
@@ -828,7 +843,7 @@ export default function PlanoExpiradoCrianca({ navigate, nome = "", codigo = "" 
                   ? "2px solid var(--accent)"
                   : "1.5px solid var(--borda)",
                 background: selecionada ? "var(--accent)" : "var(--bg-card)",
-                color: selecionada ? "#FFFFFF" : "var(--text-principal)",
+                color: selecionada ? "var(--sobre-accent)" : "var(--text-principal)",
                 fontWeight: 900,
                 lineHeight: 1.3,
                 cursor: "pointer",
@@ -1493,7 +1508,7 @@ export default function PlanoExpiradoCrianca({ navigate, nome = "", codigo = "" 
                   border: "none",
                   borderRadius: 999,
                   background: "var(--accent)",
-                  color: "#FFFFFF",
+                  color: "var(--sobre-accent)",
                   fontWeight: 900,
                   cursor: "pointer",
                 }}
