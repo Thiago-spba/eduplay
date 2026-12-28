@@ -17,9 +17,12 @@ import { algumSobreposto } from "../utils/sobreposicao";
 // "Enviar para meu responsável"):
 // - Ao rolar (ou começar o gesto), some POR COMPLETO na hora, sem
 //   transição: invisível, fora da tela à esquerda, sem ocupar o canto.
-// - Só volta quando a rolagem para E nenhum botão/link/campo da tela
-//   estiver embaixo dele (conferindo já a largura expandida A−/A+).
-//   Se houver botão embaixo, continua escondido até a tela mudar.
+// - Só volta quando a rolagem para. Procura um canto livre na
+//   lateral esquerda (de baixo para cima): primeiro sem botão nem
+//   texto embaixo; se a tela for densa demais (painel do
+//   responsável), aceita texto embaixo — botão/link/campo, nunca.
+//   Vale para a criança e para o responsável: sumir de vez no
+//   painel foi o relato de 28/12/2026.
 // - A conferência se repete de tempos em tempos, porque o conteúdo
 //   muda sem rolar (troca de etapa da missão, troca de tela).
 //
@@ -34,6 +37,11 @@ export const FONTE_MIN = 16;
 export const FONTE_MAX = 22;
 const CHAVE = "eduplay_fonte_px";
 const TEMPO_ABERTO_MS = 6000;
+const EVENTO_FONTE = "eduplay:fonte";
+// Cantos candidatos na lateral esquerda (distância do rodapé, px).
+// 88 fica acima da barra inferior da criança; os demais sobem pela
+// lateral até achar um trecho livre em tela densa.
+const CANTOS = [88, 150, 212, 274];
 
 export function fonteSalva() {
   try {
@@ -48,6 +56,11 @@ function aplicar(px) {
   try {
     localStorage.setItem(CHAVE, String(px));
   } catch (_) {}
+  // Flutuante e card das Configurações mostram o mesmo valor:
+  // mudar num reflete no outro sem recarregar.
+  try {
+    window.dispatchEvent(new CustomEvent(EVENTO_FONTE, { detail: px }));
+  } catch (_) {}
 }
 
 export default function ControleFonte() {
@@ -56,6 +69,7 @@ export default function ControleFonte() {
   // Começa escondido: só aparece depois da primeira conferência de
   // que nenhum botão está embaixo dele (evita piscar sobre um botão).
   const [visivel, setVisivel] = useState(false);
+  const [baixoPx, setBaixoPx] = useState(CANTOS[0]);
   const timerFechar = useRef(null);
   const timerRolagem = useRef(null);
   const containerRef = useRef(null);
@@ -67,18 +81,19 @@ export default function ControleFonte() {
     const salvo = fonteSalva();
     setPx(salvo);
     document.documentElement.style.fontSize = `${salvo}px`;
+    const ouvir = (e) => { if (e.detail) setPx(e.detail); };
+    window.addEventListener(EVENTO_FONTE, ouvir);
+    return () => window.removeEventListener(EVENTO_FONTE, ouvir);
   }, []);
 
-  // Retângulo que o controle ocuparia visível, já na largura
-  // expandida (A−/A+): ele só aparece se nem expandido cobrir botão.
-  const retanguloDoControle = useCallback(() => {
-    const el = containerRef.current;
-    if (!el) return null;
-    const estilo = getComputedStyle(el);
-    const esquerda = parseFloat(estilo.left) || 10;
-    const baixo = parseFloat(estilo.bottom) || 88;
-    const largura = Math.max(el.offsetWidth, 94); // expandido
-    const altura = el.offsetHeight || 47;
+  // Retângulo que o controle recolhido ("Aa") ocuparia num canto.
+  // A conferência é na largura recolhida: expandido é escolha de
+  // quem tocou, dura segundos e some ao rolar — exigir a largura
+  // expandida livre fazia ele nunca aparecer no painel.
+  const retanguloDoControle = useCallback((baixo) => {
+    const esquerda = 10;
+    const largura = 47;
+    const altura = 47;
     return {
       left: esquerda,
       right: esquerda + largura,
@@ -87,31 +102,29 @@ export default function ControleFonte() {
     };
   }, []);
 
-  // Mostra só se nenhum botão/link/campo visível estiver embaixo.
-  // Expandido (a pessoa está ajustando), não some por conferência —
-  // só a rolagem esconde.
+  // Mostra num canto livre da lateral esquerda. Expandido (a pessoa
+  // está ajustando), não some por conferência — só a rolagem esconde.
   const conferirVisibilidade = useCallback(() => {
     if (abertoRef.current) return;
     // No meio da rolagem não volta: só 700ms depois que ela para
     // (a reconferência periódica não pode reexibir rolando).
     if (Date.now() - ultimaRolagemRef.current < 700) return;
-    const retangulo = retanguloDoControle();
-    if (!retangulo) return;
-    const alvos = document.querySelectorAll(
-      'button, a, input, select, textarea, [role="button"], summary',
-    );
-    const retangulos = [];
-    alvos.forEach((alvo) => {
-      if (containerRef.current && containerRef.current.contains(alvo)) return;
-      const r = alvo.getBoundingClientRect();
-      if (r.width > 0 && r.height > 0) retangulos.push(r);
-    });
-    // Texto tambem nao pode ficar embaixo (ouvidoria 24/12: cobria o
-    // comeco de "Funciona no celular?" do FAQ, que e <summary> e nao
-    // entrava na lista). Retangulos reais de cada trecho de texto
-    // visivel perto do canto do controle — so os que cruzam a faixa
-    // vertical dele, para nao varrer a pagina inteira a cada vez.
-    if (!algumSobreposto(retangulo, retangulos) && document.body) {
+    const interativos = [];
+    document
+      .querySelectorAll('button, a, input, select, textarea, [role="button"], summary')
+      .forEach((alvo) => {
+        if (containerRef.current && containerRef.current.contains(alvo)) return;
+        const r = alvo.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) interativos.push(r);
+      });
+    // Trechos de texto perto da lateral esquerda, para a primeira
+    // tentativa de canto sem cobrir texto (FAQ/cards). Se nenhum
+    // canto ficar livre de texto — painel denso —, vale o canto
+    // livre de botão: o "Aa" recolhido é pequeno, semitransparente
+    // e some ao rolar; inacessível ele não pode ficar.
+    const textos = [];
+    if (document.body) {
+      const topoFaixa = window.innerHeight - CANTOS[CANTOS.length - 1] - 47;
       const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
       const range = document.createRange();
       let no;
@@ -121,14 +134,29 @@ export default function ControleFonte() {
         if (!pai || (containerRef.current && containerRef.current.contains(pai))) continue;
         range.selectNodeContents(no);
         for (const r of range.getClientRects()) {
-          if (r.width > 0 && r.height > 0 && r.bottom > retangulo.top && r.top < retangulo.bottom) {
-            retangulos.push(r);
+          if (r.width > 0 && r.height > 0 && r.left < 70 && r.bottom > topoFaixa) {
+            textos.push(r);
           }
         }
-        if (algumSobreposto(retangulo, retangulos)) break;
       }
     }
-    setVisivel(!algumSobreposto(retangulo, retangulos));
+    const cantos = CANTOS.filter(
+      (baixo) => window.innerHeight - baixo - 47 > 64,
+    );
+    const livre = (baixo, comTexto) => {
+      const retangulo = retanguloDoControle(baixo);
+      if (algumSobreposto(retangulo, interativos)) return false;
+      return !comTexto || !algumSobreposto(retangulo, textos);
+    };
+    const canto =
+      cantos.find((baixo) => livre(baixo, true)) ??
+      cantos.find((baixo) => livre(baixo, false));
+    if (canto == null) {
+      setVisivel(false);
+      return;
+    }
+    setBaixoPx(canto);
+    setVisivel(true);
   }, [retanguloDoControle]);
 
   // Ao rolar (ou começar o gesto), some por completo na hora e
@@ -224,7 +252,7 @@ export default function ControleFonte() {
       style={{
         position: "fixed",
         left: "calc(10px + env(safe-area-inset-left))",
-        bottom: "calc(88px + env(safe-area-inset-bottom))",
+        bottom: `calc(${baixoPx}px + env(safe-area-inset-bottom))`,
         zIndex: 9000,
         display: "flex",
         alignItems: "center",
@@ -301,7 +329,12 @@ export default function ControleFonte() {
 // visível, com o mesmo valor guardado no aparelho.
 export function AjusteFonteInline() {
   const [px, setPx] = useState(FONTE_PADRAO);
-  useEffect(() => { setPx(fonteSalva()); }, []);
+  useEffect(() => {
+    setPx(fonteSalva());
+    const ouvir = (e) => { if (e.detail) setPx(e.detail); };
+    window.addEventListener(EVENTO_FONTE, ouvir);
+    return () => window.removeEventListener(EVENTO_FONTE, ouvir);
+  }, []);
   const mudar = (delta) => {
     const novo = Math.min(FONTE_MAX, Math.max(FONTE_MIN, px + delta));
     setPx(novo);

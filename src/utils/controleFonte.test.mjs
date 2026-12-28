@@ -59,15 +59,39 @@ test("ao rolar some por completo; só volta sem botão embaixo", () => {
     assert.ok(fonte.includes(`addEventListener(${evento}, esconder`), evento);
   }
   assert.ok(fonte.includes("capture: true"));
-  // Volta só depois que a rolagem para e sem botão embaixo,
-  // conferindo já a largura expandida (A-/A+).
+  // Volta só depois que a rolagem para, num canto livre da lateral:
+  // primeiro sem botão nem texto; em tela densa, sem botão (texto
+  // embaixo não pode deixar o controle inacessível — relato de
+  // 28/12/2026: não aparecia para o responsável).
   assert.ok(fonte.includes("setTimeout(conferirVisibilidade, 700)"));
-  assert.ok(fonte.includes("algumSobreposto(retangulo, retangulos)"));
-  assert.ok(fonte.includes("Math.max(el.offsetWidth, 94)"));
+  assert.ok(fonte.includes("algumSobreposto(retangulo, interativos)"));
+  assert.ok(fonte.includes("const CANTOS = [88, 150, 212, 274]"));
+  assert.ok(fonte.includes("cantos.find((baixo) => livre(baixo, true))"));
+  assert.ok(fonte.includes("cantos.find((baixo) => livre(baixo, false))"));
+  // Conferência na largura recolhida, não na expandida.
+  assert.ok(!fonte.includes("Math.max(el.offsetWidth, 94)"));
   assert.ok(fonte.includes(
     "'button, a, input, select, textarea, [role=\"button\"], summary'",
   ));
   // Escondido sai da tabulação e da leitura de tela.
   assert.ok(fonte.includes("aria-hidden={!visivel}"));
   assert.ok(fonte.includes("tabIndex={visivel ? 0 : -1}"));
+});
+
+test("Azinho vale nos dois lados: global, sincronizado e guardado", () => {
+  // Montado uma vez na raiz: criança e responsável veem o mesmo.
+  const main = ler("main.jsx");
+  assert.ok(main.includes("<ControleFonte />"));
+  const fonte = ler("components/ControleFonte.jsx");
+  // Mesmo valor guardado no aparelho, aplicado na raiz (rem).
+  assert.ok(fonte.includes('const CHAVE = "eduplay_fonte_px"'));
+  assert.ok(fonte.includes("document.documentElement.style.fontSize"));
+  assert.ok(fonte.includes("localStorage.setItem(CHAVE"));
+  // Flutuante e card das Configurações sincronizam pelo evento.
+  assert.ok(fonte.includes('const EVENTO_FONTE = "eduplay:fonte"'));
+  assert.equal((fonte.match(/addEventListener\(EVENTO_FONTE/g) || []).length, 2);
+  assert.ok(fonte.includes("export function AjusteFonteInline"));
+  // Faixa e passo do ajuste.
+  assert.ok(fonte.includes("FONTE_MIN = 16"));
+  assert.ok(fonte.includes("FONTE_MAX = 22"));
 });
