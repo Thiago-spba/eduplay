@@ -14,6 +14,7 @@ import { pinValido } from "../utils/pinParental";
 import { precoFamilia, precoTexto, rotuloFilhos, rotuloAdicionarFilhos, tabelaPrecosTexto, textoPorDia } from "../utils/precos";
 import { comprimirFoto, validarArquivoFoto, mensagemErroFoto } from "../utils/fotoUpload";
 import { textoChaveEntrada, textoPlano } from "../utils/textoAcesso";
+import { obterMarcaAparelho, marcarTesteUsadoNoAparelho } from "../utils/marcaAparelho";
 import { auth } from "../services/auth";
 import {
   getResponsavel,
@@ -2947,12 +2948,28 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
   );
 }
 
+// Sincroniza o teste grátis com o servidor levando a marca deste
+// aparelho (trava por e-mail + aparelho: quem já usou os 5 dias não
+// ganha outro teste). Se o servidor confirmar que o teste começou,
+// a marca local fica gravada neste aparelho.
+async function sincronizarTrialComAparelho() {
+  const marca = await obterMarcaAparelho().catch(() => null);
+  const res = await httpsCallable(functions, "sincronizarTrialResponsavel")({
+    aparelhoId: marca?.id || null,
+    aparelhoTesteUsadoEm: marca?.testeUsadoEm || null,
+  });
+  if (res.data?.trialInicio) {
+    await marcarTesteUsadoNoAparelho(res.data.trialInicio).catch(() => {});
+  }
+  return res.data;
+}
+
 export default function PaisPage({ userPai, timer }) {
   const navigate = useNavigate();
   // Ao abrir o painel: trial do responsável sincronizado/espelhado e PIN
   // antigo migrado para fora do documento da criança (silencioso).
   useEffect(() => {
-    httpsCallable(functions, "sincronizarTrialResponsavel")({}).catch(() => {});
+    sincronizarTrialComAparelho().catch(() => {});
     httpsCallable(functions, "migrarPinParental")({}).catch(() => {});
   }, []);
   const { tema, alternarTema } = useTema();
@@ -3437,9 +3454,11 @@ export default function PaisPage({ userPai, timer }) {
         await criarCrianca(codigo, dados);
         novos.push({ id: codigo, ...dados });
       }
-      // Trial é do responsável: espelha o início já existente nas
-      // crianças novas, para não ganharem 5 dias novos.
-      httpsCallable(functions, "sincronizarTrialResponsavel")({}).catch(() => {});
+      // Trial é do responsável (e do e-mail dele): espelha o início já
+      // existente nas crianças novas, para não ganharem 5 dias novos.
+      // Aguarda a sincronização para a criança já nascer com o relógio
+      // certo — inclusive quem já usou o teste com este e-mail.
+      await sincronizarTrialComAparelho().catch(() => {});
       setFilhos((prev) => [...prev, ...novos]);
       setFilho(novos[0]);
       setCodigosGerados(novos);
@@ -4508,7 +4527,7 @@ export default function PaisPage({ userPai, timer }) {
                     lineHeight: 1.4,
                   }}
                 >
-                  Plano expirado: o período gratuito de {filho?.nome?.split(" ")[0]} terminou.
+                  Os 5 dias grátis já foram usados neste e-mail ou neste aparelho.
                 </p>
                 <p
                   style={{
@@ -4518,8 +4537,10 @@ export default function PaisPage({ userPai, timer }) {
                     lineHeight: 1.5,
                   }}
                 >
-                  As missões estão pausadas até a assinatura. Ele estudou, se
-                  dedicou, cresceu — não deixe esse momento ser o fim.
+                  As missões novas estão pausadas até a assinatura: R${" "}
+                  {precoFamilia(filhos.length || 1)}/mês para{" "}
+                  {rotuloFilhos(filhos.length || 1)}, no Pix ou cartão. O
+                  progresso de {filho?.nome?.split(" ")[0]} continua salvo.
                 </p>
               </div>
             </div>

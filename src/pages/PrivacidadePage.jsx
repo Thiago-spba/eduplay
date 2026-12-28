@@ -428,6 +428,17 @@ Thiago Fernando, respons&#225;vel pelo EduPlay (eduplay.olloapp.com.br)
             rastreadores, cookies de publicidade ou ferramentas de perfilamento
             comportamental.
           </P>
+          <P>
+            Para que o per&#237;odo gratuito de 5 dias &#250;teis seja usado uma
+            &#250;nica vez por fam&#237;lia, mantemos um registro da data em que ele
+            come&#231;ou, vinculado ao e-mail do respons&#225;vel (guardado de forma
+            codificada) e a uma marca no aparelho: um identificador
+            aleat&#243;rio, sem nenhum dado pessoal, guardado no navegador. Essa
+            marca serve s&#243; para n&#227;o repetir o per&#237;odo gratuito no mesmo
+            aparelho; ela n&#227;o acompanha a navega&#231;&#227;o nem &#233; usada para
+            publicidade. Assinar o plano continua poss&#237;vel a qualquer
+            momento, com ou sem a marca.
+          </P>
         </Section>
 
         {/* Seção 8 — inalterada */}

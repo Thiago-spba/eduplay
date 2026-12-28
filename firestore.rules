@@ -517,6 +517,10 @@ service cloud.firestore {
     // só servidor/admin (a lista sai pela função listarInteressadosDemo).
     match /amostrasDemo/{id} { allow read, write: if false; }
     match /interessadosDemo/{id} { allow read, write: if false; }
+    // Registro permanente do teste grátis por e-mail (hash): só o
+    // servidor lê/grava — apagar a conta não apaga o registro.
+    match /testesGratisUsados/{id} { allow read, write: if false; }
+    match /testesGratisAparelhos/{id} { allow read, write: if false; }
     // Diagnóstico: gabarito e estado só no servidor; o relatório curto
     // vai espelhado no documento da criança (campo diagnostico).
     match /diagnosticos/{id} { allow read, write: if false; }
