@@ -191,7 +191,8 @@ test('segundo preapproval autorizado não troca cartão já ativo', () => {
     idAtualPreapproval: 'pre-1', vinculado: true, statusProcessado: null, agora: AGORA,
   })
   assert.equal(d.acao, 'registrar')
-  assert.equal(d.motivo, 'cartao_ja_ativo')
+  assert.equal(d.motivo, 'cartao_ja_excedente')
+  assert.equal(d.cancelarAssinatura, true)
   assert.equal(d.camposCrianca, undefined)
 })
 
@@ -405,17 +406,16 @@ test('preapproval com start_date futura fica agendado até o Pix acabar', () => 
   assert.equal(d.camposCrianca.assinaturaInicio, undefined)
 })
 
-test('preapproval legado sem start_date durante o Pix não concede período extra', () => {
+test('preapproval sem start_date durante o Pix é divergente e deve cancelar', () => {
   const d = decidirPreapproval({
     assinatura: preapprovalOk, dadosCrianca: pixVigente(5),
     idAtualPreapproval: null, vinculado: true,
     statusProcessado: null, agora: AGORA,
   })
-  assert.equal(d.acao, 'agendar_cartao')
-  assert.equal(d.camposCrianca.primeiraCobrancaCartaoEm.getTime(),
-    AGORA.getTime() + 5 * DIA_MS)
+  assert.equal(d.acao, 'registrar')
+  assert.equal(d.motivo, 'preapproval_start_date_ausente')
+  assert.equal(d.cancelarAssinatura, true)
 })
-
 test('cancelar cartão agendado antes do início mantém só o Pix', () => {
   const inicio = new Date(AGORA.getTime() + 5 * DIA_MS)
   const dados = pixVigente(5, {
@@ -491,4 +491,82 @@ test('plano família espelha para criança nova e ignora inativa como fonte', ()
   ], agora)
   assert.equal(campos.plano, 'pix')
   assert.equal(chaveEventoMP({ status: 'approved', status_detail: 'partially_refunded', transaction_amount_refunded: 5 }), 'approved|partially_refunded|5')
+})
+
+const { emailCheckoutCartao, contarFilhosAtivos, cancelamentoMPConcluido, avaliarDivergenciaPreapproval } = require('./pagamentos')
+test('e-mail do cartão: informado vence token; inválido não cai para token', () => {
+  assert.equal(emailCheckoutCartao({ emailToken: 'login@x.com', emailInformado: ' MP@X.com ' }), 'mp@x.com')
+  assert.equal(emailCheckoutCartao({ emailToken: 'login@x.com' }), 'login@x.com')
+  assert.throws(() => emailCheckoutCartao({ emailToken: 'login@x.com', emailInformado: 'errado' }), /Mercado Pago/)
+})
+test('filhos ativos: legado sem status conta; inativo não', () => {
+  assert.equal(contarFilhosAtivos([{ status: 'ativo' }, {}, { status: 'inativo' }]), 2)
+})
+test('cancelamento MP já cancelado é sucesso', () => {
+  assert.equal(cancelamentoMPConcluido({ statusHttp: 400, corpo: { message: 'You can not modify a cancelled preapproval.' } }), true)
+  assert.equal(cancelamentoMPConcluido({ statusHttp: 500, corpo: { message: 'erro' } }), false)
+})
+test('Pix empilha depois de período futuro já pago fora do Pix', () => {
+  const agora = new Date('2026-12-28T12:00:00Z')
+  const d = decidirPagamento({
+    pagamento: { id: 9, status: 'approved', status_detail: 'accredited', transaction_amount: 20, currency_id: 'BRL', payment_method_id: 'pix' },
+    dadosCrianca: {
+      assinaturaStatus: 'ativa', cartaoCobrancaStatus: 'paga',
+      cartaoPeriodoPagoAte: new Date('2027-01-27T12:00:00Z'),
+    },
+    vinculado: true, agora,
+  })
+  assert.equal(d.camposCrianca.assinaturaInicio.toISOString(), '2027-01-27T12:00:00.000Z')
+  assert.equal(d.camposCrianca.pixExpiraEm.toISOString(), '2027-02-26T12:00:00.000Z')
+})
+test('estorno parcial Pix em etapas usa total acumulado sem descontar duas vezes', () => {
+  const agora = new Date('2026-12-28T12:00:00Z')
+  const historico = [{ id: 1, base: agora, expiraDepois: new Date(agora.getTime() + 30 * DIA_MS), dias: 30, diasOriginais: 30 }]
+  const dados = { plano: 'pix', pixStatus: 'pago', assinaturaInicio: agora, pixExpiraEm: historico[0].expiraDepois }
+  const etapa1 = decidirPagamento({ pagamento: { id: 1, status: 'approved', status_detail: 'partially_refunded', transaction_amount: 20, transaction_amount_refunded: 5, currency_id: 'BRL', payment_method_id: 'pix' }, dadosCrianca: dados, idAtualPix: 1, vinculado: true, historicoPix: historico, agora })
+  assert.equal(etapa1.historicoPix[0].dias, 22)
+  const etapa2 = decidirPagamento({ pagamento: { id: 1, status: 'approved', status_detail: 'partially_refunded', transaction_amount: 20, transaction_amount_refunded: 10, currency_id: 'BRL', payment_method_id: 'pix' }, dadosCrianca: dados, idAtualPix: 1, vinculado: true, historicoPix: etapa1.historicoPix, agora })
+  assert.equal(etapa2.historicoPix[0].dias, 15)
+})
+test('cobrança fora de ordem não sobrescreve; reembolso cancela assinatura', () => {
+  const agora = new Date('2026-12-28T12:00:00Z')
+  const dados = { assinaturaStatus: 'ativa', cartaoCobrancaStatus: 'paga', cartaoUltimaCobrancaEm: agora, cartaoPeriodoPagoAte: new Date('2027-01-28T12:00:00Z') }
+  const antiga = decidirCobrancaCartao({ cobranca: { transaction_amount: 20, currency_id: 'BRL', debit_date: '2026-11-28T12:00:00Z', payment: { status: 'rejected' } }, dadosCrianca: dados, vinculado: true, agora })
+  assert.equal(antiga.motivo, 'cobranca_fora_de_ordem')
+  assert.equal(antiga.camposCrianca, undefined)
+  const reembolso = decidirCobrancaCartao({ cobranca: { transaction_amount: 20, currency_id: 'BRL', debit_date: agora.toISOString(), payment: { status: 'refunded' } }, dadosCrianca: dados, vinculado: true, agora })
+  assert.equal(reembolso.cancelarAssinatura, true)
+})
+test('divergência de start_date antecipada é detectada', () => {
+  const agora = new Date('2026-12-28T12:00:00Z')
+  const d = avaliarDivergenciaPreapproval({
+    assinatura: { auto_recurring: { start_date: '2026-12-29T12:00:00Z' } },
+    dadosCrianca: { plano: 'pix', pixStatus: 'pago', assinaturaInicio: agora, pixExpiraEm: new Date('2027-01-27T12:00:00Z') },
+    agora,
+  })
+  assert.equal(d.divergente, true)
+  assert.equal(d.motivo, 'start_date_antecipada')
+})
+
+test('reconciliação: cartão atual já ativo não cancela por Pix posterior', () => {
+  const agora = new Date('2026-12-28T12:00:00Z')
+  const d = decidirPreapproval({
+    assinatura: {
+      id: 'pre-atual', status: 'authorized',
+      auto_recurring: {
+        transaction_amount: 20, currency_id: 'BRL', frequency: 1,
+        frequency_type: 'months', start_date: '2026-12-01T12:00:00Z',
+      },
+    },
+    dadosCrianca: {
+      assinaturaStatus: 'ativa', assinaturaAtiva: true, plano: 'pix',
+      pixStatus: 'pago', pixExpiraEm: new Date('2027-01-27T12:00:00Z'),
+      cartaoCobrancaStatus: 'paga',
+      cartaoPeriodoPagoAte: new Date('2027-01-01T12:00:00Z'),
+    },
+    idAtualPreapproval: 'pre-atual', vinculado: true,
+    statusProcessado: null, agora,
+  })
+  assert.notEqual(d.cancelarAssinatura, true)
+  assert.equal(d.acao, 'ativar_cartao')
 })

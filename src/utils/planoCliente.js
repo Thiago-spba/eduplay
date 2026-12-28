@@ -33,6 +33,32 @@ export function expiracaoPixCliente(dados) {
   return new Date(inicio.getTime() + dias * 24 * 60 * 60 * 1000);
 }
 
+function dataSPCliente(d) {
+  return d.toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+}
+function diasUteisTrialCliente(inicio, agora) {
+  const cursor = new Date(dataSPCliente(inicio) + "T12:00:00Z");
+  const hoje = new Date(dataSPCliente(agora) + "T12:00:00Z");
+  let passados = 0;
+  while (cursor < hoje) {
+    const dia = cursor.getUTCDay();
+    if (dia !== 0 && dia !== 6) passados++;
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+  return passados;
+}
+export function fimTrialCliente(dados, agora = new Date()) {
+  const inicio = paraDataCliente(dados?.trialInicioResponsavel) ||
+    paraDataCliente(dados?.trialInicio) || paraDataCliente(dados?.criadoEm);
+  if (!inicio || inicio.getTime() > agora.getTime()) return null;
+  if (diasUteisTrialCliente(inicio, agora) >= 5) return null;
+  const cursor = new Date(inicio);
+  for (let i = 0; i < 21 && diasUteisTrialCliente(inicio, cursor) < 5; i++) {
+    cursor.setTime(cursor.getTime() + 24 * 60 * 60 * 1000);
+  }
+  return cursor.getTime() > agora.getTime() ? cursor : null;
+}
+
 function inicioCartaoCliente(dados) {
   return paraDataCliente(dados?.primeiraCobrancaCartaoEm) ||
     paraDataCliente(dados?.assinaturaCartaoInicio);
@@ -46,7 +72,7 @@ function inicioCartaoCliente(dados) {
 export function planoAtivoCliente(dados, agora = new Date()) {
   const vazio = {
     ativo: false, tipo: null, diasRestantes: null, expiraEm: null,
-    cartaoAgendado: false, primeiraCobrancaEm: null,
+    cartaoAgendado: false, primeiraCobrancaEm: null, ponteTipo: null,
   };
   if (!dados || typeof dados !== "object") return vazio;
 
@@ -56,13 +82,18 @@ export function planoAtivoCliente(dados, agora = new Date()) {
   const extra = {
     cartaoAgendado: agendado,
     primeiraCobrancaEm: agendado ? inicioCartao : null,
+    ponteTipo: null,
   };
 
   const pagoAte = paraDataCliente(dados.cartaoPeriodoPagoAte);
   const cobrancaRuim = ["recusada", "reembolsada", "chargeback", "mediacao"]
     .includes(dados.cartaoCobrancaStatus);
-  const periodoCartaoVencido = pagoAte && pagoAte.getTime() <= agora.getTime() &&
-    (cobrancaRuim || dados.cartaoCobrancaStatus === "aguardando");
+  const limiteCartao = pagoAte
+    ? pagoAte.getTime() + (dados.cartaoCobrancaStatus === "paga" ? 3 * 86400000 : 0)
+    : null;
+  const periodoCartaoVencido = !!limiteCartao &&
+    (agora.getTime() > limiteCartao ||
+      (cobrancaRuim && pagoAte.getTime() <= agora.getTime()));
   // Cartão agendado cujo início já chegou vale como ativo, mesmo
   // antes de o job diário trocar o status — mas só dentro do período
   // pago/carência gravado pelo servidor quando ele existe.
@@ -71,20 +102,34 @@ export function planoAtivoCliente(dados, agora = new Date()) {
       (dados.assinaturaStatus === "agendada" && inicioCartao &&
        inicioCartao.getTime() <= agora.getTime())))
     return { ativo: true, tipo: "cartao", diasRestantes: null, expiraEm: pagoAte, ...extra };
-  // Agendada durante um período anterior já pago: a ponte continua.
+  // Agendada durante Pix, período já pago ou teste grátis: quem libera
+  // até a primeira cobrança é esse período vigente — nunca "null dias".
   if (agendado) {
     const ponte = paraDataCliente(dados.acessoAte);
     const expiraPixPonte = dados.plano === "pix" && dados.pixStatus === "pago"
       ? expiracaoPixCliente(dados) : null;
-    const fimPonte = [ponte, expiraPixPonte].filter(Boolean)
-      .sort((a, b) => b.getTime() - a.getTime())[0] || null;
-    if (fimPonte && fimPonte.getTime() > agora.getTime())
+    const fimTrial = fimTrialCliente(dados, agora);
+    const candidatos = [
+      ponte && ponte.getTime() > agora.getTime()
+        ? { fim: ponte, ponteTipo: "cartao_pago", tipo: "cartao", ativo: true } : null,
+      expiraPixPonte && expiraPixPonte.getTime() > agora.getTime()
+        ? { fim: expiraPixPonte, ponteTipo: "pix", tipo: "pix", ativo: true } : null,
+      fimTrial
+        ? { fim: fimTrial, ponteTipo: "trial", tipo: null, ativo: false } : null,
+    ].filter(Boolean).sort((a, b) => b.fim.getTime() - a.fim.getTime());
+    const escolhido = candidatos[0];
+    if (escolhido) {
       return {
-        ativo: true,
-        tipo: expiraPixPonte && fimPonte.getTime() === expiraPixPonte.getTime() ? "pix" : "cartao",
-        diasRestantes: Math.ceil((fimPonte.getTime() - agora.getTime()) / (24 * 60 * 60 * 1000)),
-        expiraEm: fimPonte, ...extra,
+        ativo: escolhido.ativo,
+        tipo: escolhido.tipo,
+        diasRestantes: Math.max(1,
+          Math.ceil((escolhido.fim.getTime() - agora.getTime()) / (24 * 60 * 60 * 1000))),
+        expiraEm: escolhido.fim,
+        ...extra,
+        ponteTipo: escolhido.ponteTipo,
       };
+    }
+    return { ...vazio, ...extra };
   }
 
   // Cartão cancelado/pausado: acesso até o fim do período já pago

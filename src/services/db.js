@@ -5,7 +5,7 @@
 import {
   doc, collection,
   getDoc, getDocs, setDoc, addDoc, updateDoc, deleteDoc,
-  query, where, orderBy, serverTimestamp, increment, limit,
+  query, where, orderBy, serverTimestamp, increment, limit, writeBatch,
 } from "firebase/firestore";
 import { db } from "./firebaseDb";
 import { fmtDataSP, ehFimDeSemanaSP, ehFeriadoNacionalISO, ehFeriadoNacionalSP, periodoFeriasISO, continuarNasFerias } from "../utils/datas";
@@ -64,38 +64,40 @@ export async function salvarResponsavel(uid, dados) {
 }
 
 /**
- * Desativa conta do responsável e da criança vinculada.
+ * Desativa conta do responsável e de todos os filhos informados.
  */
-export async function desativarConta(uid, codigoAcesso, emailMarketing) {
-  await updateDoc(doc(db, "responsaveis", uid), {
-    status: "inativo",
-    emailMarketing: emailMarketing,
-    desativadoEm: serverTimestamp(),
-    atualizadoEm: serverTimestamp(),
+export async function desativarConta(uid, codigosAcesso, emailMarketing) {
+  const codigos = (Array.isArray(codigosAcesso) ? codigosAcesso : [codigosAcesso]).filter(Boolean);
+  const batch = writeBatch(db);
+  batch.update(doc(db, "responsaveis", uid), {
+    status: "inativo", emailMarketing,
+    desativadoEm: serverTimestamp(), atualizadoEm: serverTimestamp(),
   });
-  if (codigoAcesso) {
-    await updateDoc(doc(db, "criancas", codigoAcesso), {
-      status: "inativo",
-      atualizadoEm: serverTimestamp(),
-    });
-  }
+  codigos.forEach((codigo) => batch.update(doc(db, "criancas", codigo), {
+    status: "inativo", atualizadoEm: serverTimestamp(),
+  }));
+  await batch.commit();
 }
 
 /**
- * Reativa conta do responsável e da criança vinculada.
+ * Reativa conta do responsável e de todos os filhos informados.
  */
-export async function reativarConta(uid, codigoAcesso) {
-  await updateDoc(doc(db, "responsaveis", uid), {
-    status: "ativo",
-    reativadoEm: serverTimestamp(),
-    atualizadoEm: serverTimestamp(),
+export async function reativarConta(uid, codigosAcesso) {
+  const codigos = (Array.isArray(codigosAcesso) ? codigosAcesso : [codigosAcesso]).filter(Boolean);
+  const batch = writeBatch(db);
+  batch.update(doc(db, "responsaveis", uid), {
+    status: "ativo", reativadoEm: serverTimestamp(), atualizadoEm: serverTimestamp(),
   });
-  if (codigoAcesso) {
-    await updateDoc(doc(db, "criancas", codigoAcesso), {
-      status: "ativo",
-      atualizadoEm: serverTimestamp(),
-    });
-  }
+  codigos.forEach((codigo) => batch.update(doc(db, "criancas", codigo), {
+    status: "ativo", atualizadoEm: serverTimestamp(),
+  }));
+  await batch.commit();
+}
+
+export async function reativarFilho(codigoAcesso) {
+  await updateDoc(doc(db, "criancas", codigoAcesso), {
+    status: "ativo", atualizadoEm: serverTimestamp(),
+  });
 }
 
 // ─────────────────────────────────────────────────────────────

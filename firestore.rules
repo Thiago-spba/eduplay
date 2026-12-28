@@ -552,6 +552,8 @@ service cloud.firestore {
     match /checkoutPendentes/{id} { allow read, write: if false; }
     match /referenciasCheckout/{id} { allow read, write: if false; }
     match /pagamentosProcessados/{id} { allow read, write: if false; }
+    match /checkoutCriacao/{id} { allow read, write: if false; }
+    match /pagamentosRevisao/{id} { allow read, write: if false; }
     match /limitesGlobais/{id} { allow read, write: if false; }
     match /rateLimits/{id} { allow read, write: if false; }
     // Fila de revisão pedagógica (admin) e hashes de PIN: só servidor.

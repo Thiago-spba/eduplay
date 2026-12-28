@@ -64,8 +64,8 @@ test("service worker usa a ação nomeada do aviso de renovação", () => {
 test("FAQ e Termos refletem empilhamento e primeira cobrança após o Pix", () => {
   const faq = ler("src/components/VendasResponsavel.jsx");
   assert.match(faq, /cada pagamento soma o período contratado/);
-  assert.match(faq, /primeira cobrança só acontece quando o Pix acabar/);
+  assert.match(faq, /primeira cobrança só acontece quando esse período acabar/);
   const termos = ler("src/pages/TermosPage.jsx");
   assert.match(termos, /pagamento soma o per/);
-  assert.match(termos, /sem cobran.*duplicada pelo mesmo tempo/);
+  assert.match(termos, /sem\s+cobran[\s\S]{0,30}duplicada pelo mesmo tempo/);
 });

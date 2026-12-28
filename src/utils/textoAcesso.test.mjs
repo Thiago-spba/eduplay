@@ -60,3 +60,14 @@ test("nenhuma tela volta a chamar os 180 dias de 'acesso renovado/liberado'", ()
   }
   assert.match(EXPLICACAO_CHAVE_PLANO, /só abre o aplicativo/);
 });
+
+test("assinatura agendada nunca mostra null dias nem chama trial de Pix", async () => {
+  const { textoAssinaturaAgendada } = await import("./textoAcesso.js");
+  const data = new Date("2027-01-04T15:00:00Z");
+  const trial = textoAssinaturaAgendada({ ponteTipo: "trial", diasRestantes: null, primeiraCobrancaEm: data }, 3);
+  assert.match(trial, /teste grátis continua por 3 dias úteis/);
+  assert.doesNotMatch(trial, /null|Pix vale/);
+  assert.match(textoAssinaturaAgendada({ ponteTipo: "pix", diasRestantes: 5, primeiraCobrancaEm: data }), /Pix vale por mais 5 dias/);
+  assert.match(textoAssinaturaAgendada({ ponteTipo: "cartao_pago", diasRestantes: 1, primeiraCobrancaEm: data }), /período já pago vale por mais 1 dia/);
+  assert.doesNotMatch(textoAssinaturaAgendada({ primeiraCobrancaEm: data }), /null/);
+});

@@ -19,6 +19,56 @@ function precoFamilia(qtdFilhos, periodo = 'mensal') {
   const mensal = qtd === 1 ? 20 : qtd === 2 ? 35 : 50 + (qtd - 3) * 15
   return periodo === 'anual' ? mensal * 9 : mensal
 }
+function emailCheckoutCartao({ emailToken, emailInformado } = {}) {
+  const informado = emailInformado == null ? '' : String(emailInformado).trim().toLowerCase()
+  const email = informado || String(emailToken || '').trim().toLowerCase()
+  if (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    const erro = new Error('Informe um e-mail válido da sua conta Mercado Pago.')
+    erro.codigo = 'email_cartao_invalido'
+    throw erro
+  }
+  return email
+}
+function contarFilhosAtivos(criancas = []) {
+  return (Array.isArray(criancas) ? criancas : [])
+    .filter((c) => c && c.status !== 'inativo').length
+}
+// Cancelar no MP é final: PUT repetido responde 400 "You can not modify
+// a cancelled preapproval." Isso é sucesso para nós, não trava checkout.
+function cancelamentoMPConcluido({ statusHttp, corpo } = {}) {
+  if (statusHttp >= 200 && statusHttp < 300) return true
+  if (statusHttp === 404) return true
+  const texto = JSON.stringify(corpo || {}).toLowerCase()
+  return texto.includes('cannot modify a cancelled') ||
+    texto.includes('can not modify a cancelled') ||
+    texto.includes('already cancelled') ||
+    texto.includes('already canceled') ||
+    corpo?.status === 'cancelled'
+}
+function avaliarDivergenciaPreapproval({ assinatura, dadosCrianca, primeiraCobrancaEsperada = null, agora = new Date() } = {}) {
+  const inicioReal = paraData(assinatura?.auto_recurring?.start_date)
+  const candidatos = [
+    paraData(primeiraCobrancaEsperada),
+    pixValido(dadosCrianca, agora) ? expiracaoPix(dadosCrianca) : null,
+    paraData(dadosCrianca?.acessoAte),
+    fimTrialDaCrianca(dadosCrianca, agora),
+  ].filter((d) => d && d.getTime() > agora.getTime())
+  const necessario = candidatos.length
+    ? new Date(Math.max(...candidatos.map((d) => d.getTime()))) : null
+  if (!necessario) return { divergente: false, inicioReal, inicioNecessario: null }
+  const tolerancia = 36 * 60 * 60 * 1000
+  if (!inicioReal) {
+    return { divergente: true, motivo: 'start_date_ausente', inicioReal, inicioNecessario: necessario }
+  }
+  if (inicioReal.getTime() < necessario.getTime() - tolerancia) {
+    return { divergente: true, motivo: 'start_date_antecipada', inicioReal, inicioNecessario: necessario }
+  }
+  if (inicioReal.getTime() > necessario.getTime() + tolerancia) {
+    return { divergente: true, motivo: 'start_date_atrasada', inicioReal, inicioNecessario: necessario }
+  }
+  return { divergente: false, inicioReal, inicioNecessario: necessario }
+}
+
 // Valor -> plano, para o webhook conferir: mensal 30 dias, anual 365.
 const PLANOS = {}
 for (let qtd = 1; qtd <= 10; qtd++) {
@@ -161,6 +211,7 @@ function normalizarHistoricoPix(historico) {
     base: paraData(e?.base),
     expiraDepois: paraData(e?.expiraDepois),
     dias: Number(e?.dias) || 0,
+    diasOriginais: Number(e?.diasOriginais) || Number(e?.dias) || 0,
   })).filter((e) => e.id != null && e.base && e.expiraDepois && e.dias > 0)
 }
 function restanteHistoricoPix(historico, agora) {
@@ -253,9 +304,12 @@ function decidirPagamento({ pagamento, dadosCrianca, idAtualPix, vinculado, stat
     // o segmento dela, sem derrubar dias de outras compras.
     if (parcial && entradaAtual) {
       const fracaoRestante = total > 0 ? Math.max(0, 1 - estornado / total) : 0
-      const diasRestantesSegmento = Math.floor(entradaAtual.dias * fracaoRestante)
+      // transaction_amount_refunded é acumulado: a conta parte dos dias
+      // originais, senão estorno em duas etapas desconta duas vezes.
+      const diasOriginais = entradaAtual.diasOriginais || entradaAtual.dias
+      const diasRestantesSegmento = Math.floor(diasOriginais * fracaoRestante)
       const novoHistorico = historico.map((e) => mesmoId(e.id, id)
-        ? { ...e, dias: diasRestantesSegmento,
+        ? { ...e, dias: diasRestantesSegmento, diasOriginais,
             expiraDepois: new Date(e.base.getTime() + diasRestantesSegmento * 86400000) }
         : e).filter((e) => e.dias > 0)
       const restanteMs = restanteHistoricoPix(novoHistorico, agora)
@@ -294,15 +348,28 @@ function decidirPagamento({ pagamento, dadosCrianca, idAtualPix, vinculado, stat
     // Empilha sobre Pix vigente e também sobre o trial: pagar durante
     // o teste não faz o período pago correr junto com os dias grátis.
     const pixAtualValido = pixValido(dadosCrianca, agora)
-    const expiraAtual = pixAtualValido ? expiracaoPix(dadosCrianca) : null
+    const expiraPixGravada = dadosCrianca?.plano === 'pix' &&
+      dadosCrianca?.pixStatus === 'pago' ? expiracaoPix(dadosCrianca) : null
+    const expiraAtual = expiraPixGravada &&
+      expiraPixGravada.getTime() > agora.getTime() ? expiraPixGravada : null
     const fimTrial = fimTrialDaCrianca(dadosCrianca, agora)
-    const base = [agora, expiraAtual, fimTrial].filter(Boolean)
+    const ponte = paraData(dadosCrianca?.acessoAte)
+    const pagoCartao = paraData(dadosCrianca?.cartaoPeriodoPagoAte)
+    const pagoCartaoVale = pagoCartao && pagoCartao.getTime() > agora.getTime() &&
+      (dadosCrianca?.cartaoCobrancaStatus === 'paga' ||
+       dadosCrianca?.cartaoCobrancaStatus === 'recusada' ||
+       (dadosCrianca?.assinaturaStatus === 'ativa' && !dadosCrianca?.cartaoCobrancaStatus))
+      ? pagoCartao : null
+    const base = [agora, expiraAtual, fimTrial,
+      ponte && ponte.getTime() > agora.getTime() ? ponte : null,
+      pagoCartaoVale].filter(Boolean)
       .sort((a, b) => b.getTime() - a.getTime())[0]
     const novaExpiracao = new Date(base.getTime() + diasEfetivos * 86400000)
     const inicioPix = pixAtualValido
       ? (paraData(dadosCrianca?.assinaturaInicio) || base) : base
     const novoHistorico = [...historico.filter((e) => !mesmoId(e.id, id)), {
       id, base, expiraDepois: novaExpiracao, dias: diasEfetivos,
+      diasOriginais: planoPix.dias,
     }]
     return {
       acao: 'ativar_pix',
@@ -422,11 +489,26 @@ function decidirCobrancaCartao({ cobranca, dadosCrianca, vinculado, statusProces
   const expiraPix = temPix ? expiracaoPix(dadosCrianca) : null
   const pagoAteAtual = paraData(dadosCrianca?.cartaoPeriodoPagoAte)
   const cancelada = ['cancelled', 'paused'].includes(dadosCrianca?.assinaturaStatus)
+  const ultimaCobranca = paraData(dadosCrianca?.cartaoUltimaCobrancaEm)
+  const foraDeOrdem = ultimaCobranca && debito.getTime() < ultimaCobranca.getTime() - 60000
+  if (foraDeOrdem && !['refunded', 'charged_back', 'in_mediation'].includes(status)) {
+    return { acao: 'registrar', motivo: 'cobranca_fora_de_ordem' }
+  }
 
   if (status === 'approved' && detalhe !== 'partially_refunded' &&
       !(Number(pagamento.transaction_amount_refunded || 0) > 0)) {
     const meses = planoCartao.periodo === 'anual' ? 12 : 1
-    const fim = somarMesesClamp(debito, meses)
+    // Cobrança antecipada ou Pix futuro: período comprado empilha depois
+    // do que já está pago, sem sobrepor dias. Carência (recusada) não é
+    // período pago: a nova tentativa aprovada conta do débito.
+    const bases = [debito]
+    if (expiraPix && expiraPix.getTime() > debito.getTime()) bases.push(expiraPix)
+    const ponte = paraData(dadosCrianca?.acessoAte)
+    if (ponte && ponte.getTime() > debito.getTime()) bases.push(ponte)
+    if (pagoAteAtual && pagoAteAtual.getTime() > debito.getTime() &&
+        dadosCrianca?.cartaoCobrancaStatus === 'paga') bases.push(pagoAteAtual)
+    const baseCobranca = new Date(Math.max(...bases.map((d) => d.getTime())))
+    const fim = somarMesesClamp(baseCobranca, meses)
     const pagoAte = pagoAteAtual && pagoAteAtual.getTime() > fim.getTime()
       ? pagoAteAtual : fim
     return {
@@ -465,6 +547,12 @@ function decidirCobrancaCartao({ cobranca, dadosCrianca, vinculado, statusProces
         },
       }
     }
+    if (foraDeOrdem) {
+      return {
+        acao: 'registrar', motivo: `cobranca_antiga_${status}`,
+        cancelarAssinatura: status !== 'in_mediation',
+      }
+    }
     let pagoAte = pagoAteAtual
     let cobrancaStatus = 'recusada'
     if (parcial) {
@@ -492,6 +580,8 @@ function decidirCobrancaCartao({ cobranca, dadosCrianca, vinculado, statusProces
     const dentro = pagoAte && pagoAte.getTime() > agora.getTime()
     return {
       acao: 'derrubar_cartao', motivo: `cobranca_cartao_${status}`,
+      cancelarAssinatura: status === 'refunded' ||
+        (status === 'charged_back' && detalhe !== 'reimbursed'),
       camposCrianca: {
         assinaturaAtiva: temPix || dentro,
         assinaturaStatus: cancelada ? dadosCrianca.assinaturaStatus : 'ativa',
@@ -530,7 +620,20 @@ function decidirPreapproval({ assinatura, dadosCrianca, idAtualPreapproval, vinc
     }
     if ((cartaoAtivo(dadosCrianca, agora) || cartaoAgendado(dadosCrianca, agora)) &&
         !mesmoId(id, idAtualPreapproval)) {
-      return { acao: 'registrar', motivo: 'cartao_ja_ativo' }
+      return { acao: 'registrar', motivo: 'cartao_ja_excedente', cancelarAssinatura: true }
+    }
+    const jaAtivaAtual = mesmoId(id, idAtualPreapproval) &&
+      dadosCrianca?.assinaturaStatus === 'ativa'
+    const divergencia = jaAtivaAtual
+      ? { divergente: false }
+      : avaliarDivergenciaPreapproval({
+          assinatura, dadosCrianca, primeiraCobrancaEsperada, agora,
+        })
+    if (divergencia.divergente) {
+      return {
+        acao: 'registrar', motivo: `preapproval_${divergencia.motivo}`,
+        cancelarAssinatura: true, divergencia,
+      }
     }
     const temPix = pixValido(dadosCrianca, agora)
     const expiraPix = temPix ? expiracaoPix(dadosCrianca) : null
@@ -548,7 +651,7 @@ function decidirPreapproval({ assinatura, dadosCrianca, idAtualPreapproval, vinc
     const pagoAteAtual = paraData(dadosCrianca?.cartaoPeriodoPagoAte)
     const carencia = new Date((agendada ? inicioCartaoEfetivo : agora).getTime() + 3 * 86400000)
     const camposCrianca = {
-      assinaturaAtiva: temPix || !!ponteValida || !agendada,
+      assinaturaAtiva: temPix || !!ponteValida || !!fimTrial || !agendada,
       assinaturaStatus: agendada ? 'agendada' : 'ativa',
       // Não apagar período anterior já pago ao agendar cartão novo.
       acessoAte: agendada ? ponteValida : null,
@@ -587,8 +690,10 @@ function decidirPreapproval({ assinatura, dadosCrianca, idAtualPreapproval, vinc
     const fimPagoCartao = eraAgendada
       ? (ponte && ponte.getTime() > agora.getTime() ? ponte : agora)
       : fimPeriodoPagoCartao({ assinatura, dadosCrianca, agora })
+    const fimTrial = eraAgendada ? fimTrialDaCrianca(dadosCrianca, agora) : null
     const acessoAte = new Date(Math.max(
-      fimPagoCartao.getTime(), expiraPix ? expiraPix.getTime() : 0))
+      fimPagoCartao.getTime(), expiraPix ? expiraPix.getTime() : 0,
+      fimTrial ? fimTrial.getTime() : 0))
     const dentroDoPago = acessoAte.getTime() > agora.getTime()
     return {
       acao: 'derrubar_cartao',
@@ -679,4 +784,8 @@ module.exports = {
   camposPlanoFamilia,
   CAMPOS_PLANO_FAMILIA,
   fimPeriodoPagoCartao,
+  emailCheckoutCartao,
+  contarFilhosAtivos,
+  cancelamentoMPConcluido,
+  avaliarDivergenciaPreapproval,
 }

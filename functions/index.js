@@ -9,6 +9,8 @@ const {
   validarAssinaturaWebhookMP, decidirPagamento, decidirPreapproval,
   decidirCobrancaCartao, chaveEventoMP, camposPlanoFamilia,
   refMascarada, hashCodigo, precoFamilia, primeiraCobrancaCartao,
+  emailCheckoutCartao, contarFilhosAtivos, cancelamentoMPConcluido,
+  avaliarDivergenciaPreapproval,
 } = require('./pagamentos')
 const { normQuiz, validarQuiz, problemaDoExtra, problemaQualidadeQuiz, revisarMissaoIA } = require('./validador')
 const { ordenarVideosPorSerie } = require('./videos')
@@ -26,6 +28,11 @@ const {
   MAX_TOKENS_MENSAGEM_PAIS, MAX_TOKENS_ORIENTACAO_PAIS,
   montarPromptMensagemPais, SYSTEM_ORIENTACAO_PAIS, montarContextoOrientacao,
 } = require('./mensagemPais')
+const {
+  prepararHistoricoOrientacao, detectarRiscoImediato,
+  RESPOSTA_RISCO_IMEDIATO, agregarContextoOrientacao,
+  montarContextoOrientacaoServidor, validarRespostaOrientacao,
+} = require('./orientacao')
 
 const ANTHROPIC_KEY = defineSecret('ANTHROPIC_API_KEY')
 const GOOGLE_TTS_KEY = defineSecret('GOOGLE_TTS_KEY')
@@ -636,6 +643,58 @@ async function consumirTetoGlobal(nome, limite) {
   if (!(await tentarConsumirTetoGlobal(nome, limite))) {
     throw new HttpsError('resource-exhausted', 'LIMITE_GLOBAL_DIARIO')
   }
+}
+
+// Orientação: reserva limite do responsável + teto global numa transação
+// só. Se a IA falhar/devolver vazio/cortado, devolve os dois: limite só
+// consome com resposta entregue. Teto global tem motivo próprio.
+async function reservarOrientacao(uid) {
+  const dia = hojeSP()
+  const usuarioRef = db.collection('rateLimits').doc(`orientacao_${uid}_${dia}`)
+  const globalRef = db.collection('limitesGlobais').doc(`iaGeral_${dia}`)
+  return db.runTransaction(async (tx) => {
+    const [usuarioSnap, globalSnap] = await Promise.all([
+      tx.get(usuarioRef), tx.get(globalRef),
+    ])
+    const usados = usuarioSnap.exists ? Number(usuarioSnap.data().total) || 0 : 0
+    const global = globalSnap.exists ? Number(globalSnap.data().total) || 0 : 0
+    if (usados >= 10) return { ok: false, motivo: 'usuario', restantes: 0 }
+    if (global >= TETO_IA_GERAL_DIA) {
+      return { ok: false, motivo: 'global', restantes: Math.max(0, 10 - usados) }
+    }
+    const agora = admin.firestore.FieldValue.serverTimestamp()
+    tx.set(usuarioRef, { total: usados + 1, atualizadoEm: agora }, { merge: true })
+    tx.set(globalRef, { total: global + 1, atualizadoEm: agora }, { merge: true })
+    return { ok: true, restantes: Math.max(0, 9 - usados), dia }
+  })
+}
+async function devolverOrientacao(uid, dia) {
+  const usuarioRef = db.collection('rateLimits').doc(`orientacao_${uid}_${dia}`)
+  const globalRef = db.collection('limitesGlobais').doc(`iaGeral_${dia}`)
+  await db.runTransaction(async (tx) => {
+    const [usuarioSnap, globalSnap] = await Promise.all([
+      tx.get(usuarioRef), tx.get(globalRef),
+    ])
+    const agora = admin.firestore.FieldValue.serverTimestamp()
+    if (usuarioSnap.exists) {
+      tx.set(usuarioRef, {
+        total: Math.max(0, (Number(usuarioSnap.data().total) || 0) - 1),
+        atualizadoEm: agora,
+      }, { merge: true })
+    }
+    if (globalSnap.exists) {
+      tx.set(globalRef, {
+        total: Math.max(0, (Number(globalSnap.data().total) || 0) - 1),
+        atualizadoEm: agora,
+      }, { merge: true })
+    }
+  }).catch((err) => console.error('[orientacao] falha ao devolver limite:', err.message))
+}
+async function saldoOrientacao(uid) {
+  const snap = await db.collection('rateLimits')
+    .doc(`orientacao_${uid}_${hojeSP()}`).get()
+  const usados = snap.exists ? Number(snap.data().total) || 0 : 0
+  return Math.max(0, 10 - usados)
 }
 
 // IP da chamada, só como hash: limitar demo por rede sem guardar o IP.
@@ -2347,6 +2406,10 @@ async function exigirCriancaDoResponsavel(request, codigoAcesso) {
   if (snap.data().parentId !== request.auth.uid) {
     throw new HttpsError('permission-denied', 'Este perfil não pertence a esta conta.')
   }
+  if (snap.data().status === 'inativo') {
+    throw new HttpsError('failed-precondition',
+      'Este filho está inativo e não entra no plano. Reative o perfil antes de assinar.')
+  }
   return snap.data()
 }
 
@@ -2383,6 +2446,94 @@ async function criarReferenciaCheckout({ codigoAcesso, parentId, tipo }) {
   })
   return referencia
 }
+// Toda chamada ao Mercado Pago com timeout: sem isso, uma resposta
+// pendurada segurava a função até o limite e o responsável sem retorno.
+async function fetchMP(url, opcoes = {}, timeoutMs = 10000) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    return await fetch(url, { ...opcoes, signal: controller.signal })
+  } finally {
+    clearTimeout(timer)
+  }
+}
+function headersMP() {
+  return {
+    'Content-Type': 'application/json',
+    'Authorization': `Bearer ${MP_ACCESS_TOKEN.value()}`,
+  }
+}
+async function buscarPreapprovalMP(id) {
+  const resp = await fetchMP(
+    `https://api.mercadopago.com/preapproval/${encodeURIComponent(id)}`,
+    { headers: headersMP() })
+  if (resp.status === 404) return null
+  if (!resp.ok) throw new Error(`MP preapproval ${resp.status}`)
+  return resp.json()
+}
+async function cancelarPreapprovalMP(id) {
+  if (!id) return true
+  const atual = await buscarPreapprovalMP(id).catch(() => undefined)
+  if (atual === null || atual?.status === 'cancelled') return true
+  const resp = await fetchMP(
+    `https://api.mercadopago.com/preapproval/${encodeURIComponent(id)}`,
+    { method: 'PUT', headers: headersMP(), body: JSON.stringify({ status: 'cancelled' }) })
+  const corpo = await resp.json().catch(() => ({}))
+  return cancelamentoMPConcluido({ statusHttp: resp.status, corpo })
+}
+// Trava de criação por responsável: dois cliques/abas não criam dois
+// checkouts concorrentes. Expira sozinha se a função morrer no meio.
+async function reivindicarCriacaoCheckout(parentId) {
+  const ref = db.collection('checkoutCriacao').doc(parentId)
+  const token = crypto.randomBytes(12).toString('hex')
+  const agora = new Date()
+  const ok = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref)
+    const expira = snap.exists ? paraDataServidor(snap.data().expiraEm) : null
+    if (expira && expira.getTime() > agora.getTime()) return false
+    tx.set(ref, {
+      token,
+      expiraEm: admin.firestore.Timestamp.fromDate(new Date(agora.getTime() + 2 * 60000)),
+      atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+    })
+    return true
+  })
+  if (!ok) {
+    throw new HttpsError('failed-precondition',
+      'Já estamos preparando um checkout para você. Aguarde alguns instantes e tente de novo.')
+  }
+  return async () => {
+    await db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref)
+      if (snap.exists && snap.data().token === token) tx.delete(ref)
+    }).catch(() => {})
+  }
+}
+async function registrarPagamentoRevisao({ tipo, id, motivo, recurso }) {
+  try {
+    const ref = db.collection('pagamentosRevisao').doc(`${tipo}_${id}`)
+    await db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref)
+      tx.set(ref, {
+        tipo,
+        recursoId: String(id),
+        motivo,
+        status: 'pendente',
+        tentativas: (snap.exists ? Number(snap.data().tentativas) || 0 : 0) + 1,
+        recursoStatus: recurso?.status || recurso?.payment?.status || null,
+        valor: recurso?.transaction_amount ?? recurso?.auto_recurring?.transaction_amount ?? null,
+        referenciaHash: recurso?.external_reference
+          ? hashCodigo(recurso.external_reference).slice(0, 24) : null,
+        atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+        criadoEm: snap.exists ? snap.data().criadoEm : admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true })
+    })
+    console.error(`[pagamentosRevisao] ${tipo} ${refMascarada(id)} ${motivo}`)
+  } catch (err) {
+    console.error('[pagamentosRevisao] falha ao registrar:', err.message)
+  }
+}
+
 async function registrarCheckoutComRetry(args) {
   let ultimoErro = null
   for (let tentativa = 0; tentativa < 3; tentativa++) {
@@ -2399,23 +2550,44 @@ async function registrarCheckoutComRetry(args) {
 async function cancelarCheckoutCartaoPendente(parentId) {
   const respSnap = await db.collection('responsaveis').doc(parentId).get()
   const pendenteId = respSnap.exists ? respSnap.data().mpPreapprovalPendenteId : null
-  if (!pendenteId) return
-  const resp = await fetch(`https://api.mercadopago.com/preapproval/${encodeURIComponent(pendenteId)}`, {
-    method: 'PUT',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${MP_ACCESS_TOKEN.value()}`,
-    },
-    body: JSON.stringify({ status: 'cancelled' }),
-  })
-  if (!resp.ok && resp.status !== 404) {
+  if (!pendenteId) return { sincronizado: false }
+  let atual
+  try {
+    atual = await buscarPreapprovalMP(pendenteId)
+  } catch {
+    throw new HttpsError('failed-precondition',
+      'Existe um checkout de cartão anterior e não consegui conferir o estado dele no Mercado Pago. Tente de novo em instantes para não correr risco de cobrança duplicada.')
+  }
+  const limparPendente = async () => {
+    await db.runTransaction(async (tx) => {
+      const ref = db.collection('responsaveis').doc(parentId)
+      const snap = await tx.get(ref)
+      if (snap.exists && String(snap.data().mpPreapprovalPendenteId) === String(pendenteId)) {
+        tx.set(ref, {
+          mpPreapprovalPendenteId: null,
+          atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+        }, { merge: true })
+      }
+    })
+  }
+  if (!atual || atual.status === 'cancelled') {
+    await limparPendente()
+    return { sincronizado: false }
+  }
+  if (atual.status === 'authorized') {
+    // Clicou de novo antes do webhook: não cancela assinatura recém-
+    // autorizada. Sincroniza e quem chama avisa que já existe cartão.
+    await aplicarEventoMP({ tipo: 'preapproval', recurso: atual })
+    await limparPendente()
+    return { sincronizado: true, status: atual.status }
+  }
+  const cancelado = await cancelarPreapprovalMP(pendenteId).catch(() => false)
+  if (!cancelado) {
     throw new HttpsError('failed-precondition',
       'Existe um checkout de cartão anterior ainda aberto e não consegui cancelá-lo no Mercado Pago. Tente de novo em instantes para não correr risco de cobrança duplicada.')
   }
-  await db.collection('responsaveis').doc(parentId).set({
-    mpPreapprovalPendenteId: null,
-    atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
-  }, { merge: true })
+  await limparPendente()
+  return { sincronizado: false }
 }
 
 async function registrarCheckoutPendente({ tipo, id, codigoAcesso, parentId, validadeDias, periodo = 'mensal', valorEsperado = null, qtdFilhos = 1, primeiraCobrancaEm = null, referencia = null }) {
@@ -2455,9 +2627,8 @@ async function registrarCheckoutPendente({ tipo, id, codigoAcesso, parentId, val
 async function precoDaFamilia(parentId, periodo) {
   const snap = await db.collection('criancas')
     .where('parentId', '==', parentId)
-    .where('status', '==', 'ativo')
     .get()
-  const qtdFilhos = Math.max(1, snap.size)
+  const qtdFilhos = Math.max(1, contarFilhosAtivos(snap.docs.map(d => d.data())))
   return { qtdFilhos, valor: precoFamilia(qtdFilhos, periodo) }
 }
 
@@ -2467,12 +2638,12 @@ async function precoDaFamilia(parentId, periodo) {
 async function estadoPagamentoFamilia(parentId, agora = new Date()) {
   const snap = await db.collection('criancas')
     .where('parentId', '==', parentId)
-    .where('status', '==', 'ativo')
     .get()
   const criancas = snap.docs.map(d => d.data())
+    .filter(c => c.status !== 'inativo')
   return {
     criancas,
-    qtdFilhos: Math.max(1, snap.size),
+    qtdFilhos: Math.max(1, contarFilhosAtivos(criancas)),
     temCartaoAtivo: criancas.some(c => cartaoAtivo(c, agora)),
     temCartaoAgendado: criancas.some(c => cartaoAgendado(c, agora)),
     primeiraCobrancaEm: primeiraCobrancaCartao({ criancas, agora }),
@@ -2486,15 +2657,24 @@ exports.criarAssinatura = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [
     const { codigoAcesso, emailResponsavel, nomeResponsavel, periodo: periodoBruto } = request.data || {}
     const periodo = validarPeriodoCheckout(periodoBruto)
     const anual = periodo === 'anual'
-    const emailFinal = emailCheckout(request, emailResponsavel)
-
+    let emailFinal
+    try {
+      emailFinal = emailCheckoutCartao({
+        emailToken: request.auth?.token?.email,
+        emailInformado: emailResponsavel,
+      })
+    } catch (err) {
+      throw new HttpsError('invalid-argument', err.message)
+    }
     await exigirCriancaDoResponsavel(request, codigoAcesso)
+    const liberarTravaCheckout = await reivindicarCriacaoCheckout(request.auth.uid)
+    try {
     const agoraCheckout = new Date()
     const familia = await estadoPagamentoFamilia(request.auth.uid, agoraCheckout)
     if (familia.temCartaoAtivo || familia.temCartaoAgendado) {
       throw new HttpsError('failed-precondition',
         familia.temCartaoAgendado
-          ? 'Você já tem uma assinatura no cartão agendada para quando o Pix acabar. Não é preciso assinar de novo.'
+          ? 'Você já tem uma assinatura no cartão agendada para quando terminar o período atual (teste grátis, Pix ou período já pago). Não é preciso assinar de novo.'
           : 'Você já tem uma assinatura no cartão ativa. Não é preciso assinar de novo.')
     }
     const qtdFilhos = familia.qtdFilhos
@@ -2504,13 +2684,17 @@ exports.criarAssinatura = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [
     const primeiraCobrancaEm = familia.primeiraCobrancaEm
     await consumirRateLimit('criarAssinatura', request.auth.uid, 5)
     await consumirRateLimit('criarCheckout', request.auth.uid, 6)
-    await cancelarCheckoutCartaoPendente(request.auth.uid)
+    const pendenteCartao = await cancelarCheckoutCartaoPendente(request.auth.uid)
+    if (pendenteCartao.sincronizado) {
+      throw new HttpsError('failed-precondition',
+        'Sua assinatura no cartão já foi autorizada e acabamos de sincronizar. Recarregue o painel para conferir — não é preciso assinar de novo.')
+    }
     const referencia = await criarReferenciaCheckout({
       codigoAcesso: codigoAcesso.trim(), parentId: request.auth.uid, tipo: 'preapproval',
     })
 
     try {
-      const response = await fetch('https://api.mercadopago.com/preapproval', {
+      const response = await fetchMP('https://api.mercadopago.com/preapproval', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -2562,6 +2746,9 @@ exports.criarAssinatura = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [
       console.error('[criarAssinatura] erro:', err.message)
       throw new HttpsError('internal', 'Falha ao criar assinatura.')
     }
+    } finally {
+      await liberarTravaCheckout()
+    }
   }
 )
 
@@ -2579,6 +2766,8 @@ exports.criarPagamentoPix = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets:
     const nomeFinal = nomeCheckout(request, nomeResponsavel)
 
     await exigirCriancaDoResponsavel(request, codigoAcesso)
+    const liberarTravaCheckout = await reivindicarCriacaoCheckout(request.auth.uid)
+    try {
     const familiaPix = await estadoPagamentoFamilia(request.auth.uid)
     if (familiaPix.temCartaoAtivo || familiaPix.temCartaoAgendado) {
       throw new HttpsError('failed-precondition',
@@ -2590,7 +2779,11 @@ exports.criarPagamentoPix = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets:
     const valor = precoFamilia(qtdFilhos, anual ? 'anual' : 'mensal')
     await consumirRateLimit('criarPagamentoPix', request.auth.uid, 5)
     await consumirRateLimit('criarCheckout', request.auth.uid, 6)
-    await cancelarCheckoutCartaoPendente(request.auth.uid)
+    const pendenteCartao = await cancelarCheckoutCartaoPendente(request.auth.uid)
+    if (pendenteCartao.sincronizado) {
+      throw new HttpsError('failed-precondition',
+        'Sua assinatura no cartão já foi autorizada e acabamos de sincronizar. Não precisa pagar Pix agora.')
+    }
     const referencia = await criarReferenciaCheckout({
       codigoAcesso: codigoAcesso.trim(), parentId: request.auth.uid, tipo: 'pix',
     })
@@ -2599,7 +2792,7 @@ exports.criarPagamentoPix = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets:
     const expiraEmPix = new Date(Date.now() + 31 * 60 * 1000)
 
     try {
-      const response = await fetch('https://api.mercadopago.com/v1/payments', {
+      const response = await fetchMP('https://api.mercadopago.com/v1/payments', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -2651,6 +2844,9 @@ exports.criarPagamentoPix = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets:
       console.error('[criarPagamentoPix] erro:', err.message)
       throw new HttpsError('internal', 'Falha ao gerar PIX.')
     }
+    } finally {
+      await liberarTravaCheckout()
+    }
   }
 )
 
@@ -2681,37 +2877,159 @@ async function aplicarEventoMP({ tipo, recurso }) {
   let parentIdReferencia = null
   if (referencia.startsWith('eduplay_')) {
     const refSnap = await db.collection('referenciasCheckout').doc(referencia).get()
-    if (!refSnap.exists) return 'sem_vinculo_referencia'
+    if (!refSnap.exists) {
+      await registrarPagamentoRevisao({ tipo, id: recurso.id, motivo: 'sem_vinculo_referencia', recurso })
+      const erro = new Error('evento_sem_vinculo_ainda:sem_vinculo_referencia')
+      erro.repetivel = true
+      throw erro
+    }
     codigo = refSnap.data().codigoAcesso || ''
     parentIdReferencia = refSnap.data().parentId || null
   }
-  // Cobrança recorrente pode vir sem external_reference: localiza pela
-  // assinatura atual gravada no responsável.
-  if (!codigo && tipo === 'cobranca' && recurso.preapproval_id) {
-    const respQuery = await db.collection('responsaveis')
-      .where('mpPreapprovalAtualId', '==', recurso.preapproval_id).limit(1).get()
-    if (!respQuery.empty) {
-      parentIdReferencia = respQuery.docs[0].id
-      const criancas = await db.collection('criancas')
-        .where('parentId', '==', parentIdReferencia)
-        .where('status', '==', 'ativo').limit(1).get()
-      if (!criancas.empty) codigo = criancas.docs[0].id
+  // Cobrança recorrente: vínculo pela referência opaca da assinatura
+  // (buscada no MP pelo preapproval_id), não só pelo ID gravado. Payment
+  // sem preapproval_id é localizado em authorized_payments pelo payment_id.
+  if (tipo === 'cobranca') {
+    if (!recurso.preapproval_id && recurso.id != null) {
+      try {
+        const busca = await fetchMP(
+          `https://api.mercadopago.com/authorized_payments/search?payment_id=${encodeURIComponent(recurso.id)}`,
+          { headers: headersMP() })
+        if (busca.ok) {
+          const dadosBusca = await busca.json().catch(() => ({}))
+          const achada = (dadosBusca.results || [])[0]
+          if (achada?.preapproval_id) recurso = { ...recurso, preapproval_id: achada.preapproval_id }
+        }
+      } catch (err) {
+        console.error('[webhookMP] busca authorized_payments falhou:', err.message)
+      }
+    }
+    if (recurso.preapproval_id && !referencia.startsWith('eduplay_')) {
+      const assinatura = await buscarPreapprovalMP(recurso.preapproval_id).catch(() => null)
+      const refAssinatura = typeof assinatura?.external_reference === 'string'
+        ? assinatura.external_reference.trim() : ''
+      if (refAssinatura.startsWith('eduplay_')) {
+        const refSnap = await db.collection('referenciasCheckout').doc(refAssinatura).get()
+        if (refSnap.exists) {
+          codigo = refSnap.data().codigoAcesso || ''
+          parentIdReferencia = refSnap.data().parentId || null
+        }
+      }
     }
   }
-  if (!codigo || codigo.includes('/')) return 'sem_codigo'
+  if (!codigo && tipo === 'cobranca' && recurso.preapproval_id) {
+    for (const campo of ['mpPreapprovalAtualId', 'mpPreapprovalPendenteId']) {
+      const respQuery = await db.collection('responsaveis')
+        .where(campo, '==', recurso.preapproval_id).limit(1).get()
+      if (respQuery.empty) continue
+      parentIdReferencia = respQuery.docs[0].id
+      const criancas = await db.collection('criancas')
+        .where('parentId', '==', parentIdReferencia).get()
+      const ativa = criancas.docs.find(d => d.data().status !== 'inativo')
+      if (ativa) codigo = ativa.id
+      break
+    }
+  }
+  if (!codigo || codigo.includes('/')) {
+    await registrarPagamentoRevisao({ tipo, id: recurso.id, motivo: 'sem_codigo', recurso })
+    const erro = new Error('evento_sem_vinculo_ainda:sem_codigo')
+    erro.repetivel = true
+    throw erro
+  }
 
   const criancaRef = db.collection('criancas').doc(codigo)
   const pendenteRef = db.collection('checkoutPendentes').doc(`${tipo}_${recurso.id}`)
   const processadoRef = db.collection('pagamentosProcessados').doc(`${tipo}_${recurso.id}`)
   const criancaSnap0 = await criancaRef.get()
-  if (!criancaSnap0.exists) return 'crianca_inexistente'
+  if (!criancaSnap0.exists) {
+    await registrarPagamentoRevisao({ tipo, id: recurso.id, motivo: 'crianca_inexistente', recurso })
+    const erro = new Error('evento_sem_vinculo_ainda:crianca_inexistente')
+    erro.repetivel = true
+    throw erro
+  }
   const parentId = criancaSnap0.data().parentId
-  if (parentIdReferencia && parentIdReferencia !== parentId) return 'responsavel_mudou'
+  if (parentIdReferencia && parentIdReferencia !== parentId) {
+    await registrarPagamentoRevisao({ tipo, id: recurso.id, motivo: 'responsavel_mudou', recurso })
+    const erro = new Error('evento_sem_vinculo_ainda:responsavel_mudou')
+    erro.repetivel = true
+    throw erro
+  }
   const respRef = parentId ? db.collection('responsaveis').doc(parentId) : null
   const irmaosQuery = parentId
     ? db.collection('criancas').where('parentId', '==', parentId)
     : null
-  return db.runTransaction(async (tx) => {
+  // Ações no MP antes de marcar processado: se cancelar falhar, o
+  // webhook volta como repetível e nada fica terminal silencioso.
+  let cartaoCanceladoPorPix = false
+  let alertaCancelamentoAssinatura = null
+  {
+    const [respSnap0, irmaosSnap0, pendenteSnap0] = await Promise.all([
+      respRef ? respRef.get() : Promise.resolve(null),
+      irmaosQuery ? irmaosQuery.get() : Promise.resolve(null),
+      pendenteRef.get(),
+    ])
+    const dadosResp0 = respSnap0?.exists ? respSnap0.data() : {}
+    const ids0 = idsConhecidos(criancaSnap0.data(), dadosResp0)
+    const agora0 = new Date()
+    const pendente0 = pendenteSnap0.exists ? pendenteSnap0.data() : null
+    const pendenteValido0 = !!pendente0 &&
+      pendente0.codigoHash === hashCodigo(codigo) &&
+      (!pendente0.expiraEm || pendente0.expiraEm.toDate() > agora0)
+    const vinculado0 = pendenteValido0 || (tipo === 'pix'
+      ? idIgual(recurso.id, ids0.pixAtual) || idIgual(recurso.id, ids0.pixPendente)
+      : tipo === 'preapproval'
+        ? idIgual(recurso.id, ids0.preapprovalAtual) || idIgual(recurso.id, ids0.preapprovalPendente)
+        : idIgual(recurso.preapproval_id, ids0.preapprovalAtual) ||
+          idIgual(recurso.preapproval_id, ids0.preapprovalPendente))
+    const historico0 = Array.isArray(dadosResp0.pixHistorico)
+      ? dadosResp0.pixHistorico.map(e => ({
+          ...e,
+          base: e.base?.toDate ? e.base.toDate() : e.base,
+          expiraDepois: e.expiraDepois?.toDate ? e.expiraDepois.toDate() : e.expiraDepois,
+        })) : []
+    const previa = tipo === 'pix'
+      ? decidirPagamento({ pagamento: recurso, dadosCrianca: criancaSnap0.data(), idAtualPix: ids0.pixAtual, vinculado: vinculado0, valorEsperado: pendenteValido0 ? pendente0.valorEsperado : null, historicoPix: historico0, agora: agora0 })
+      : tipo === 'preapproval'
+        ? decidirPreapproval({ assinatura: recurso, dadosCrianca: criancaSnap0.data(), idAtualPreapproval: ids0.preapprovalAtual, vinculado: vinculado0, valorEsperado: pendenteValido0 ? pendente0.valorEsperado : null, primeiraCobrancaEsperada: pendenteValido0 ? (pendente0.primeiraCobrancaEm?.toDate ? pendente0.primeiraCobrancaEm.toDate() : pendente0.primeiraCobrancaEm) : null, agora: agora0 })
+        : decidirCobrancaCartao({ cobranca: recurso, dadosCrianca: criancaSnap0.data(), vinculado: vinculado0, agora: agora0 })
+    const irmaos0 = irmaosSnap0 && !irmaosSnap0.empty
+      ? irmaosSnap0.docs.map(d => d.data()).filter(c => c.status !== 'inativo')
+      : [criancaSnap0.data()]
+    const temAgendado = irmaos0.some(c => cartaoAgendado(c, agora0))
+    let cancelarId = null
+    let motivoCancelamento = null
+    if (previa.cancelarAssinatura) {
+      cancelarId = tipo === 'preapproval' ? recurso.id
+        : (recurso.preapproval_id || ids0.preapprovalAtual)
+      motivoCancelamento = previa.motivo
+    } else if (tipo === 'pix' && previa.acao === 'ativar_pix' &&
+        temAgendado && ids0.preapprovalAtual) {
+      // QR antigo pago depois do cartão agendado: Pix empilha e o cartão
+      // divergente é cancelado para não cobrar dentro do período Pix.
+      cancelarId = ids0.preapprovalAtual
+      motivoCancelamento = 'pix_pago_com_cartao_agendado'
+      cartaoCanceladoPorPix = true
+    }
+    if (cancelarId) {
+      const cancelado = await cancelarPreapprovalMP(cancelarId).catch(() => false)
+      if (!cancelado) {
+        await registrarPagamentoRevisao({ tipo, id: recurso.id, motivo: `cancelamento_falhou:${motivoCancelamento}`, recurso })
+        const erro = new Error(`cancelamento_mp_falhou:${motivoCancelamento}`)
+        erro.repetivel = true
+        throw erro
+      }
+      if (motivoCancelamento !== 'cobranca_cartao_refunded' &&
+          !String(motivoCancelamento).startsWith('cobranca_cartao_charged_back')) {
+        await registrarPagamentoRevisao({ tipo, id: recurso.id, motivo: `assinatura_cancelada:${motivoCancelamento}`, recurso })
+        alertaCancelamentoAssinatura = motivoCancelamento === 'cartao_ja_excedente'
+          ? 'Encontramos uma assinatura no cartão excedente e ela foi cancelada no Mercado Pago para não gerar cobrança duplicada. Sua assinatura atual não foi alterada.'
+          : 'Uma assinatura no cartão com data de cobrança divergente foi cancelada no Mercado Pago para não cobrar dentro de um período já vigente. Confira em Assinar se precisa cadastrar o cartão de novo.'
+      }
+    }
+  }
+  try {
+  const resultadoTransacao = await db.runTransaction(async (tx) => {
+
     const [criancaSnap, pendenteSnap, processadoSnap, respSnap, irmaosSnap] = await Promise.all([
       tx.get(criancaRef), tx.get(pendenteRef), tx.get(processadoRef),
       respRef ? tx.get(respRef) : Promise.resolve(null),
@@ -2792,6 +3110,18 @@ async function aplicarEventoMP({ tipo, recurso }) {
       processadoEm: admin.firestore.FieldValue.serverTimestamp(),
     }, { merge: true })
 
+    if (alertaCancelamentoAssinatura && !cartaoCanceladoPorPix) {
+      tx.set(criancaRef, {
+        alertaPagamento: alertaCancelamentoAssinatura,
+        atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true })
+      if (respRef) {
+        tx.set(respRef, {
+          alertaPagamento: alertaCancelamentoAssinatura,
+          atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+        }, { merge: true })
+      }
+    }
     if (decisao.camposCrianca) {
       const docs = (irmaosSnap && !irmaosSnap.empty ? irmaosSnap.docs : [criancaSnap])
         .filter(d => d.data().status !== 'inativo')
@@ -2802,6 +3132,12 @@ async function aplicarEventoMP({ tipo, recurso }) {
         // campos para este filho não escreve nada nele.
         if (!decisaoIrmao.camposCrianca) continue
         const campos = { ...decisaoIrmao.camposCrianca }
+        if (cartaoCanceladoPorPix) {
+          campos.assinaturaStatus = 'cancelled'
+          campos.primeiraCobrancaCartaoEm = null
+          campos.acessoAte = campos.pixExpiraEm || null
+          campos.alertaPagamento = 'Pix confirmado. O cartão agendado foi cancelado para não cobrar dentro do período já pago no Pix; cadastre o cartão de novo perto do fim do Pix, se quiser.'
+        }
         for (const k of Object.keys(campos)) {
           if (campos[k] instanceof Date) campos[k] = admin.firestore.Timestamp.fromDate(campos[k])
         }
@@ -2811,7 +3147,10 @@ async function aplicarEventoMP({ tipo, recurso }) {
     }
 
     if (respRef && (decisao.idAtualPix !== undefined ||
-        decisao.idAtualPreapproval !== undefined || decisao.historicoPix)) {
+        decisao.idAtualPreapproval !== undefined || decisao.historicoPix ||
+        cartaoCanceladoPorPix ||
+        idIgual(ids.pixPendente, recurso.id) ||
+        idIgual(ids.preapprovalPendente, recurso.id))) {
       const camposResp = { atualizadoEm: admin.firestore.FieldValue.serverTimestamp() }
       if (decisao.idAtualPix !== undefined) {
         camposResp.pixPaymentAtualId = decisao.idAtualPix
@@ -2824,6 +3163,7 @@ async function aplicarEventoMP({ tipo, recurso }) {
           base: admin.firestore.Timestamp.fromDate(e.base),
           expiraDepois: admin.firestore.Timestamp.fromDate(e.expiraDepois),
           dias: e.dias,
+          diasOriginais: e.diasOriginais || e.dias,
         }))
       }
       if (decisao.idAtualPreapproval !== undefined) {
@@ -2831,10 +3171,31 @@ async function aplicarEventoMP({ tipo, recurso }) {
         camposResp.mpPreapprovalId = decisao.idAtualPreapproval
         if (idIgual(ids.preapprovalPendente, recurso.id)) camposResp.mpPreapprovalPendenteId = null
       }
+      if (idIgual(ids.pixPendente, recurso.id)) camposResp.pixPaymentPendenteId = null
+      if (idIgual(ids.preapprovalPendente, recurso.id)) camposResp.mpPreapprovalPendenteId = null
+      if (cartaoCanceladoPorPix) {
+        camposResp.mpPreapprovalAtualId = null
+        camposResp.mpPreapprovalId = null
+        camposResp.alertaPagamento = 'Pix confirmado. O cartão agendado foi cancelado para não cobrar dentro do período já pago no Pix.'
+      }
       tx.set(respRef, camposResp, { merge: true })
     }
     return `${decisao.acao}:${decisao.motivo}`
   })
+  await db.collection('pagamentosRevisao').doc(`${tipo}_${recurso.id}`)
+    .set({ status: 'resolvido', resolvidoEm: admin.firestore.FieldValue.serverTimestamp() }, { merge: true })
+    .catch(() => {})
+  return resultadoTransacao
+  } catch (err) {
+    if (err?.repetivel) {
+      await registrarPagamentoRevisao({
+        tipo, id: recurso.id,
+        motivo: String(err.message || 'repetivel').replace('evento_sem_vinculo_ainda:', ''),
+        recurso,
+      })
+    }
+    throw err
+  }
 }
 
 /** Webhook do Mercado Pago — chamado quando pagamento é confirmado */
@@ -2885,7 +3246,7 @@ exports.webhookMP = onRequest(
         : tipo === 'cobranca'
           ? `https://api.mercadopago.com/authorized_payments/${encodeURIComponent(dataId)}`
           : `https://api.mercadopago.com/preapproval/${encodeURIComponent(dataId)}`
-      const mpResp = await fetch(url, {
+      const mpResp = await fetchMP(url, {
         headers: { 'Authorization': `Bearer ${MP_ACCESS_TOKEN.value()}` },
       })
       if (mpResp.status === 404) { res.status(200).send('OK'); return }
@@ -2907,11 +3268,9 @@ exports.webhookMP = onRequest(
       const ehPix = recurso.payment_method_id === 'pix' ||
         recurso.payment_type_id === 'bank_transfer'
       const tipoEvento = tipo === 'payment' ? (ehPix ? 'pix' : 'cobranca') : tipo
-      if (tipoEvento === 'cobranca' && !recurso.preapproval_id &&
-          !(typeof recurso.external_reference === 'string' &&
-            recurso.external_reference.startsWith('eduplay_'))) {
-        res.status(200).send('OK'); return
-      }
+      // Cobrança sem vínculo aparente ainda passa por aplicarEventoMP:
+      // lá ela é localizada em authorized_payments ou entra na fila de
+      // revisão com erro repetível — nunca some em silêncio.
       const resultado = await aplicarEventoMP({ tipo: tipoEvento, recurso })
       console.log(`[webhookMP] ${tipo} ${refMascarada(recurso.external_reference)} -> ${resultado}`)
       res.status(200).send('OK')
@@ -2929,59 +3288,281 @@ exports.webhookMP = onRequest(
 )
 
 
+// ── Reconciliação Mercado Pago ────────────────────────────────────────
+// Pago sem liberação não fica terminal silencioso: fila pagamentosRevisao
+// + job diário que busca o recurso de novo no MP e reaplica com
+// idempotência. Também confere assinaturas atuais/pendentes e cobranças
+// (authorized_payments) de quem pode ter perdido webhook.
+async function buscarRecursoMP(tipo, id) {
+  const url = tipo === 'pix'
+    ? `https://api.mercadopago.com/v1/payments/${encodeURIComponent(id)}`
+    : tipo === 'cobranca'
+      ? `https://api.mercadopago.com/authorized_payments/${encodeURIComponent(id)}`
+      : `https://api.mercadopago.com/preapproval/${encodeURIComponent(id)}`
+  const resp = await fetchMP(url, { headers: headersMP() })
+  if (resp.status === 404) return null
+  if (!resp.ok) throw new Error(`MP ${tipo} ${resp.status}`)
+  return resp.json()
+}
+async function reconciliarPagamentosMP() {
+  let resolvidos = 0
+  let pendentes = 0
+  const fila = await db.collection('pagamentosRevisao')
+    .where('status', '==', 'pendente').limit(50).get()
+  for (const doc of fila.docs) {
+    const item = doc.data()
+    try {
+      const recurso = await buscarRecursoMP(item.tipo, item.recursoId)
+      if (!recurso) {
+        await doc.ref.set({
+          status: 'resolvido', motivo: 'recurso_nao_encontrado_mp',
+          resolvidoEm: admin.firestore.FieldValue.serverTimestamp(),
+        }, { merge: true })
+        resolvidos++
+        continue
+      }
+      await aplicarEventoMP({ tipo: item.tipo, recurso })
+      resolvidos++
+    } catch (err) {
+      pendentes++
+      console.error('[reconciliarMP] fila:', refMascarada(item.recursoId), err.message)
+    }
+  }
+  // Assinaturas conhecidas: confere estado e cobranças recentes,
+  // paginando todos os responsáveis (sem teto silencioso).
+  let ultimoResponsavel = null
+  while (true) {
+    let consulta = db.collection('responsaveis').limit(200)
+    if (ultimoResponsavel) consulta = consulta.startAfter(ultimoResponsavel)
+    const responsaveis = await consulta.get()
+    if (responsaveis.empty) break
+    for (const respDoc of responsaveis.docs) {
+    const dados = respDoc.data()
+    const ids = [dados.mpPreapprovalAtualId, dados.mpPreapprovalPendenteId]
+      .filter(Boolean)
+    for (const preapprovalId of [...new Set(ids.map(String))]) {
+      try {
+        const assinatura = await buscarPreapprovalMP(preapprovalId)
+        if (assinatura) {
+          await aplicarEventoMP({ tipo: 'preapproval', recurso: assinatura })
+        }
+        const busca = await fetchMP(
+          `https://api.mercadopago.com/authorized_payments/search?preapproval_id=${encodeURIComponent(preapprovalId)}`,
+          { headers: headersMP() })
+        if (busca.ok) {
+          const dadosBusca = await busca.json().catch(() => ({}))
+          const cobrancas = (dadosBusca.results || [])
+            .filter(c => c?.payment?.status || c?.status === 'processed')
+            .sort((a, b) => String(a.debit_date || '').localeCompare(String(b.debit_date || '')))
+            .slice(-3)
+          for (const cobranca of cobrancas) {
+            await aplicarEventoMP({ tipo: 'cobranca', recurso: cobranca })
+          }
+        }
+      } catch (err) {
+        pendentes++
+        await registrarPagamentoRevisao({
+          tipo: 'preapproval', id: preapprovalId,
+          motivo: 'reconciliacao_falhou', recurso: null,
+        })
+        console.error('[reconciliarMP] assinatura:', refMascarada(preapprovalId), err.message)
+      }
+    }
+    }
+    ultimoResponsavel = responsaveis.docs[responsaveis.docs.length - 1]
+    if (responsaveis.size < 200) break
+  }
+  console.log(`[reconciliarMP] resolvidos=${resolvidos} pendentes=${pendentes}`)
+  return { resolvidos, pendentes }
+}
+exports.reconciliarPagamentosMP = onSchedule(
+  { schedule: '30 3 * * *', timeZone: 'America/Sao_Paulo', region: 'us-central1', secrets: [MP_ACCESS_TOKEN], timeoutSeconds: 540, maxInstances: 1 },
+  async () => reconciliarPagamentosMP()
+)
+exports.listarPagamentosRevisao = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
+  async (request) => {
+    exigirAdmin(request)
+    const snap = await db.collection('pagamentosRevisao')
+      .where('status', '==', 'pendente').limit(100).get()
+    return {
+      ok: true,
+      itens: snap.docs.map(d => ({
+        id: d.id, tipo: d.data().tipo, recursoId: d.data().recursoId,
+        motivo: d.data().motivo, tentativas: d.data().tentativas || 0,
+        recursoStatus: d.data().recursoStatus || null,
+        valor: d.data().valor ?? null,
+      })),
+    }
+  }
+)
+exports.reprocessarPagamentoMP = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [MP_ACCESS_TOKEN], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 60 },
+  async (request) => {
+    exigirAdmin(request)
+    const { tipo, id } = request.data || {}
+    if (!['pix', 'preapproval', 'cobranca'].includes(tipo) || id == null || String(id).includes('/')) {
+      throw new HttpsError('invalid-argument', 'Informe tipo e id do recurso.')
+    }
+    const recurso = await buscarRecursoMP(tipo, id)
+    if (!recurso) throw new HttpsError('not-found', 'Recurso não encontrado no Mercado Pago.')
+    const resultado = await aplicarEventoMP({ tipo, recurso })
+    return { ok: true, resultado }
+  }
+)
+
+// Desativar conta cancela assinatura atual/pendente no MP antes de
+// pausar a família inteira. Se o MP recusar, nada desativa.
+exports.desativarContaResponsavel = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [MP_ACCESS_TOKEN], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 60 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
+    if (ehAnonimo(request)) throw new HttpsError('permission-denied', 'Acesso restrito ao responsável.')
+    const uid = request.auth.uid
+    const respRef = db.collection('responsaveis').doc(uid)
+    const [respSnap, criancasSnap] = await Promise.all([
+      respRef.get(),
+      db.collection('criancas').where('parentId', '==', uid).get(),
+    ])
+    if (!respSnap.exists) throw new HttpsError('not-found', 'Conta não encontrada.')
+    const dadosResp = respSnap.data()
+    const ids = [dadosResp.mpPreapprovalAtualId, dadosResp.mpPreapprovalPendenteId]
+      .filter(Boolean)
+    let assinaturaCancelada = false
+    for (const id of [...new Set(ids.map(String))]) {
+      const ok = await cancelarPreapprovalMP(id).catch(() => false)
+      if (!ok) {
+        throw new HttpsError('failed-precondition',
+          'Não consegui cancelar sua assinatura no Mercado Pago agora, então sua conta continua ativa para não gerar cobrança com a conta desativada. Tente de novo em instantes.')
+      }
+      assinaturaCancelada = true
+    }
+    const batch = db.batch()
+    batch.set(respRef, {
+      status: 'inativo',
+      emailMarketing: request.data?.emailMarketing === true,
+      desativadoEm: admin.firestore.FieldValue.serverTimestamp(),
+      mpPreapprovalAtualId: null,
+      mpPreapprovalPendenteId: null,
+      atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true })
+    criancasSnap.docs.forEach(d => {
+      batch.set(d.ref, {
+        status: 'inativo',
+        ...(assinaturaCancelada ? { assinaturaStatus: 'cancelled' } : {}),
+        atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true })
+    })
+    await batch.commit()
+    return { ok: true, assinaturaCancelada, filhos: criancasSnap.size }
+  }
+)
+
 // ═══════════════════════════════════════════════════════════════════════
 // orientacaoFamiliar — Assistente pedagógico para responsáveis
 // ═══════════════════════════════════════════════════════════════════════
-exports.orientacaoFamiliar = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [ANTHROPIC_KEY], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
+exports.saldoOrientacaoFamiliar = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
-
     if (ehAnonimo(request)) throw new HttpsError('permission-denied', 'Acesso restrito ao responsável.')
-    await exigirResponsavelComAcessoValido(request.auth.uid, emailVerificadoDoToken(request))
-    const totalHoje = await consumirRateLimit('orientacao', request.auth.uid, 10)
+    return { ok: true, restantes: await saldoOrientacao(request.auth.uid), limite: 10 }
+  }
+)
 
-    const { messages } = request.data
+exports.orientacaoFamiliar = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [ANTHROPIC_KEY], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 60 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
+    if (ehAnonimo(request)) throw new HttpsError('permission-denied', 'Acesso restrito ao responsável.')
 
-    // Validacao do input
-    if (!Array.isArray(messages) || messages.length === 0) {
+    // Valida tudo antes de consumir limite: pergunta inválida não gasta
+    // orientação do dia.
+    const historico = prepararHistoricoOrientacao(request.data?.messages)
+    if (!historico) {
       throw new HttpsError('invalid-argument', 'Formato de mensagens invalido.')
     }
-    // Prompt mínimo: só as últimas 6 mensagens vão para a IA.
-    const recentes = messages.slice(-6)
-    for (const msg of recentes) {
-      if (!msg.role || !msg.content || typeof msg.content !== 'string') {
-        throw new HttpsError('invalid-argument', 'Mensagem com formato invalido.')
-      }
-      if (!['user', 'assistant'].includes(msg.role)) {
-        throw new HttpsError('invalid-argument', 'Role invalido.')
-      }
-      if (msg.content.length > 2000) {
-        throw new HttpsError('invalid-argument', 'Mensagem muito longa.')
+    const codigoAcesso = typeof request.data?.codigoAcesso === 'string'
+      ? request.data.codigoAcesso.trim() : ''
+    if (!codigoAcesso || codigoAcesso.includes('/')) {
+      throw new HttpsError('invalid-argument', 'Informe a criança da orientação.')
+    }
+    const criancaSnap = await db.collection('criancas').doc(codigoAcesso).get()
+    if (!criancaSnap.exists || criancaSnap.data().parentId !== request.auth.uid) {
+      throw new HttpsError('permission-denied', 'Este perfil não pertence a esta conta.')
+    }
+    await exigirResponsavelComAcessoValido(request.auth.uid, emailVerificadoDoToken(request))
+
+    const perguntaAtual = historico[historico.length - 1].content
+    if (detectarRiscoImediato(perguntaAtual)) {
+      return {
+        ok: true,
+        resposta: RESPOSTA_RISCO_IMEDIATO,
+        restantes: await saldoOrientacao(request.auth.uid),
+        riscoImediato: true,
+        contextoIndisponivel: false,
       }
     }
 
-    await consumirTetoGlobal('iaGeral', TETO_IA_GERAL_DIA)
+    // Agregados reais no servidor, de lista fechada de disciplinas. O
+    // contexto que o cliente mandava não é confiável e não entra mais.
+    let contextoTexto = ''
+    let contextoIndisponivel = false
+    try {
+      const [sessoesSnap, missoesCount] = await Promise.all([
+        db.collection('quizSessions')
+          .where('codigoAcesso', '==', codigoAcesso)
+          .select('disciplina', 'percentual')
+          .get(),
+        db.collection('missoes').doc(codigoAcesso).collection('geradas')
+          .where('feita', '==', true).count().get(),
+      ])
+      const contexto = agregarContextoOrientacao({
+        totalMissoes: missoesCount.data().count,
+        sessoes: sessoesSnap.docs.map((d) => d.data()),
+      })
+      contextoTexto = montarContextoOrientacaoServidor(contexto)
+    } catch (err) {
+      contextoIndisponivel = true
+      console.error('[orientacao] histórico indisponível:', err.message)
+    }
 
-    // Sanitizacao — remove caracteres de controle
-    const messagesSanitizadas = recentes.map(msg => ({
-      role: msg.role,
-      content: msg.content.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '').trim().slice(0, 1000),
-    }))
+    const reserva = await reservarOrientacao(request.auth.uid)
+    if (!reserva.ok) {
+      throw new HttpsError('resource-exhausted',
+        reserva.motivo === 'global'
+          ? 'LIMITE_GLOBAL_ORIENTACAO'
+          : 'LIMITE_DIARIO_ORIENTACAO')
+    }
 
-    const client = new Anthropic({ apiKey: ANTHROPIC_KEY.value() })
-    const msg = await client.messages.create({
-      model: 'claude-haiku-4-5-20251001',
-      max_tokens: MAX_TOKENS_ORIENTACAO_PAIS,
-      system: SYSTEM_ORIENTACAO_PAIS + montarContextoOrientacao(request.data?.contexto),
-      messages: messagesSanitizadas,
-    })
-
-    const restantes = Math.max(0, 10 - totalHoje)
-
-    return {
-      ok: true,
-      resposta: msg.content[0].text,
-      restantes,
+    try {
+      const client = new Anthropic({ apiKey: ANTHROPIC_KEY.value() })
+      let validacao = null
+      for (let tentativa = 0; tentativa < 2; tentativa++) {
+        const msg = await client.messages.create({
+          model: 'claude-haiku-4-5-20251001',
+          max_tokens: MAX_TOKENS_ORIENTACAO_PAIS,
+          system: SYSTEM_ORIENTACAO_PAIS + contextoTexto +
+            (tentativa
+              ? ' A resposta anterior saiu do formato: refaça com 90 a 110 palavras em exatamente 3 linhas começando por "O que dá para ver:", "Faça hoje:" e "Observe:".'
+              : ''),
+          messages: historico,
+        })
+        const texto = (msg.content || [])
+          .filter((bloco) => bloco?.type === 'text')
+          .map((bloco) => bloco.text || '').join('\n').trim()
+        validacao = validarRespostaOrientacao(texto, msg.stop_reason)
+        if (validacao.ok) break
+      }
+      if (!validacao?.ok) {
+        throw new HttpsError('internal', 'ORIENTACAO_INDISPONIVEL')
+      }
+      return {
+        ok: true,
+        resposta: validacao.texto,
+        restantes: reserva.restantes,
+        contextoIndisponivel,
+      }
+    } catch (err) {
+      await devolverOrientacao(request.auth.uid, reserva.dia)
+      if (err instanceof HttpsError) throw err
+      console.error('[orientacao] IA falhou:', err.message)
+      throw new HttpsError('internal', 'ORIENTACAO_INDISPONIVEL')
     }
   }
 )
@@ -3488,7 +4069,7 @@ exports.verificarTrialExpirado = onSchedule(
         // o período pago/carência gravado pelo webhook de cobrança.
         if (dados.assinaturaStatus === 'ativa' &&
             dados.cartaoPeriodoPagoAte &&
-            ['aguardando', 'recusada', 'reembolsada', 'chargeback', 'mediacao']
+            ['aguardando', 'paga', 'recusada', 'reembolsada', 'chargeback', 'mediacao']
               .includes(dados.cartaoCobrancaStatus) &&
             !cartaoAtivo(dados, agora) && !pixValido(dados, agora)) {
           await gravar({ assinaturaAtiva: false, plano: 'expirado' })
@@ -3778,7 +4359,7 @@ exports.listarInteressadosDemo = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, reg
 
 // Painel do responsável chama ao abrir e ao cadastrar criança: garante o
 // trial do responsável gravado e espelhado em todos os filhos.
-exports.sincronizarTrialResponsavel = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
+exports.sincronizarTrialResponsavel = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [MP_ACCESS_TOKEN], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 60 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
     if (ehAnonimo(request)) throw new HttpsError('permission-denied', 'Acesso restrito ao responsável.')
@@ -3822,8 +4403,51 @@ exports.sincronizarTrialResponsavel = onCall({ enforceAppCheck: EXIGIR_APP_CHECK
       })
       if (escreveu) await batch.commit()
     }
+    // Quantidade de filhos mudou com cartão ativo/agendado: ajusta o
+    // valor da próxima cobrança no MP (sem cobrança proporcional agora).
+    // Pix já pago não muda no meio: o ajuste vale na renovação.
+    let avisoPreco = null
+    try {
+      const [respSnap, criancasSnap] = await Promise.all([
+        db.collection('responsaveis').doc(request.auth.uid).get(),
+        db.collection('criancas').where('parentId', '==', request.auth.uid).get(),
+      ])
+      const preapprovalId = respSnap.exists ? respSnap.data().mpPreapprovalAtualId : null
+      const ativos = criancasSnap.docs.filter(d => d.data().status !== 'inativo')
+      const qtd = Math.max(1, ativos.length)
+      const comCartao = ativos.find(d =>
+        ['ativa', 'agendada'].includes(d.data().assinaturaStatus))
+      const qtdContratada = Number(comCartao?.data().assinaturaCartaoQtdFilhos ||
+        comCartao?.data().planoQtdFilhos || 0)
+      if (preapprovalId && comCartao && qtdContratada && qtdContratada !== qtd) {
+        const periodo = comCartao.data().assinaturaCartaoPeriodo ||
+          comCartao.data().planoPeriodo || 'mensal'
+        const novoValor = precoFamilia(qtd, periodo)
+        const resp = await fetchMP(
+          `https://api.mercadopago.com/preapproval/${encodeURIComponent(preapprovalId)}`,
+          { method: 'PUT', headers: headersMP(), body: JSON.stringify({ auto_recurring: { transaction_amount: novoValor } }) })
+        if (!resp.ok) throw new Error(`MP ajuste valor ${resp.status}`)
+        const batch = db.batch()
+        ativos.forEach(d => batch.set(d.ref, {
+          assinaturaCartaoQtdFilhos: qtd,
+          planoQtdFilhos: qtd,
+          atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+        }, { merge: true }))
+        await batch.commit()
+        avisoPreco = `Valor da próxima cobrança no cartão ajustado para ${qtd} ${qtd === 1 ? 'filho' : 'filhos'}.`
+      }
+    } catch (err) {
+      console.error('[sincronizarTrial] ajuste de preço falhou:', err.message)
+      avisoPreco = 'Não consegui ajustar o valor da próxima cobrança agora; a conferência diária vai tentar de novo.'
+      const respSnap = await db.collection('responsaveis').doc(request.auth.uid).get().catch(() => null)
+      const preapprovalId = respSnap?.exists ? respSnap.data().mpPreapprovalAtualId : null
+      if (preapprovalId) {
+        await registrarPagamentoRevisao({ tipo: 'preapproval', id: preapprovalId, motivo: 'ajuste_valor_filhos_falhou', recurso: null })
+      }
+    }
     return {
       ok: true,
+      avisoPreco,
       trialInicio: inicio ? inicio.toISOString() : null,
       // Teste deste e-mail já acabou: a tela mostra a oferta de
       // assinar, sem prometer um teste novo.

@@ -14,9 +14,12 @@ import { pinValido } from "../utils/pinParental";
 import { ehDiaLetivoISO, ehFeriasEscolaresISO, fmtDataSP, serieEfetiva, anoLetivoAtual } from "../utils/datas";
 import { precoFamilia, precoTexto, rotuloFilhos, rotuloAdicionarFilhos, tabelaPrecosTexto, textoPorDia } from "../utils/precos";
 import { validarArquivoFoto, mensagemErroFoto, fotoParaDataUrl, LIMITE_DATA_URL_PREMIO } from "../utils/fotoUpload";
-import { textoChaveEntrada, textoPlano } from "../utils/textoAcesso";
+import { textoChaveEntrada, textoPlano, textoAssinaturaAgendada } from "../utils/textoAcesso";
 import { avisoRenovacaoPix } from "../utils/renovacaoPix";
 import { avisoCarenciaCartao } from "../utils/carenciaCartao";
+import { agregarHistoricoOrientacao, sugestoesOrientacao, montarTextoWhatsAppOrientacao, montarTextoWhatsAppUltimaOrientacao } from "../utils/orientacaoFamilia";
+import { validarEmailPagamento } from "../utils/emailPagamento";
+import { filhosAtivosDe, qtdFilhosAtivosDe, podeAdicionarFilho } from "../utils/familia";
 import { mensagemPaiParaPai } from "../utils/compartilhar";
 import { compartilharComCard } from "../utils/compartilharCard";
 import { contarMissoes, listaMissoes } from "../utils/contagemMissoes";
@@ -41,6 +44,7 @@ import {
   getProgresso,
   desativarConta,
   reativarConta,
+  reativarFilho,
   verificarTrial,
   planoAtivoCliente,
   sequenciaAtual,
@@ -806,7 +810,7 @@ function CardCategoriaEscolas({ categoria, serie, c, e }) {
 }
 
 // ── Modal Excluir Conta ──
-function ModalExcluirConta({ c, e, onConfirmar, onCancelar, carregando, erro }) {
+function ModalExcluirConta({ c, e, onConfirmar, onCancelar, carregando, erro, familiaTemCartao = false, familiaTemPix = false }) {
   const [emailMarketing, setEmailMarketing] = useState(true);
   const [confirmado, setConfirmado] = useState(false);
 
@@ -855,9 +859,11 @@ function ModalExcluirConta({ c, e, onConfirmar, onCancelar, carregando, erro }) 
               lineHeight: 1.6,
             }}
           >
-            Seu acesso e o do seu filho serão pausados. Todos os dados, missões
-            e progresso ficam salvos. Se quiser voltar, é só fazer login
-            novamente.
+            Seu acesso e o de todos os seus filhos serão pausados. Todos os
+            dados, missões e progresso ficam salvos. Se quiser voltar, é só
+            fazer login novamente.
+            {familiaTemCartao && " Ao confirmar, sua assinatura no cartão será cancelada no Mercado Pago e não haverá novas cobranças; voltar depois não restaura a assinatura cancelada."}
+            {!familiaTemCartao && familiaTemPix && " No Pix não há renovação automática, mas os dias já pagos continuam correndo durante a desativação."}
           </p>
         </div>
 
@@ -942,7 +948,7 @@ function ModalExcluirConta({ c, e, onConfirmar, onCancelar, carregando, erro }) 
                 lineHeight: 1.5,
               }}
             >
-              Entendo que meu acesso e o do meu filho serão pausados
+              Entendo que meu acesso e o dos meus filhos serão pausados{familiaTemCartao ? " e que a assinatura no cartão será cancelada" : ""}
             </span>
           </label>
         </div>
@@ -1834,19 +1840,17 @@ function RelatorioTab({ c, e, filho, getMissoesConcluidas, getProgresso, missoes
 // ═══════════════════════════════════════════════
 // ORIENTACAO FAMILIAR
 // ═══════════════════════════════════════════════
-const SUGESTOES_ORIENTACAO = [
-  "Como criar uma rotina de estudos em casa?",
-  "Meu filho não quer fazer dever de casa. O que faço?",
-  "Como lidar com notas baixas sem criar conflito?",
-  "Como saber se meu filho tem dificuldade de aprendizagem?",
-  "Como equilibrar tempo de tela e estudos?",
-  "Como conversar com meu filho sobre a escola sem que meu filho se feche?",
-];
+// Sugestões dinâmicas em utils/orientacaoFamilia (matéria a reforçar).
 
 function OrientacaoTab({ c, e, filho, getMissoesConcluidas, totalConcluidas }) {
   const [mensagens, setMensagens] = useState([]);
   const [input, setInput] = useState("");
   const [carregando, setCarregando] = useState(false);
+  const [erroEnvio, setErroEnvio] = useState("");
+  const [perguntaPendente, setPerguntaPendente] = useState("");
+  const [erroHistorico, setErroHistorico] = useState(false);
+  const [avisoContexto, setAvisoContexto] = useState(false);
+  const [erroCompartilhar, setErroCompartilhar] = useState("");
   const fimRef = useRef(null);
   const respostaRef = useRef(null);
 
@@ -1862,37 +1866,61 @@ function OrientacaoTab({ c, e, filho, getMissoesConcluidas, totalConcluidas }) {
   };
 
   const [historico, setHistorico] = useState(null);
+  // Trocar de filho reinicia conversa, contexto e erros: orientação de
+  // uma criança nunca continua com dados de outra.
   useEffect(() => {
-    if (!filho?.id || !getMissoesConcluidas) return;
+    setMensagens([]);
+    setInput("");
+    setErroEnvio("");
+    setPerguntaPendente("");
+    setHistorico(null);
+    setErroHistorico(false);
+    setAvisoContexto(false);
+    setErroCompartilhar("");
+    // Saldo/limite são do responsável, não da criança: trocar de filho
+    // não devolve orientações nem apaga o motivo do limite.
+  }, [filho?.id]);
+  useEffect(() => {
+    if (!filho?.id || !getMissoesConcluidas) return undefined;
+    let vivo = true;
     getMissoesConcluidas(filho.id)
       .then((lista) => {
-        const sessoes = lista || [];
-        if (!sessoes.length) { setHistorico({ total: totalConcluidas || 0 }); return; }
-        const porDisc = {};
-        sessoes.forEach((s) => {
-          if (!porDisc[s.disciplina]) porDisc[s.disciplina] = [];
-          porDisc[s.disciplina].push(s.percentual || 0);
-        });
-        const medias = Object.entries(porDisc).map(([disc, vals]) => ({
-          disc, media: Math.round(vals.reduce((a, b) => a + b, 0) / vals.length), qtd: vals.length,
-        })).sort((a, b) => a.media - b.media);
-        setHistorico({
-          // Total da fonte única (missões geradas e feitas), igual à
-          // Visão — sessão de quiz é nota, não contagem de missão.
-          total: typeof totalConcluidas === "number" ? totalConcluidas : sessoes.length,
-          mediaGeral: Math.round(sessoes.reduce((a, s) => a + (s.percentual || 0), 0) / sessoes.length),
-          reforcar: medias[0], forte: medias[medias.length - 1],
-        });
+        if (!vivo) return;
+        setHistorico(agregarHistoricoOrientacao(lista || [], totalConcluidas));
+        setErroHistorico(false);
       })
-      .catch(() => setHistorico(null));
+      .catch(() => { if (vivo) { setHistorico(null); setErroHistorico(true); } });
+    return () => { vivo = false; };
   }, [filho?.id, getMissoesConcluidas, totalConcluidas]);
 
-  const [restantes, setRestantes] = useState(10);
+  const [restantes, setRestantes] = useState(null);
+  const [erroSaldo, setErroSaldo] = useState(false);
   const [limiteEsgotado, setLimiteEsgotado] = useState(false);
+  const [motivoLimite, setMotivoLimite] = useState("");
+  useEffect(() => {
+    let vivo = true;
+    httpsCallable(functions, "saldoOrientacaoFamiliar")({})
+      .then((res) => {
+        if (!vivo) return;
+        const saldo = Number(res.data?.restantes);
+        if (!Number.isFinite(saldo)) { setErroSaldo(true); return; }
+        setRestantes(Math.max(0, saldo));
+        setErroSaldo(false);
+        if (saldo <= 0) {
+          setLimiteEsgotado(true);
+          setMotivoLimite("Você usou as 10 orientações de hoje. Volte amanhã com novas dúvidas.");
+        }
+      })
+      .catch(() => { if (vivo) setErroSaldo(true); });
+    return () => { vivo = false; };
+  }, []);
 
   const enviar = async (texto) => {
-    const pergunta = texto || input.trim();
+    const pergunta = (texto || input).trim();
     if (!pergunta || carregando || limiteEsgotado) return;
+    setErroEnvio("");
+    setErroCompartilhar("");
+    setPerguntaPendente(pergunta);
     setInput("");
     const novas = [...mensagens, { role: "user", content: pergunta }];
     setMensagens(novas);
@@ -1900,42 +1928,36 @@ function OrientacaoTab({ c, e, filho, getMissoesConcluidas, totalConcluidas }) {
     rolarParaBaixo();
     try {
       const fn = httpsCallable(functions, "orientacaoFamiliar");
-      // Dados reais agregados da criança (os mesmos do card de
-      // histórico): a orientação se apoia neles, sem inventar número.
-      const contexto = historico && historico.total > 0
-        ? { total: historico.total, mediaGeral: historico.mediaGeral, forte: historico.forte, reforcar: historico.reforcar }
-        : undefined;
-      const res = await fn({ messages: novas, contexto });
-      setMensagens([
-        ...novas,
-        { role: "assistant", content: res.data.resposta },
-      ]);
-      setRestantes(res.data.restantes);
-      if (res.data.restantes <= 0) setLimiteEsgotado(true);
+      // Só o código da criança: agregados reais são calculados no
+      // servidor, sem confiar em números vindos do cliente.
+      const res = await fn({ messages: novas, codigoAcesso: filho.id });
+      if (!res.data?.resposta) throw new Error("resposta vazia");
+      setMensagens([...novas, { role: "assistant", content: res.data.resposta }]);
+      setPerguntaPendente("");
+      setAvisoContexto(res.data.contextoIndisponivel === true);
+      if (Number.isFinite(Number(res.data.restantes))) {
+        setRestantes(Number(res.data.restantes));
+        if (Number(res.data.restantes) <= 0) {
+          setLimiteEsgotado(true);
+          setMotivoLimite("Você usou as 10 orientações de hoje. Volte amanhã com novas dúvidas.");
+        }
+      }
     } catch (err) {
-      const code = err?.code || "";
-      if (
-        code.includes("resource-exhausted") ||
-        err?.message?.includes("LIMITE_DIARIO")
-      ) {
+      // Erro não vira resposta nem entra no histórico: a pergunta fica
+      // preservada para tentar de novo sem redigitar.
+      setMensagens(mensagens);
+      setInput(pergunta);
+      const msg = String(err?.message || "");
+      if (msg.includes("LIMITE_GLOBAL_ORIENTACAO")) {
+        setMotivoLimite("O limite geral de orientações do EduPlay foi atingido hoje. Suas orientações restantes não foram gastas; tente amanhã.");
+        setErroEnvio("Limite geral do serviço atingido hoje. Sua pergunta ficou guardada aqui e não gastou seu limite.");
+      } else if (msg.includes("LIMITE_DIARIO_ORIENTACAO") || err?.code?.includes("resource-exhausted")) {
+        setRestantes(0);
         setLimiteEsgotado(true);
-        setMensagens([
-          ...novas,
-          {
-            role: "assistant",
-            content:
-              "Você atingiu o limite de 10 orientações por dia. Isso nos ajuda a manter o serviço sempre disponível para todas as famílias. Volte amanhã com novas dúvidas — estamos aqui para ajudar! 💙",
-          },
-        ]);
+        setMotivoLimite("Você usou as 10 orientações de hoje. Volte amanhã com novas dúvidas.");
+        setErroEnvio("Você atingiu o limite de 10 orientações por dia. Sua pergunta ficou guardada aqui.");
       } else {
-        setMensagens([
-          ...novas,
-          {
-            role: "assistant",
-            content:
-              "Erro de conexão. Verifique sua internet e tente novamente.",
-          },
-        ]);
+        setErroEnvio("Não consegui gerar a orientação agora. Sua pergunta ficou guardada e não gastou seu limite — toque em Tentar de novo.");
       }
     } finally {
       setCarregando(false);
@@ -1943,31 +1965,18 @@ function OrientacaoTab({ c, e, filho, getMissoesConcluidas, totalConcluidas }) {
     }
   };
 
-  const compartilharWhatsApp = () => {
-    if (mensagens.length < 2) return;
-    const partes = ["📚 *Orientação EduPlay*", "━━━━━━━━━━━━━━━━"];
-    mensagens.forEach((msg) => {
-      if (msg.role === "user") {
-        partes.push("");
-        partes.push("💬 *Você perguntou:*");
-        partes.push(msg.content);
-      } else {
-        partes.push("");
-        partes.push("💡 *Orientação:*");
-        partes.push(
-          msg.content.slice(0, 800) + (msg.content.length > 800 ? "..." : ""),
-        );
-        partes.push("━━━━━━━━━━━━━━━━");
-      }
-    });
-    partes.push("");
-    partes.push("⚠️ Estas orientações não substituem avaliação profissional.");
-    partes.push(
-      "🪴 Salve ou compartilhe essa conversa — ela não fica guardada no app.",
-    );
-    partes.push("🔗 eduplay.olloapp.com.br");
-    const txt = partes.join("\n");
-    window.open("https://wa.me/?text=" + encodeURIComponent(txt), "_blank");
+  const compartilharWhatsApp = (soUltima = false) => {
+    const resultado = soUltima
+      ? montarTextoWhatsAppUltimaOrientacao(mensagens)
+      : montarTextoWhatsAppOrientacao(mensagens);
+    if (!resultado.completo) {
+      setErroCompartilhar(resultado.motivo === "longo"
+        ? "A conversa ficou longa demais para o link do WhatsApp e não será cortada sem você saber. Use o botão para compartilhar só a última orientação."
+        : "Ainda não há uma orientação completa para compartilhar.");
+      return;
+    }
+    setErroCompartilhar("");
+    window.open("https://wa.me/?text=" + encodeURIComponent(resultado.texto), "_blank");
   };
 
   const temResposta =
@@ -1989,13 +1998,35 @@ function OrientacaoTab({ c, e, filho, getMissoesConcluidas, totalConcluidas }) {
             📚 Histórico de {filho?.nome?.split(" ")[0] || "seu filho"}
           </p>
           <p style={{ margin: 0, fontSize: "0.8rem", color: c.textoSub, lineHeight: 1.6 }}>
-            {historico.total} missões concluídas, média geral de {historico.mediaGeral}%.
-            {historico.forte && <> Ponto forte: <strong>{historico.forte.disc}</strong> ({historico.forte.media}%).</>}
-            {historico.reforcar && historico.reforcar.disc !== historico.forte?.disc && (
-              <> Para reforçar em casa: <strong>{historico.reforcar.disc}</strong> ({historico.reforcar.media}%) — peça uma dica abaixo sobre essa matéria.</>
+            {historico.total} missões concluídas
+            {historico.sessoes > 0 && historico.mediaGeral !== null
+              ? `, média de ${historico.mediaGeral}% em ${historico.sessoes} sessões avaliadas.`
+              : ", ainda sem sessões avaliadas para média."}
+            {historico.forte && <> Ponto forte: <strong>{historico.forte.disc}</strong> ({historico.forte.media}% em {historico.forte.qtd} sessões).</>}
+            {historico.reforcar && (
+              <> Para reforçar em casa: <strong>{historico.reforcar.disc}</strong> ({historico.reforcar.media}% em {historico.reforcar.qtd} sessões) — peça uma dica abaixo sobre essa matéria.</>
             )}
           </p>
         </div>
+      )}
+
+      {erroHistorico && (
+        <p role="alert" style={{ margin: 0, fontSize: "0.82rem", fontWeight: 700, color: "#DC2626", background: "#FEF2F2", border: "1px solid #FCA5A5", borderRadius: 10, padding: "10px 12px", lineHeight: 1.5 }}>
+          ⚠️ Não consegui carregar o histórico de {filho?.nome?.split(" ")[0] || "seu filho"} agora. A orientação continua, mas sem usar esses números até recarregar a página.
+        </p>
+      )}
+      {avisoContexto && (
+        <p role="status" style={{ margin: 0, fontSize: "0.82rem", fontWeight: 700, color: c.texto, background: c.card, border: `1.5px solid ${c.borda}`, borderRadius: 10, padding: "10px 12px", lineHeight: 1.5 }}>
+          A última resposta foi gerada sem o histórico de missões, porque ele não pôde ser lido naquele momento.
+        </p>
+      )}
+      <p style={{ margin: 0, fontSize: "0.78rem", color: c.textoSub, lineHeight: 1.55 }}>
+        Sua pergunta e um resumo agregado das missões são enviados ao provedor de IA para gerar a resposta. Não envie dados sensíveis, documentos ou informações de saúde detalhadas. {restantes === null
+          ? (erroSaldo ? "Não consegui confirmar quantas orientações restam hoje." : "Conferindo quantas orientações restam hoje…")
+          : <>Restam <strong>{restantes} de 10</strong> orientações hoje.</>}
+      </p>
+      {motivoLimite && (
+        <p role="status" style={{ margin: 0, fontSize: "0.82rem", fontWeight: 700, color: c.texto, background: c.card, border: `1.5px solid ${c.borda}`, borderRadius: 10, padding: "10px 12px", lineHeight: 1.5 }}>{motivoLimite}</p>
       )}
 
       <div
@@ -2101,7 +2132,7 @@ function OrientacaoTab({ c, e, filho, getMissoesConcluidas, totalConcluidas }) {
             Sugestões de perguntas
           </p>
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            {SUGESTOES_ORIENTACAO.map((s, i) => (
+            {sugestoesOrientacao(historico).map((s, i) => (
               <button
                 key={i}
                 onClick={() => enviar(s)}
@@ -2650,6 +2681,17 @@ function OrientacaoTab({ c, e, filho, getMissoesConcluidas, totalConcluidas }) {
         </div>
       )}
 
+      {erroEnvio && (
+        <div role="alert" style={{ background: "#FEF2F2", border: "1px solid #FCA5A5", borderRadius: 12, padding: "12px 14px" }}>
+          <p style={{ margin: "0 0 10px", fontSize: "0.84rem", fontWeight: 700, color: "#DC2626", lineHeight: 1.55 }}>⚠️ {erroEnvio}</p>
+          {!limiteEsgotado && (
+            <button onClick={() => enviar(perguntaPendente || input)} disabled={carregando || !(perguntaPendente || input.trim())} style={{ width: "100%", padding: "11px", borderRadius: 10, border: "none", background: "#DC2626", color: "#fff", fontWeight: 900, cursor: "pointer", fontFamily: "'Nunito', sans-serif" }}>
+              Tentar de novo
+            </button>
+          )}
+        </div>
+      )}
+
       <div
         style={{
           background: c.card,
@@ -2708,7 +2750,7 @@ function OrientacaoTab({ c, e, filho, getMissoesConcluidas, totalConcluidas }) {
 
       {temResposta && (
         <button
-          onClick={compartilharWhatsApp}
+          onClick={() => compartilharWhatsApp(false)}
           style={{
             width: "100%",
             padding: "13px",
@@ -2728,6 +2770,15 @@ function OrientacaoTab({ c, e, filho, getMissoesConcluidas, totalConcluidas }) {
         >
           📲 Compartilhar orientação no WhatsApp
         </button>
+      )}
+
+      {erroCompartilhar && (
+        <div role="alert" style={{ background: "#FEF2F2", border: "1px solid #FCA5A5", borderRadius: 12, padding: "12px 14px" }}>
+          <p style={{ margin: "0 0 10px", fontSize: "0.84rem", fontWeight: 700, color: "#DC2626", lineHeight: 1.55 }}>⚠️ {erroCompartilhar}</p>
+          <button onClick={() => compartilharWhatsApp(true)} style={{ width: "100%", padding: "11px", borderRadius: 10, border: "none", background: "#0E7A5F", color: "#fff", fontWeight: 900, cursor: "pointer", fontFamily: "'Nunito', sans-serif" }}>
+            Compartilhar só a última orientação
+          </button>
+        </div>
       )}
 
       <p
@@ -2767,6 +2818,10 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
   const pixVigenteAte = planoAtualCheckout.tipo === "pix"
     ? planoAtualCheckout.expiraEm : null;
   const [emailManual, setEmailManual] = useState("");
+  const [emailCartao, setEmailCartao] = useState(userPai?.email || "");
+  useEffect(() => {
+    if (userPai?.email && !emailCartao) setEmailCartao(userPai.email);
+  }, [userPai?.email]);
   const pagandoRef = useRef(false);
   const [agoraPix, setAgoraPix] = useState(Date.now());
   const [retornoCartao] = useState(() =>
@@ -2782,12 +2837,18 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
   const pixRestanteSeg = pixExpiraMs ? Math.max(0, Math.ceil((pixExpiraMs - agoraPix) / 1000)) : null;
   const pixVencido = pixRestanteSeg !== null && pixRestanteSeg <= 0;
 
-  const emailFinal = userPai?.email || emailManual.trim();
+  const emailPix = userPai?.email || emailManual.trim();
+  const emailCartaoValidado = validarEmailPagamento(emailCartao);
+  const emailFinal = metodo === "cartao" ? emailCartaoValidado.email : emailPix;
 
   const pagar = async () => {
     if (!filho?.id || pagandoRef.current) return;
     setErro("");
-    if (!emailFinal || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailFinal)) {
+    if (metodo === "cartao" && !emailCartaoValidado.ok) {
+      setErro("Informe um e-mail válido da sua conta Mercado Pago para continuar.");
+      return;
+    }
+    if (metodo === "pix" && !validarEmailPagamento(emailFinal).ok) {
       setErro("Informe um e-mail válido para continuar — o recibo e a confirmação do pagamento são enviados para ele.");
       return;
     }
@@ -2835,8 +2896,8 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
         setErro("Muitas tentativas seguidas. Aguarde um pouco antes de tentar de novo, ou fale com o suporte.");
       } else if (err?.code === "failed-precondition" && err?.message) {
         setErro(err.message);
-      } else if (err?.code === "invalid-argument") {
-        setErro("Não foi possível identificar o perfil do seu filho. Recarregue a página e tente de novo.");
+      } else if (err?.code === "invalid-argument" && err?.message) {
+        setErro(err.message);
       } else {
         setErro("Não foi possível processar o pagamento agora. Tente novamente em instantes ou fale com contato@olloapp.com.br.");
       }
@@ -3117,8 +3178,38 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
         </div>
       )}
 
-      {/* E-mail — só pede se a conta nao tiver um (ex.: login anonimo) */}
-      {!userPai?.email && !pixData && (
+      {metodo === "cartao" && !pixData && (
+        <div style={{ marginBottom: 10 }}>
+          <label htmlFor="email-mercado-pago" style={{ display: "block", fontSize: "0.8rem", fontWeight: 800, color: c.texto, marginBottom: 6 }}>
+            E-mail da sua conta Mercado Pago
+          </label>
+          <input
+            id="email-mercado-pago"
+            type="email"
+            inputMode="email"
+            autoComplete="email"
+            aria-invalid={!emailCartaoValidado.ok}
+            placeholder="seu-email@exemplo.com"
+            value={emailCartao}
+            onChange={(ev) => {
+              setEmailCartao(ev.target.value);
+              setLinkCheckout("");
+              setPrimeiraCobrancaEm("");
+              setErro("");
+            }}
+            style={{
+              width: "100%", padding: "10px 12px", borderRadius: 10,
+              border: `1.5px solid ${erro && !emailCartaoValidado.ok ? "#DC2626" : c.borda}`,
+              fontSize: "0.85rem", fontFamily: "'Nunito', sans-serif",
+              boxSizing: "border-box", background: c.card, color: c.texto,
+            }}
+          />
+          <p style={{ fontSize: "0.75rem", color: c.textoSub, margin: "6px 0 0", lineHeight: 1.5 }}>
+            Use o mesmo e-mail da conta do Mercado Pago onde o cartão será cadastrado — pode ser diferente do seu login no EduPlay.
+          </p>
+        </div>
+      )}
+      {metodo === "pix" && !userPai?.email && !pixData && (
         <input
           type="email"
           inputMode="email"
@@ -3126,16 +3217,11 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
           value={emailManual}
           onChange={(ev) => setEmailManual(ev.target.value)}
           style={{
-            width: "100%",
-            padding: "10px 12px",
-            borderRadius: 10,
+            width: "100%", padding: "10px 12px", borderRadius: 10,
             border: `1.5px solid ${erro && !emailFinal ? "#DC2626" : c.borda}`,
-            marginBottom: 10,
-            fontSize: "0.85rem",
-            fontFamily: "'Nunito', sans-serif",
-            boxSizing: "border-box",
-            background: c.card,
-            color: c.texto,
+            marginBottom: 10, fontSize: "0.85rem",
+            fontFamily: "'Nunito', sans-serif", boxSizing: "border-box",
+            background: c.card, color: c.texto,
           }}
         />
       )}
@@ -3170,7 +3256,7 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
 
       {primeiraCobrancaEm && (
         <p style={{ fontSize: "0.8rem", color: "#085041", background: verdeBg, border: "1px solid #5DCAA5", borderRadius: 10, padding: "10px 12px", margin: "0 0 10px", lineHeight: 1.55, fontWeight: 700 }}>
-          Checkout do cartão criado. A primeira cobrança está agendada para {new Date(primeiraCobrancaEm).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}, quando o Pix acabar.
+          Checkout do cartão criado. A primeira cobrança está agendada para {new Date(primeiraCobrancaEm).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}, quando terminar o período atual (teste grátis, Pix ou período já pago).
         </p>
       )}
 
@@ -3244,10 +3330,16 @@ async function sincronizarTrialComAparelho() {
 
 export default function PaisPage({ userPai, timer }) {
   const navigate = useNavigate();
+  const [avisoPagamento, setAvisoPagamento] = useState("");
+  const [avisoPreco, setAvisoPreco] = useState("");
+  const [reativandoFilhoId, setReativandoFilhoId] = useState("");
+  const [erroReativarFilho, setErroReativarFilho] = useState("");
   // Ao abrir o painel: trial do responsável sincronizado/espelhado e PIN
   // antigo migrado para fora do documento da criança (silencioso).
   useEffect(() => {
-    sincronizarTrialComAparelho().catch(() => {});
+    sincronizarTrialComAparelho()
+      .then((dados) => { if (dados?.avisoPreco) setAvisoPreco(dados.avisoPreco); })
+      .catch(() => {});
     httpsCallable(functions, "migrarPinParental")({}).catch(() => {});
   }, []);
   const { tema, alternarTema } = useTema();
@@ -3491,8 +3583,8 @@ export default function PaisPage({ userPai, timer }) {
 
         // ── Reativação automática se conta estava inativa ──
         if (resp.status === "inativo") {
-          const criancaInativa = await getCriancaPorPai(userPai.uid);
-          await reativarConta(userPai.uid, criancaInativa?.id || null);
+          const todas = await getCriancasPorPai(userPai.uid);
+          await reativarConta(userPai.uid, todas.map((f) => f.id));
           resp = await getResponsavel(userPai.uid);
         }
 
@@ -3502,8 +3594,10 @@ export default function PaisPage({ userPai, timer }) {
           return;
         }
         setFilhos(todasCriancas);
+        setAvisoPagamento(resp.alertaPagamento ||
+          todasCriancas.find((f) => f.alertaPagamento)?.alertaPagamento || "");
         const selecionadoId = localStorage.getItem("eduplay_filho_selecionado");
-        const crianca = todasCriancas.find((f) => f.id === selecionadoId) || todasCriancas[0];
+        const crianca = todasCriancas.find((f) => f.id === selecionadoId && f.status !== "inativo") || filhosAtivosDe(todasCriancas)[0] || todasCriancas[0];
         setFilho(crianca);
         setBloqueioAtivo(crianca.bloqueioTempoAtivo === true);
         const planoFilho = planoAtivoCliente(crianca);
@@ -3783,7 +3877,7 @@ export default function PaisPage({ userPai, timer }) {
       setErroFilho("Digite o nome de cada filho.");
       return;
     }
-    if (filhos.length + lista.length > 3) {
+    if (qtdFilhosAtivosDe(filhos) + lista.length > 3) {
       setErroFilho("O plano família cobre até 3 filhos neste cadastro.");
       return;
     }
@@ -3808,7 +3902,8 @@ export default function PaisPage({ userPai, timer }) {
       // existente nas crianças novas, para não ganharem 5 dias novos.
       // Aguarda a sincronização para a criança já nascer com o relógio
       // certo — inclusive quem já usou o teste com este e-mail.
-      await sincronizarTrialComAparelho().catch(() => {});
+      const sincronizacao = await sincronizarTrialComAparelho().catch(() => null);
+      if (sincronizacao?.avisoPreco) setAvisoPreco(sincronizacao.avisoPreco);
       setFilhos((prev) => [...prev, ...novos]);
       setFilho(novos[0]);
       setCodigosGerados(novos);
@@ -3863,7 +3958,7 @@ export default function PaisPage({ userPai, timer }) {
     setDesativando(true);
     setErroDesativar("");
     try {
-      await desativarConta(userPai.uid, filho?.id || null, emailMarketing);
+      await httpsCallable(functions, "desativarContaResponsavel")({ emailMarketing });
       await logout();
       navigate("/");
     } catch (err) {
@@ -3871,7 +3966,7 @@ export default function PaisPage({ userPai, timer }) {
       // que desativou (ou que o botão não fez nada).
       console.error("Erro ao desativar conta:", err);
       setDesativando(false);
-      setErroDesativar("Não consegui desativar sua conta agora — ela continua ativa. Confira a conexão e toque em Confirmar desativação de novo, ou fale com contato@olloapp.com.br.");
+      setErroDesativar(err?.message || "Não consegui desativar sua conta agora — ela continua ativa. Confira a conexão e toque em Confirmar desativação de novo, ou fale com contato@olloapp.com.br.");
     }
   };
 
@@ -4532,7 +4627,7 @@ export default function PaisPage({ userPai, timer }) {
                 margin: "0 0 6px",
               }}
             >
-              {filhos.length ? "Adicionar filho" : "Cadastre seus filhos"}
+              {qtdFilhosAtivosDe(filhos) ? "Adicionar filho" : "Cadastre seus filhos"}
             </h1>
             <p style={{ fontSize: "0.85rem", color: c.textoSub, margin: 0, lineHeight: 1.5 }}>
               Cada filho recebe um link exclusivo. Plano família:{" "}
@@ -4550,10 +4645,10 @@ export default function PaisPage({ userPai, timer }) {
             <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
               <div>
                 <label style={{ fontSize: "0.8rem", fontWeight: 800, color: c.textoSub, textTransform: "uppercase", letterSpacing: 1, display: "block", marginBottom: 8 }}>
-                  {filhos.length ? "Quantos filhos adicionar?" : "Quantos filhos vão usar?"}
+                  {qtdFilhosAtivosDe(filhos) ? "Quantos filhos adicionar?" : "Quantos filhos vão usar?"}
                 </label>
                 <div style={{ display: "flex", gap: 8 }}>
-                  {Array.from({ length: Math.max(1, 3 - filhos.length) }, (_, i) => i + 1).map((n) => (
+                  {Array.from({ length: Math.max(1, 3 - qtdFilhosAtivosDe(filhos)) }, (_, i) => i + 1).map((n) => (
                     <button
                       key={n}
                       onClick={() => setFilhosCadastro((prev) =>
@@ -4567,7 +4662,7 @@ export default function PaisPage({ userPai, timer }) {
                         fontFamily: "'Nunito', sans-serif", lineHeight: 1.35,
                       }}
                     >
-                      {rotuloAdicionarFilhos(filhos.length, n)}
+                      {rotuloAdicionarFilhos(qtdFilhosAtivosDe(filhos), n)}
                     </button>
                   ))}
                 </div>
@@ -4681,7 +4776,7 @@ export default function PaisPage({ userPai, timer }) {
               {gerados.length > 1 ? "Seus filhos estão prontos!" : `${gerados[0]?.nome?.split(" ")[0] || "Agente"} está pronto!`}
             </h1>
             <p style={{ fontSize: "0.85rem", color: c.textoSub, margin: 0, lineHeight: 1.5 }}>
-              Envie o link de cada filho para o aparelho dele. Plano família: R$ {precoFamilia(filhos.length || gerados.length)}/mês para {rotuloFilhos(filhos.length || gerados.length)}.
+              Envie o link de cada filho para o aparelho dele. Plano família: R$ {precoFamilia(qtdFilhosAtivosDe(filhos) || gerados.length)}/mês para {rotuloFilhos(qtdFilhosAtivosDe(filhos) || gerados.length)}.
             </p>
           </div>
           {gerados.map((f) => {
@@ -4751,6 +4846,8 @@ export default function PaisPage({ userPai, timer }) {
           onCancelar={() => { setMostrarModalExcluir(false); setErroDesativar(""); }}
           carregando={desativando}
           erro={erroDesativar}
+          familiaTemCartao={familiaTemCartao}
+          familiaTemPix={filhos.some((f) => planoAtivoCliente(f).tipo === "pix")}
         />
       )}
 
@@ -4810,6 +4907,29 @@ export default function PaisPage({ userPai, timer }) {
           gap: 16,
         }}
       >
+        {(avisoPagamento || avisoPreco) && (
+          <div role="alert" style={{ background: c.card, border: `1.5px solid ${c.accent}`, borderRadius: 16, padding: "14px 16px", boxSizing: "border-box" }}>
+            <p style={{ margin: "0 0 6px", fontSize: "0.85rem", fontWeight: 900, color: c.texto }}>💳 Aviso sobre o pagamento</p>
+            {avisoPagamento && <p style={{ margin: "0 0 6px", fontSize: "0.82rem", color: c.textoSub, lineHeight: 1.55 }}>{avisoPagamento}</p>}
+            {avisoPreco && <p style={{ margin: "0 0 6px", fontSize: "0.82rem", color: c.textoSub, lineHeight: 1.55 }}>{avisoPreco}</p>}
+            <button
+              onClick={async () => {
+                setAvisoPagamento("");
+                setAvisoPreco("");
+                try {
+                  await salvarResponsavel(userPai.uid, { alertaPagamento: null });
+                  await Promise.all(filhos.filter((f) => f.alertaPagamento)
+                    .map((f) => atualizarCrianca(f.id, { alertaPagamento: null })));
+                  setFilhos((prev) => prev.map((f) => ({ ...f, alertaPagamento: null })));
+                } catch (_) { /* aviso some nesta tela; servidor tenta de novo ao recarregar */ }
+              }}
+              style={{ padding: "8px 14px", borderRadius: 10, border: `1.5px solid ${c.borda}`, background: "transparent", color: c.texto, fontWeight: 800, fontSize: "0.8rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif" }}
+            >
+              Entendi
+            </button>
+          </div>
+        )}
+
         {/* Plano família: escolher qual filho acompanhar + adicionar */}
         <div style={{ background: c.card, border: `1.5px solid ${c.borda}`, borderRadius: 16, padding: "14px 16px", boxSizing: "border-box" }}>
           <p style={{ margin: "0 0 10px", fontSize: "0.75rem", fontWeight: 800, color: c.textoSub, textTransform: "uppercase", letterSpacing: 1 }}>
@@ -4820,7 +4940,7 @@ export default function PaisPage({ userPai, timer }) {
               <button
                 key={f.id}
                 onClick={() => {
-                  if (f.id === filho?.id) return;
+                  if (f.id === filho?.id || f.status === "inativo") return;
                   localStorage.setItem("eduplay_filho_selecionado", f.id);
                   window.location.reload();
                 }}
@@ -4836,10 +4956,11 @@ export default function PaisPage({ userPai, timer }) {
                 {f.nome?.split(" ")[0] || "Filho"}
                 <span style={{ display: "block", fontSize: "0.7rem", fontWeight: 700 }}>
                   {SERIES.find((x) => x.id === f.serie)?.label || f.serie || ""}
+                  {f.status === "inativo" ? " · inativo" : ""}
                 </span>
               </button>
             ))}
-            {filhos.length < 3 && (
+            {podeAdicionarFilho(filhos) && (
               <button
                 onClick={() => { setFilhosCadastro([{ nome: "", serie: "6ano" }]); setEtapa("cadastro"); }}
                 style={{
@@ -4851,11 +4972,49 @@ export default function PaisPage({ userPai, timer }) {
               >
                 + Adicionar filho
                 <span style={{ display: "block", fontSize: "0.7rem", fontWeight: 700 }}>
-                  família vai para R$ {precoFamilia(filhos.length + 1)}/mês
+                  família vai para R$ {precoFamilia(qtdFilhosAtivos + 1)}/mês
                 </span>
               </button>
             )}
           </div>
+          {filhos.some((f) => f.status === "inativo") && (
+            <div style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 8 }}>
+              {filhos.filter((f) => f.status === "inativo").map((f) => (
+                <div key={f.id} style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                  <span style={{ fontSize: "0.8rem", color: c.textoSub, lineHeight: 1.5 }}>
+                    {f.nome?.split(" ")[0] || "Filho"} está inativo e não entra no preço nem no acesso.
+                  </span>
+                  <button
+                    disabled={reativandoFilhoId === f.id || !podeAdicionarFilho(filhos)}
+                    onClick={async () => {
+                      setErroReativarFilho("");
+                      setReativandoFilhoId(f.id);
+                      try {
+                        await reativarFilho(f.id);
+                        const sincronizacao = await sincronizarTrialComAparelho().catch(() => null);
+                        if (sincronizacao?.avisoPreco) setAvisoPreco(sincronizacao.avisoPreco);
+                        localStorage.setItem("eduplay_filho_selecionado", f.id);
+                        window.location.reload();
+                      } catch (_) {
+                        setErroReativarFilho("Não consegui reativar agora. Confira a conexão e tente de novo.");
+                        setReativandoFilhoId("");
+                      }
+                    }}
+                    style={{ padding: "8px 12px", borderRadius: 10, border: `1.5px solid ${c.accent}`, background: "transparent", color: c.accent, fontWeight: 800, fontSize: "0.8rem", cursor: podeAdicionarFilho(filhos) ? "pointer" : "not-allowed", fontFamily: "'Nunito', sans-serif" }}
+                  >
+                    {reativandoFilhoId === f.id ? "Reativando…" : `Reativar ${f.nome?.split(" ")[0] || "filho"}`}
+                  </button>
+                  {!podeAdicionarFilho(filhos) && (
+                    <span style={{ fontSize: "0.75rem", color: c.textoSub }}>O plano cobre até 3 filhos ativos.</span>
+                  )}
+                </div>
+              ))}
+              {erroReativarFilho && <p role="alert" style={{ margin: 0, fontSize: "0.8rem", fontWeight: 700, color: "#DC2626" }}>{erroReativarFilho}</p>}
+            </div>
+          )}
+          <p style={{ margin: "10px 0 0", fontSize: "0.75rem", color: c.textoSub, lineHeight: 1.55 }}>
+            Filho adicionado ou reativado entra no plano atual sem cobrança proporcional agora. No cartão, o valor ajusta na próxima cobrança; no Pix, na renovação. Filho inativo não entra no preço.
+          </p>
         </div>
 
         {/* Banner trial dia 4 — 1 dia restante */}
@@ -4921,7 +5080,7 @@ export default function PaisPage({ userPai, timer }) {
         )}
 
         {/* Banner trial encerrado (diasRestantes 0 = acesso da criança já bloqueado) */}
-        {diasTrial === 0 && (
+        {diasTrial === 0 && !planoFilhoAtual.cartaoAgendado && (
           <div
             style={{
               background: "#FAEEDA",
@@ -7787,7 +7946,7 @@ export default function PaisPage({ userPai, timer }) {
           />
         )}
         {secao === "orientacao" && (
-          <OrientacaoTab c={c} e={e} filho={filho} getMissoesConcluidas={getMissoesConcluidas} totalConcluidas={totalConcluidas} />
+          <OrientacaoTab key={filho?.id || "sem-filho"} c={c} e={e} filho={filho} getMissoesConcluidas={getMissoesConcluidas} totalConcluidas={totalConcluidas} />
         )}
 
         {/* Já assinante: mostra o status em vez da oferta (evita assinar duas vezes).
@@ -7816,7 +7975,7 @@ export default function PaisPage({ userPai, timer }) {
                 ? `${filho?.nome?.split(" ")[0] || "Seu filho"} tem acesso completo ao EduPlay.`
                 : `O cartão já está agendado para ${planoFilhoAtual.primeiraCobrancaEm?.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }) || "a data combinada"}. Não é preciso assinar de novo.`}
               {planoFilhoAtual.cartaoAgendado
-                ? ` Seu Pix vale por mais ${planoFilhoAtual.diasRestantes} ${planoFilhoAtual.diasRestantes === 1 ? "dia" : "dias"} e o cartão já está agendado: a primeira cobrança será em ${planoFilhoAtual.primeiraCobrancaEm?.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}, quando o Pix acabar, sem cobrança duplicada.`
+                ? ` ${textoAssinaturaAgendada(planoFilhoAtual, diasTrial)}`
                 : planoFilhoAtual.tipo === "pix"
                   ? ` Seu acesso pago via Pix vale por mais ${planoFilhoAtual.diasRestantes} ${planoFilhoAtual.diasRestantes === 1 ? "dia" : "dias"} — renove antes de acabar. Se renovar agora, os dias restantes são somados.`
                   : " A renovação é automática no cartão."}
