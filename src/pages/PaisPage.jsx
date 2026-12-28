@@ -19,6 +19,7 @@ import { avisoRenovacaoPix } from "../utils/renovacaoPix";
 import { mensagemPaiParaPai } from "../utils/compartilhar";
 import { compartilharComCard } from "../utils/compartilharCard";
 import { contarMissoes, listaMissoes } from "../utils/contagemMissoes";
+import { metricasRelatorio, diasAtivosDerivados, totalDiasAtivos, sequenciaDeDias, evolucaoAprendizado } from "../utils/metricas";
 import { obterMarcaAparelho, marcarTesteUsadoNoAparelho } from "../utils/marcaAparelho";
 import { auth } from "../services/auth";
 import {
@@ -42,6 +43,7 @@ import {
   verificarTrial,
   planoAtivoCliente,
   sequenciaAtual,
+  totalDiasAtivosProgresso,
   bimestreAtualSP,
   bimestreEfetivo,
   dataConclusaoSP,
@@ -1008,6 +1010,136 @@ const DISC_INFO = {
 const escaparHtml = (v) =>
   String(v ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
 
+
+// Card de evolução: barras = missões concluídas; linha = média das
+// sessões avaliadas. Período sem sessão não vira 0%: fica sem ponto.
+function EvolucaoCard({ c, e, filho, missoesTodas, sessoes, sequencia }) {
+  const [aberto, setAberto] = useState(false);
+  const [visao, setVisao] = useState("semana");
+  const [disciplina, setDisciplina] = useState("todas");
+  const nome = filho?.nome?.split(" ")[0] || "seu filho";
+  const dados = evolucaoAprendizado({
+    missoes: missoesTodas, sessoes, visao, disciplina,
+  });
+  const maxMissoes = Math.max(1, ...dados.pontos.map((p) => p.missoes));
+  const largura = 320, altura = 150, margem = 24;
+  const xDe = (i) => margem + (i * (largura - margem * 2)) / Math.max(1, dados.pontos.length - 1);
+  const yMedia = (media) => 12 + (100 - media) * 1.05;
+  const segmentos = [];
+  let segmento = [];
+  dados.pontos.forEach((p, i) => {
+    if (p.media === null) {
+      if (segmento.length > 1) segmentos.push(segmento);
+      segmento = [];
+    } else segmento.push(`${xDe(i)},${yMedia(p.media)}`);
+  });
+  if (segmento.length > 1) segmentos.push(segmento);
+  const comp = dados.comparacao;
+  const rotuloVisao = visao === "semana" ? "semana" : visao === "mes" ? "mês" : "bimestre";
+  const textoEvolucao = !comp || comp.diferencaMedia === null
+    ? "Ainda não há sessões avaliadas nos dois períodos para comparar a média."
+    : comp.amostraPequena
+      ? `Ainda é cedo para concluir tendência: foram ${comp.missoesAtual} missões neste ${rotuloVisao} e ${comp.missoesAnterior} no anterior (o mínimo para comparar é 5 em cada um).`
+      : comp.diferencaMedia > 0
+        ? `A média das sessões subiu ${comp.diferencaMedia} pontos em relação ao ${rotuloVisao} anterior (${comp.missoesAtual} missões agora, ${comp.missoesAnterior} antes).`
+        : comp.diferencaMedia < 0
+          ? `A média das sessões ficou ${Math.abs(comp.diferencaMedia)} pontos abaixo do ${rotuloVisao} anterior (${comp.missoesAtual} missões agora, ${comp.missoesAnterior} antes). Vale olhar junto o que foi mais difícil, sem cobrança.`
+          : `A média das sessões ficou igual à do ${rotuloVisao} anterior (${comp.missoesAtual} missões agora, ${comp.missoesAnterior} antes).`;
+  const mediaGeral = dados.totalSessoes
+    ? Math.floor(dados.pontos.reduce((a, p) => a + (p.media === null ? 0 : p.media * p.sessoes), 0) / dados.totalSessoes)
+    : null;
+  return (
+    <div style={{ background: c.card, border: `1.5px solid ${c.borda}`, borderRadius: 16, padding: "16px 14px" }}>
+      <button type="button" aria-expanded={aberto} onClick={() => setAberto(!aberto)}
+        style={{ width: "100%", minHeight: 48, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, background: "transparent", border: "none", color: c.texto, cursor: "pointer", fontFamily: "'Nunito', sans-serif", textAlign: "left", padding: 0 }}>
+        <span style={{ fontWeight: 900, fontSize: "1rem" }}>📈 Evolução de {nome}</span>
+        <span aria-hidden="true" style={{ fontWeight: 900 }}>{aberto ? "▾" : "▸"}</span>
+      </button>
+      {dados.primeiraData && (
+        <p style={{ margin: "4px 0 0", fontSize: "0.78rem", color: c.textoSub, fontWeight: 700 }}>
+          Estudando desde {dados.primeiraData.split("-").reverse().join("/")} (primeira missão/sessão registrada)
+        </p>
+      )}
+      {aberto && (
+        <div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "12px 0 8px" }}>
+            {[["semana", "Semana"], ["mes", "Mês"], ["bimestre", "Bimestre"]].map(([id, label]) => (
+              <button key={id} type="button" onClick={() => setVisao(id)}
+                style={{ minHeight: 44, padding: "8px 14px", borderRadius: 12, border: `2px solid ${visao === id ? c.accent : c.borda}`, background: visao === id ? `${c.accent}18` : "transparent", color: c.texto, fontWeight: 800, cursor: "pointer", fontFamily: "'Nunito', sans-serif" }}>
+                {label}
+              </button>
+            ))}
+            <select aria-label="Disciplina da evolução" value={disciplina}
+              onChange={(ev) => setDisciplina(ev.target.value)}
+              style={{ minHeight: 44, padding: "8px 10px", borderRadius: 12, border: `1.5px solid ${c.borda}`, background: c.card, color: c.texto, fontWeight: 700, fontFamily: "'Nunito', sans-serif", maxWidth: "100%" }}>
+              <option value="todas">Todas as disciplinas</option>
+              {Object.entries(DISC_INFO).map(([id, info]) => (
+                <option key={id} value={id}>{info.label}</option>
+              ))}
+            </select>
+          </div>
+          <svg viewBox={`0 0 ${largura} ${altura}`} width="100%" role="img"
+            aria-label={`Gráfico de evolução de ${nome}: barras de missões concluídas e linha de média das sessões avaliadas por ${rotuloVisao}.`}
+            style={{ display: "block", maxWidth: "100%" }}>
+            {dados.pontos.map((p, i) => {
+              const h = (p.missoes / maxMissoes) * 92;
+              return (
+                <g key={p.inicio}>
+                  <rect x={xDe(i) - 11} y={124 - h} width="22" height={h} rx="4"
+                    fill={e ? "#2DD4BF" : "#0F766E"} opacity="0.75" />
+                  <text x={xDe(i)} y="142" textAnchor="middle" fontSize="9" fill={c.textoSub}>{p.label}</text>
+                  {p.missoes > 0 && <text x={xDe(i)} y={118 - h} textAnchor="middle" fontSize="9" fontWeight="700" fill={c.texto}>{p.missoes}</text>}
+                </g>
+              );
+            })}
+            {segmentos.map((pontos, i) => (
+              <polyline key={i} points={pontos.join(" ")} fill="none"
+                stroke={e ? "#FBBF24" : "#B45309"} strokeWidth="2.5" />
+            ))}
+            {dados.pontos.map((p, i) => p.media !== null && (
+              <circle key={`m-${p.inicio}`} cx={xDe(i)} cy={yMedia(p.media)} r="4"
+                fill={e ? "#FBBF24" : "#B45309"} />
+            ))}
+          </svg>
+          <p style={{ margin: "2px 0 10px", fontSize: "0.74rem", color: c.textoSub, lineHeight: 1.5 }}>
+            Barras: missões concluídas. Linha: média das sessões avaliadas. Período sem sessão fica sem ponto — não é 0%.
+          </p>
+          <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: "0.84rem", lineHeight: 1.55, color: c.texto }}>
+            <p style={{ margin: 0 }}><strong>Constância:</strong> {dados.totalMissoes} {dados.totalMissoes === 1 ? "missão concluída" : "missões concluídas"} no período mostrado{sequencia >= 2 ? ` e ${sequencia} dias seguidos de estudo` : ""}.</p>
+            <p style={{ margin: 0 }}><strong>Desempenho:</strong> {mediaGeral === null ? "ainda sem sessão avaliada neste recorte." : `média de ${mediaGeral}% em ${dados.totalSessoes} ${dados.totalSessoes === 1 ? "sessão avaliada" : "sessões avaliadas"}.`}</p>
+            <p style={{ margin: 0 }}><strong>Evolução:</strong> {textoEvolucao}</p>
+          </div>
+          <details style={{ marginTop: 10 }}>
+            <summary style={{ minHeight: 44, display: "flex", alignItems: "center", cursor: "pointer", fontWeight: 800, color: c.texto }}>
+              Ver os números em tabela
+            </summary>
+            <div style={{ overflowX: "auto" }}>
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.8rem", color: c.texto }}>
+                <thead><tr>
+                  <th style={{ textAlign: "left", padding: 6 }}>Período</th>
+                  <th style={{ padding: 6 }}>Missões</th>
+                  <th style={{ padding: 6 }}>Sessões</th>
+                  <th style={{ padding: 6 }}>Média</th>
+                </tr></thead>
+                <tbody>
+                  {dados.pontos.map((p) => (
+                    <tr key={p.inicio} style={{ borderTop: `1px solid ${c.borda}` }}>
+                      <td style={{ padding: 6 }}>{p.label}</td>
+                      <td style={{ padding: 6, textAlign: "center" }}>{p.missoes}</td>
+                      <td style={{ padding: 6, textAlign: "center" }}>{p.sessoes}</td>
+                      <td style={{ padding: 6, textAlign: "center" }}>{p.media === null ? "sem sessão" : `${p.media}%`}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function RelatorioTab({ c, e, filho, getMissoesConcluidas, getProgresso, missoesTodas }) {
   const [sessoes, setSessoes] = useState([]);
   const [progresso, setProgresso] = useState(null);
@@ -1066,36 +1198,26 @@ function RelatorioTab({ c, e, filho, getMissoesConcluidas, getProgresso, missoes
   }, [filho?.id, getMissoesConcluidas, getProgresso, tentativaCarga]);
 
   const sessoesFiltradas = filtrarPorPeriodo(sessoes);
-
-  // Missões feitas no período, da fonte única (missões geradas e
-  // marcadas feita, pela data de conclusão) — igual à Visão/Família.
-  // Sem a lista (carregando), cai para as sessões do período.
-  const feitasNoPeriodo = listaMissoes(missoesTodas).filter((m) => {
-    if (m.feita !== true) return false;
-    if (periodo === "todo") return true;
-    const iso = dataConclusaoSP(m);
-    if (!iso) return false;
-    const dias = periodo === "7dias" ? 7 : 30;
-    const limite = new Date(Date.now() - dias * 24 * 60 * 60 * 1000)
-      .toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
-    return iso >= limite;
+  // Fonte única: missões e soma por disciplina vêm das missões
+  // concluídas; média vem das sessões avaliadas, com denominador
+  // próprio rotulado. Sessão sem missão não vira missão, e missão
+  // sem sessão não inventa nota.
+  const metricas = metricasRelatorio({
+    missoes: missoesTodas, sessoes, periodo,
   });
-  const totalMissoes = missoesTodas?.length ? feitasNoPeriodo.length : sessoesFiltradas.length;
-  // Média é das notas (sessões), com denominador próprio.
-  const media =
-    sessoesFiltradas.length > 0
-      ? Math.round(
-          sessoesFiltradas.reduce((a, s) => a + (s.percentual || 0), 0) /
-            sessoesFiltradas.length,
-        )
-      : 0;
-
-  // Agrupa por disciplina para o resumo
-  const porDisc = sessoesFiltradas.reduce((acc, s) => {
-    if (!acc[s.disciplina]) acc[s.disciplina] = [];
-    acc[s.disciplina].push(s);
-    return acc;
-  }, {});
+  const totalMissoes = metricas.missoesConcluidas;
+  const totalSessoes = metricas.sessoesAvaliadas;
+  const media = metricas.mediaSessoes;
+  const porDisc = metricas.porDisciplina;
+  const diasHistorico = diasAtivosDerivados({
+    progresso, missoes: missoesTodas, sessoes,
+  });
+  const totalDias = totalDiasAtivos({
+    progresso, missoes: missoesTodas, sessoes,
+  });
+  const sequencia = sequenciaDeDias(diasHistorico, new Date(), {
+    continuarNasFerias: filho?.feriasContinuarMissoes === true,
+  });
 
   if (carregando) {
     return (
@@ -1178,13 +1300,13 @@ function RelatorioTab({ c, e, filho, getMissoesConcluidas, getProgresso, missoes
       </div>
       <div class="stats">
         <div class="stat"><div class="stat-num">${totalMissoes}</div><div class="stat-label">Missões concluídas</div></div>
-        <div class="stat"><div class="stat-num">${media}%</div><div class="stat-label">Média de acertos</div></div>
-        <div class="stat"><div class="stat-num">${sequenciaAtual(progresso)}</div><div class="stat-label">Dias seguidos</div></div>
-        <div class="stat"><div class="stat-num">${progresso?.diasAtivos?.length || 0}</div><div class="stat-label">Dias ativos</div></div>
+        <div class="stat"><div class="stat-num">${media === null ? "—" : `${media}%`}</div><div class="stat-label">Média de ${totalSessoes} ${totalSessoes === 1 ? "sessão avaliada" : "sessões avaliadas"}</div></div>
+        <div class="stat"><div class="stat-num">${sequencia}</div><div class="stat-label">Dias seguidos de estudo</div></div>
+        <div class="stat"><div class="stat-num">${totalDias}</div><div class="stat-label">Dias ativos no histórico</div></div>
       </div>
       <table>
         <thead><tr><td>Data</td><td>Disciplina</td><td>Missão</td><td>Tópicos</td><td style="text-align:center">Resultado</td></tr></thead>
-        <tbody>${linhas || '<tr><td colspan="5" style="text-align:center;padding:20px;color:#999">Nenhuma missão no período selecionado</td></tr>'}</tbody>
+        <tbody>${linhas || '<tr><td colspan="5" style="text-align:center;padding:20px;color:#999">Nenhuma sessão avaliada no período selecionado</td></tr>'}</tbody>
       </table>
       <div class="footer">EduPlay — Instituto do Saber | Relatório gerado automaticamente | ${dataHoje}</div>
     </body>
@@ -1261,16 +1383,16 @@ function RelatorioTab({ c, e, filho, getMissoesConcluidas, getProgresso, missoes
       {/* Cards de resumo (já filtrados) */}
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
         {[
-          { label: "Missões feitas", valor: totalMissoes, icone: "🏆" },
-          { label: "Média de acertos", valor: `${media}%`, icone: "🎯" },
+          { label: "Missões concluídas", valor: totalMissoes, icone: "🏆" },
+          { label: `Média de ${totalSessoes} ${totalSessoes === 1 ? "sessão avaliada" : "sessões avaliadas"}`, valor: media === null ? "—" : `${media}%`, icone: "🎯" },
           {
-            label: "Dias seguidos",
-            valor: sequenciaAtual(progresso),
+            label: "Dias seguidos de estudo",
+            valor: sequencia,
             icone: "🔥",
           },
           {
-            label: "Dias ativos",
-            valor: progresso?.diasAtivos?.length || 0,
+            label: "Dias ativos no histórico",
+            valor: totalDias,
             icone: "📅",
           },
         ].map((stat) => (
@@ -1310,8 +1432,10 @@ function RelatorioTab({ c, e, filho, getMissoesConcluidas, getProgresso, missoes
         ))}
       </div>
 
+      <EvolucaoCard c={c} e={e} filho={filho} missoesTodas={missoesTodas} sessoes={sessoes} sequencia={sequencia} />
+
       {/* Resumo por disciplina (filtrado) */}
-      {Object.keys(porDisc).length > 0 && (
+      {totalMissoes > 0 && (
         <div
           style={{
             background: c.card,
@@ -1339,17 +1463,14 @@ function RelatorioTab({ c, e, filho, getMissoesConcluidas, getProgresso, missoes
             )
           </p>
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            {Object.entries(porDisc).map(([disc, lista]) => {
-              if (!Array.isArray(lista) || lista.length === 0) return null;
+            {Object.entries(porDisc).map(([disc, dadosDisc]) => {
+              if (!dadosDisc || dadosDisc.missoes === 0) return null;
               const info = DISC_INFO[disc] || {
-                label: disc,
+                label: disc === "outras" ? "Outras" : disc,
                 icone: "📚",
                 cor: "#888",
               };
-              const mediaDisc = Math.round(
-                lista.reduce((a, s) => a + (s.percentual || 0), 0) /
-                  lista.length,
-              );
+              const mediaDisc = dadosDisc.mediaSessoes;
               return (
                 <div
                   key={disc}
@@ -1388,8 +1509,9 @@ function RelatorioTab({ c, e, filho, getMissoesConcluidas, getProgresso, missoes
                           color: info.cor,
                         }}
                       >
-                        {mediaDisc}% · {lista.length}{" "}
-                        {lista.length === 1 ? "missão" : "missões"}
+                        {dadosDisc.missoes}{" "}
+                        {dadosDisc.missoes === 1 ? "missão" : "missões"}
+                        {mediaDisc === null ? " · sem sessão avaliada" : ` · média ${mediaDisc}% em ${dadosDisc.sessoes} ${dadosDisc.sessoes === 1 ? "sessão" : "sessões"}`}
                       </span>
                     </div>
                     <div
@@ -1403,7 +1525,7 @@ function RelatorioTab({ c, e, filho, getMissoesConcluidas, getProgresso, missoes
                       <div
                         style={{
                           height: "100%",
-                          width: `${mediaDisc}%`,
+                          width: `${mediaDisc ?? 0}%`,
                           background: info.cor,
                           borderRadius: 99,
                           transition: "width 0.8s ease",
@@ -1589,7 +1711,7 @@ function RelatorioTab({ c, e, filho, getMissoesConcluidas, getProgresso, missoes
                 >
                   <div style={{ fontSize: "1.6rem", marginBottom: 6 }}>📭</div>
                   <p style={{ margin: 0, fontSize: "0.82rem", fontWeight: 700 }}>
-                    Nenhuma missão feita hoje ou ontem
+                    Nenhuma sessão avaliada hoje ou ontem
                   </p>
                 </div>
               ) : (
@@ -1656,7 +1778,7 @@ function RelatorioTab({ c, e, filho, getMissoesConcluidas, getProgresso, missoes
                         }}
                       >
                         {grupo.length}{" "}
-                        {grupo.length === 1 ? "missão" : "missões"}
+                        {grupo.length === 1 ? "sessão avaliada" : "sessões avaliadas"}
                       </span>
                     </summary>
                     <div>
@@ -1696,7 +1818,7 @@ function RelatorioTab({ c, e, filho, getMissoesConcluidas, getProgresso, missoes
           gap: 8,
         }}
       >
-        🖨️ Imprimir / Salvar como PDF ({totalMissoes} missões)
+        🖨️ Imprimir / Salvar como PDF ({totalMissoes} missões · {totalSessoes} sessões)
       </button>
       {erroPdf && (
         <p role="alert" style={{ margin: 0, fontSize: "0.82rem", fontWeight: 700, color: "#DC2626", background: "#FEF2F2", border: "1px solid #FCA5A5", borderRadius: 10, padding: "10px 12px", lineHeight: 1.5 }}>
@@ -2644,16 +2766,31 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
   const pixVigenteAte = planoAtualCheckout.tipo === "pix"
     ? planoAtualCheckout.expiraEm : null;
   const [emailManual, setEmailManual] = useState("");
+  const pagandoRef = useRef(false);
+  const [agoraPix, setAgoraPix] = useState(Date.now());
+  const [retornoCartao] = useState(() =>
+    typeof window !== "undefined" &&
+    new URLSearchParams(window.location.search).get("checkout") === "cartao");
+  useEffect(() => {
+    if (!pixData) return undefined;
+    const t = setInterval(() => setAgoraPix(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [pixData]);
+  useEffect(() => { setPixData(null); }, [qtdFilhos]);
+  const pixExpiraMs = pixData?.expiraEm ? new Date(pixData.expiraEm).getTime() : null;
+  const pixRestanteSeg = pixExpiraMs ? Math.max(0, Math.ceil((pixExpiraMs - agoraPix) / 1000)) : null;
+  const pixVencido = pixRestanteSeg !== null && pixRestanteSeg <= 0;
 
   const emailFinal = userPai?.email || emailManual.trim();
 
   const pagar = async () => {
-    if (!filho?.id) return;
+    if (!filho?.id || pagandoRef.current) return;
     setErro("");
-    if (!emailFinal) {
-      setErro("Informe um e-mail para continuar — o recibo e a confirmação do pagamento são enviados para ele.");
+    if (!emailFinal || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailFinal)) {
+      setErro("Informe um e-mail válido para continuar — o recibo e a confirmação do pagamento são enviados para ele.");
       return;
     }
+    pagandoRef.current = true;
     setCarregando(true);
     setLinkCheckout("");
     try {
@@ -2682,9 +2819,9 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
           setPrimeiraCobrancaEm(r.data.primeiraCobrancaEm || "");
           // window.open depois do await pode ser bloqueado como pop-up:
           // sem checar, o toque parecia não fazer nada.
-          const janela = window.open(r.data.checkoutUrl, "_blank");
+          setLinkCheckout(r.data.checkoutUrl);
+          const janela = window.open(r.data.checkoutUrl, "_blank", "noopener,noreferrer");
           if (!janela) {
-            setLinkCheckout(r.data.checkoutUrl);
             setErro("O navegador bloqueou a abertura automática. Toque no link abaixo para abrir a página de pagamento.");
           }
         } else {
@@ -2703,6 +2840,7 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
         setErro("Não foi possível processar o pagamento agora. Tente novamente em instantes ou fale com contato@olloapp.com.br.");
       }
     } finally {
+      pagandoRef.current = false;
       setCarregando(false);
     }
   };
@@ -2765,7 +2903,7 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
               margin: "4px 0 0",
             }}
           >
-            {periodo === "anual" ? `Equivale a R$ ${Math.round(precoFamilia(qtdFilhos, "anual") / 12)}/mês — 365 dias de acesso para ${rotuloFilhos(qtdFilhos)}` : `30 dias de acesso para ${rotuloFilhos(qtdFilhos)}`}
+            {periodo === "anual" ? `Equivale a R$ ${(precoFamilia(qtdFilhos, "anual") / 12).toFixed(2).replace(".", ",")}/mês — 365 dias de acesso para ${rotuloFilhos(qtdFilhos)}` : `30 dias de acesso para ${rotuloFilhos(qtdFilhos)}`}
           </p>
         </div>
         <div
@@ -2776,7 +2914,7 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
             alignItems: "flex-end",
           }}
         >
-          {["Cancele quando quiser", "Sem fidelidade", "Acesso imediato"].map(
+          {["Cancele quando quiser", "Sem fidelidade", metodo === "pix" ? "Libera após o Pix" : pixVigenteAte ? "Sem cobrança duplicada" : "Libera após o cartão"].map(
             (t) => (
               <span
                 key={t}
@@ -2804,7 +2942,7 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
         ].map((m) => (
           <button
             key={m.id}
-            onClick={() => { setPeriodo(m.id); setPixData(null); }}
+            onClick={() => { setPeriodo(m.id); setPixData(null); setLinkCheckout(""); setPrimeiraCobrancaEm(""); setErro(""); }} disabled={carregando}
             style={{
               flex: 1, padding: "10px 8px", borderRadius: 10,
               border: `1.5px solid ${periodo === m.id ? "#5DCAA5" : c.borda}`,
@@ -2827,9 +2965,13 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
         ].map((m) => (
           <button
             key={m.id}
+            disabled={carregando}
             onClick={() => {
               setMetodo(m.id);
               setPixData(null);
+              setLinkCheckout("");
+              setPrimeiraCobrancaEm("");
+              setErro("");
             }}
             style={{
               flex: 1,
@@ -2872,7 +3014,7 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
               letterSpacing: 1,
             }}
           >
-            ⚡ Pix gerado — pague agora
+            {pixVencido ? "⚠️ Pix vencido — gere um novo código" : "⚡ Pix gerado — pague agora"}
           </p>
           {pixData.qrCodeBase64 && (
             <img
@@ -2894,8 +3036,9 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
               lineHeight: 1.5,
             }}
           >
-            Válido por 30 minutos. Acesso liberado automaticamente após
-            pagamento.
+            {pixVencido
+              ? "Este código venceu e não deve ser pago. Gere um novo código abaixo."
+              : `Valor R$ ${pixData.valor ?? precoFamilia(qtdFilhos, periodo)} · ${pixData.periodo === "anual" || periodo === "anual" ? "anual" : "mensal"} · ${rotuloFilhos(pixData.qtdFilhos || qtdFilhos)}. Vence em ${Math.floor(pixRestanteSeg / 60)}:${String(pixRestanteSeg % 60).padStart(2, "0")}. Acesso liberado automaticamente após o pagamento.`}
           </p>
           <p
             style={{
@@ -2928,6 +3071,7 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
             </p>
           )}
           <button
+            disabled={pixVencido}
             onClick={async () => {
               try {
                 await navigator.clipboard.writeText(pixData.qrCode);
@@ -2950,7 +3094,7 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
               fontFamily: "'Nunito', sans-serif",
             }}
           >
-            {pixCopiado ? "✅ Copiado!" : "📋 Copiar código Pix"}
+            {pixVencido ? "Código vencido" : pixCopiado ? "✅ Copiado!" : "📋 Copiar código Pix"}
           </button>
           <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
             <button
@@ -2967,7 +3111,7 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
             </button>
           </div>
           <p style={{ fontSize: "0.72rem", color: c.textoSub, margin: "8px 0 0", lineHeight: 1.5 }}>
-            Se o código vencer (30 minutos) ou você trocar de ideia, gere um novo. Depois de pagar, toque em conferir: o painel recarrega já com o acesso liberado.
+            Se o código vencer ou você trocar de ideia, gere um novo. Depois de pagar, toque em conferir: o painel recarrega já com o acesso liberado.
           </p>
         </div>
       )}
@@ -2995,6 +3139,11 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
         />
       )}
 
+      {retornoCartao && !erro && (
+        <p style={{ fontSize: "0.8rem", color: "#085041", background: verdeBg, border: "1px solid #5DCAA5", borderRadius: 10, padding: "10px 12px", margin: "0 0 10px", lineHeight: 1.55, fontWeight: 700 }}>
+          Você voltou do Mercado Pago. Se autorizou o cartão, a confirmação pode levar alguns instantes: recarregue esta página para conferir o plano. Se não concluiu, pode tentar de novo abaixo.
+        </p>
+      )}
       {erro && (
         <p
           style={{
@@ -3108,6 +3257,8 @@ export default function PaisPage({ userPai, timer }) {
   const [tentativaAbertura, setTentativaAbertura] = useState(0);
   const [filho, setFilho] = useState(null);
   const [filhos, setFilhos] = useState([]);
+  const filhosAtivos = filhos.filter((f) => f.status !== "inativo");
+  const qtdFilhosAtivos = Math.max(1, filhosAtivos.length);
   const [filhosCadastro, setFilhosCadastro] = useState([{ nome: "", serie: "6ano" }]);
   const [codigosGerados, setCodigosGerados] = useState([]);
   const [diagMsg, setDiagMsg] = useState("");
@@ -3126,7 +3277,7 @@ export default function PaisPage({ userPai, timer }) {
     },
     {
       t: "Reforço nas matérias da escola, ",
-      accent: `a partir de ${precoTexto(filhos.length || 1)} para ${rotuloFilhos(filhos.length || 1)}.`,
+      accent: `a partir de ${precoTexto(qtdFilhosAtivos)} para ${rotuloFilhos(qtdFilhosAtivos)}.`,
       end: "",
     },
     {
@@ -3204,7 +3355,7 @@ export default function PaisPage({ userPai, timer }) {
       : "visao";
   });
   const [metodoAssinatura, setMetodoAssinatura] = useState(() =>
-    new URLSearchParams(window.location.search).get("metodo") === "pix"
+    String(new URLSearchParams(window.location.search).get("metodo") || "").toLowerCase() === "pix"
       ? "pix" : "cartao");
   const [metodoAssinaturaNonce, setMetodoAssinaturaNonce] = useState(0);
   const abrirAssinarComMetodo = (metodo) => {
@@ -3291,7 +3442,7 @@ export default function PaisPage({ userPai, timer }) {
         serie: SERIES.find((s) => s.id === crianca.serie)?.label || "6º ano",
         totalMissoes: prog?.missoesFeitas || 0,
         ultimoPercentual: percentual,
-        diasAtivos: prog?.diasAtivos?.length || 0,
+        diasAtivos: totalDiasAtivosProgresso(prog),
         tituloMissao: ultimaSessao?.tituloMissao || "",
         topicos: ultimaSessao?.topicos || [],
       });
@@ -3862,7 +4013,7 @@ export default function PaisPage({ userPai, timer }) {
   const compartilharOrgulhoWhatsApp = async () => {
     const msg = mensagemPaiParaPai({
       nomeFilho: filho?.nome,
-      diasSeguidos: sequenciaAtual(progresso),
+      diasSeguidos: sequenciaAtual(progresso, filho),
       totalMissoes: contarMissoes(missoesTodas.length ? missoesTodas : missoesPorDisc).concluidas,
     });
     // Card de imagem + texto quando o aparelho suporta; senão, link do
@@ -4660,7 +4811,7 @@ export default function PaisPage({ userPai, timer }) {
         {/* Plano família: escolher qual filho acompanhar + adicionar */}
         <div style={{ background: c.card, border: `1.5px solid ${c.borda}`, borderRadius: 16, padding: "14px 16px", boxSizing: "border-box" }}>
           <p style={{ margin: "0 0 10px", fontSize: "0.75rem", fontWeight: 800, color: c.textoSub, textTransform: "uppercase", letterSpacing: 1 }}>
-            👨‍👩‍👧‍👦 Minha família · R$ {precoFamilia(filhos.length || 1)}/mês para {rotuloFilhos(filhos.length || 1)}
+            👨‍👩‍👧‍👦 Minha família · R$ {precoFamilia(qtdFilhosAtivos)}/mês para {rotuloFilhos(qtdFilhosAtivos)}
           </p>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             {filhos.map((f) => (
@@ -4743,7 +4894,7 @@ export default function PaisPage({ userPai, timer }) {
                   }}
                 >
                   O hábito que vocês construíram juntos pode continuar — por{" "}
-                  {textoPorDia(filhos.length || 1)} no plano família.
+                  {textoPorDia(qtdFilhosAtivos)} no plano família.
                 </p>
               </div>
             </div>
@@ -4804,8 +4955,8 @@ export default function PaisPage({ userPai, timer }) {
                   }}
                 >
                   As missões novas estão pausadas até a assinatura: R${" "}
-                  {precoFamilia(filhos.length || 1)}/mês para{" "}
-                  {rotuloFilhos(filhos.length || 1)}, no Pix ou cartão. O
+                  {precoFamilia(qtdFilhosAtivos)}/mês para{" "}
+                  {rotuloFilhos(qtdFilhosAtivos)}, no Pix ou cartão. O
                   progresso de {filho?.nome?.split(" ")[0]} continua salvo.
                 </p>
               </div>
@@ -4961,7 +5112,7 @@ export default function PaisPage({ userPai, timer }) {
                 fontFamily: "'Nunito', sans-serif",
               }}
             >
-              💳 Reativar com cartão — R${precoFamilia(filhos.length || 1)}/mês
+              💳 Reativar com cartão — R${precoFamilia(qtdFilhosAtivos)}/mês
             </button>
           </div>
         )}
@@ -5481,7 +5632,8 @@ export default function PaisPage({ userPai, timer }) {
                           onChange={async (ev) => {
                             const file = ev.target.files?.[0];
                             ev.target.value = "";
-                            if (!file || !filho?.id) return;
+                            if (!file || !filho?.id || enviandoFotoFilho) return;
+                            const filhoFotoId = filho.id;
                             const problema = validarArquivoFoto(file);
                             if (problema) {
                               setMsgFotoFilho(problema);
@@ -5498,9 +5650,12 @@ export default function PaisPage({ userPai, timer }) {
                               etapa = "salvar";
                               const { db } = await import("../services/firebaseDb");
                               const { doc, setDoc } = await import("firebase/firestore");
-                              await setDoc(doc(db, "criancas", filho.id), { fotoUrl: url }, { merge: true });
-                              setFotoFilhoUrl(url);
-                              setMsgFotoFilho("Foto salva! Ela aparece na tela da criança.");
+                              await setDoc(doc(db, "criancas", filhoFotoId), { fotoUrl: url }, { merge: true });
+                              if (filho?.id === filhoFotoId) {
+                                setFotoFilhoUrl(url);
+                                setMsgFotoFilho("Foto salva! Ela aparece na tela da criança.");
+                                setMostrarAvatares(false);
+                              }
                             } catch (err) {
                               console.error("[foto-crianca]", etapa, err?.code || err?.message);
                               setMsgFotoFilho(mensagemErroFoto(err, etapa));
@@ -5543,16 +5698,23 @@ export default function PaisPage({ userPai, timer }) {
                         {msgFotoFilho && (
                           <p style={{ margin: "6px 0 0", fontSize: "0.72rem", color: c.textoSub, lineHeight: 1.45 }}>{msgFotoFilho}</p>
                         )}
-                        <p style={{ margin: "10px 0 2px", fontSize: "0.72rem", fontWeight: 900, color: c.texto }}>
-                          Ou escolha um avatar ilustrado
-                        </p>
+                        {fotoFilhoUrl ? (
+                          <div style={{ display: "flex", justifyContent: "center", padding: "10px 0 2px" }}>
+                            <AvatarCrianca fotoUrl={fotoFilhoUrl} nome={filho?.nome} tamanho={96} borda="transparent" />
+                          </div>
+                        ) : (
+                          <p style={{ margin: "10px 0 2px", fontSize: "0.72rem", fontWeight: 900, color: c.texto }}>
+                            Ou escolha um avatar ilustrado
+                          </p>
+                        )}
                       </div>
-                      {AVATARES_SVG.map((av) => (
+                      {!fotoFilhoUrl && AVATARES_SVG.map((av) => (
                         <button
                           type="button"
                           key={av.id}
                           title={av.nome}
                           aria-label={`Avatar ${av.nome}`}
+                          disabled={enviandoFotoFilho}
                           onClick={async () => {
                             try {
                               const { db } = await import("../services/firebaseDb");
@@ -5581,7 +5743,7 @@ export default function PaisPage({ userPai, timer }) {
                           <AvatarCrianca avatar={av.id} tamanho={42} borda="transparent" />
                         </button>
                       ))}
-                      {[
+                      {!fotoFilhoUrl && [
                         // Sem repetir os ilustrados acima (astronauta, raposa,
                         // robô, dragão, panda e estrela já estão em SVG).
                         "🦸",
@@ -5599,6 +5761,7 @@ export default function PaisPage({ userPai, timer }) {
                           type="button"
                           key={em}
                           aria-label={`Avatar ${em}`}
+                          disabled={enviandoFotoFilho}
                           onClick={async () => {
                             try {
                               const { db } =
@@ -5654,7 +5817,7 @@ export default function PaisPage({ userPai, timer }) {
                       margin: 0,
                     }}
                   >
-                    {sequenciaAtual(progresso) >= 2 ? `${sequenciaAtual(progresso)} dias seguidos! 🔥` : "Agente Ativo"}
+                    {sequenciaAtual(progresso, filho) >= 2 ? `${sequenciaAtual(progresso, filho)} dias seguidos de estudo! 🔥` : "Agente Ativo"}
                   </p>
                   <h2
                     style={{
@@ -5690,7 +5853,7 @@ export default function PaisPage({ userPai, timer }) {
                   { label: "Feitas hoje", valor: `${concluidasHoje}/${Math.max(missoesHoje, concluidasHoje)}`, icone: "📅" },
                   {
                     label: "Dias de estudo",
-                    valor: progresso?.diasAtivos?.length || 0,
+                    valor: totalDiasAtivosProgresso(progresso, { missoes: missoesTodas, sessoes: sessoesQuiz }),
                     icone: "🔥",
                   },
                 ].map((m) => (
@@ -7556,8 +7719,10 @@ export default function PaisPage({ userPai, timer }) {
         {/* Já assinante: mostra o status em vez da oferta (evita assinar duas vezes).
             Pix na última semana, sem cartão ativo/agendado, volta a
             mostrar a oferta para renovar sem interrupção. */}
-        {secao === "assinar" && planoFilhoAtual.ativo &&
-        !planoFilhoAtual.cancelada && !avisoRenovacao ? (
+        {secao === "assinar" && ((planoFilhoAtual.ativo &&
+        !planoFilhoAtual.cancelada && !avisoRenovacao &&
+        !(planoFilhoAtual.tipo === "pix" && !planoFilhoAtual.cartaoAgendado)) ||
+        (!planoFilhoAtual.ativo && planoFilhoAtual.cartaoAgendado)) ? (
           <div
             style={{
               background: c.card,
@@ -7570,10 +7735,12 @@ export default function PaisPage({ userPai, timer }) {
           >
             <div style={{ fontSize: "2.6rem", marginBottom: 6 }}>✅</div>
             <p style={{ fontSize: "1.1rem", fontWeight: 800, color: c.texto, margin: "0 0 6px" }}>
-              Assinatura ativa
+              {planoFilhoAtual.ativo ? "Assinatura ativa" : "Cartão agendado"}
             </p>
             <p style={{ fontSize: "0.88rem", color: c.textoSub, margin: "0 0 12px", lineHeight: 1.6 }}>
-              {filho?.nome?.split(" ")[0] || "Seu filho"} tem acesso completo ao EduPlay.
+              {planoFilhoAtual.ativo
+                ? `${filho?.nome?.split(" ")[0] || "Seu filho"} tem acesso completo ao EduPlay.`
+                : `O cartão já está agendado para ${planoFilhoAtual.primeiraCobrancaEm?.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }) || "a data combinada"}. Não é preciso assinar de novo.`}
               {planoFilhoAtual.cartaoAgendado
                 ? ` Seu Pix vale por mais ${planoFilhoAtual.diasRestantes} ${planoFilhoAtual.diasRestantes === 1 ? "dia" : "dias"} e o cartão já está agendado: a primeira cobrança será em ${planoFilhoAtual.primeiraCobrancaEm?.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}, quando o Pix acabar, sem cobrança duplicada.`
                 : planoFilhoAtual.tipo === "pix"
@@ -7611,7 +7778,7 @@ export default function PaisPage({ userPai, timer }) {
                   padding: "4px 14px",
                 }}
               >
-                🚀 plano família — R${precoFamilia(filhos.length || 1)}/mês para {rotuloFilhos(filhos.length || 1)}
+                🚀 plano família — R${precoFamilia(qtdFilhosAtivos)}/mês para {rotuloFilhos(qtdFilhosAtivos)}
               </div>
             </div>
 
@@ -7650,7 +7817,7 @@ export default function PaisPage({ userPai, timer }) {
               filho={filho}
               functions={functions}
               userPai={userPai}
-              qtdFilhos={filhos.length || 1}
+              qtdFilhos={qtdFilhosAtivos}
               metodoInicial={metodoAssinatura}
               metodoNonce={metodoAssinaturaNonce}
             />
@@ -7724,7 +7891,7 @@ export default function PaisPage({ userPai, timer }) {
                   margin: "0 0 8px",
                 }}
               >
-                PLANO FAMÍLIA MENSAL · {rotuloFilhos(filhos.length || 1)}
+                PLANO FAMÍLIA MENSAL · {rotuloFilhos(qtdFilhosAtivos)}
               </p>
               <div
                 style={{
@@ -7752,7 +7919,7 @@ export default function PaisPage({ userPai, timer }) {
                     lineHeight: 1,
                   }}
                 >
-                  {precoFamilia(filhos.length || 1)}
+                  {precoFamilia(qtdFilhosAtivos)}
                 </span>
                 <span
                   style={{
@@ -7771,7 +7938,7 @@ export default function PaisPage({ userPai, timer }) {
                   margin: "6px 0 12px",
                 }}
               >
-                {textoPorDia(filhos.length || 1)} · anual {precoTexto(filhos.length || 1, "anual")}
+                {textoPorDia(qtdFilhosAtivos)} · anual {precoTexto(qtdFilhosAtivos, "anual")}
               </p>
               <div
                 style={{
@@ -7784,7 +7951,7 @@ export default function PaisPage({ userPai, timer }) {
                 {[
                   "✓ Cancele quando quiser",
                   "✓ Sem fidelidade",
-                  "✓ Acesso imediato",
+                  "✓ Libera após a confirmação do pagamento",
                 ].map((t) => (
                   <span
                     key={t}
@@ -7961,7 +8128,7 @@ export default function PaisPage({ userPai, timer }) {
               }}
             >
               🔒 Pagamento seguro via Mercado Pago • Cancele quando quiser •
-              plano família {precoTexto(filhos.length || 1)} para {rotuloFilhos(filhos.length || 1)}
+              plano família {precoTexto(qtdFilhosAtivos)} para {rotuloFilhos(qtdFilhosAtivos)}
             </p>
 
             {/* Contato */}

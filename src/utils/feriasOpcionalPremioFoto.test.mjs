@@ -98,7 +98,7 @@ test("foto da criança: guardada no perfil, sem Storage, exibível nos dois form
   assert.match(pais, /fotoParaDataUrl\(file, \{ lado: 256, quadrada: true \}\)/);
   assert.doesNotMatch(pais, /uploadBytes/);
   const avatar = ler("../components/AvatarCrianca.jsx");
-  assert.match(avatar, /data:image/);
+  assert.match(avatar, /fotoExibivel\(fotoUrl\)/);
   const rules = ler("../../firestore.rules");
-  assert.match(rules, /texto\(d\.fotoUrl, 120000\)/);
+  assert.match(rules, /imagemValida\(d\.fotoUrl, 120000\)/);
 });

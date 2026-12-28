@@ -434,3 +434,61 @@ test('cancelar cartão agendado antes do início mantém só o Pix', () => {
   assert.equal(d.camposCrianca.plano, 'pix')
   assert.equal(d.camposCrianca.primeiraCobrancaCartaoEm, null)
 })
+
+// ── Auditoria profunda 28/12: adversariais ──
+const { decidirCobrancaCartao, chaveEventoMP, camposPlanoFamilia, somarMesesClamp } = require('./pagamentos')
+test('assinatura webhook: par ausente omitido; só ts recusado', () => {
+  const secret = 'segredo-teste'
+  const manifest = montarManifestMP({ ts: '123' })
+  assert.equal(manifest, 'ts:123;')
+  const crypto = require('crypto')
+  const v1 = crypto.createHmac('sha256', secret).update('id:abc;ts:123;').digest('hex')
+  assert.equal(validarAssinaturaWebhookMP({ secret, xSignature: `ts=123,v1=${v1}`, dataId: 'ABC' }), true)
+  const v1Ts = crypto.createHmac('sha256', secret).update('ts:123;').digest('hex')
+  assert.equal(validarAssinaturaWebhookMP({ secret, xSignature: `ts=123,v1=${v1Ts}` }), false)
+})
+test('Pix parcial/mediação/chargeback reembolsado não são engolidos pelo anti-replay', () => {
+  const agora = new Date('2026-12-28T12:00:00Z')
+  const historico = [{ id: 1, base: new Date('2026-12-20T12:00:00Z'), expiraDepois: new Date('2027-01-19T12:00:00Z'), dias: 30 }]
+  const dados = { plano: 'pix', pixStatus: 'pago', assinaturaInicio: historico[0].base, pixExpiraEm: historico[0].expiraDepois }
+  const parcial = decidirPagamento({ pagamento: { id: 1, status: 'approved', status_detail: 'partially_refunded', transaction_amount: 20, transaction_amount_refunded: 10, currency_id: 'BRL', payment_method_id: 'pix' }, dadosCrianca: dados, idAtualPix: 1, vinculado: true, statusProcessado: 'approved', historicoPix: historico, agora })
+  assert.equal(parcial.motivo, 'pix_estorno_parcial_proporcional')
+  assert.ok(parcial.camposCrianca.pixExpiraEm < historico[0].expiraDepois)
+  const mediacao = decidirPagamento({ pagamento: { id: 1, status: 'in_mediation', payment_method_id: 'pix' }, dadosCrianca: dados, idAtualPix: 1, vinculado: true, historicoPix: historico, agora })
+  assert.equal(mediacao.camposCrianca.pixStatus, 'in_mediation')
+  const restaurado = decidirPagamento({ pagamento: { id: 1, status: 'approved', status_detail: 'accredited', transaction_amount: 20, currency_id: 'BRL', payment_method_id: 'pix' }, dadosCrianca: { ...dados, pixStatus: 'in_mediation' }, idAtualPix: 1, vinculado: true, historicoPix: historico, agora })
+  assert.equal(restaurado.motivo, 'pix_restaurado_apos_contestacao')
+  assert.equal(restaurado.camposCrianca.pixExpiraEm.getTime(), historico[0].expiraDepois.getTime())
+  const reimbursed = decidirPagamento({ pagamento: { id: 1, status: 'charged_back', status_detail: 'reimbursed', payment_method_id: 'pix' }, dadosCrianca: { ...dados, pixStatus: 'charged_back' }, idAtualPix: 1, vinculado: true, historicoPix: historico, agora })
+  assert.equal(reimbursed.camposCrianca.pixStatus, 'pago')
+})
+test('histórico Pix: estorno de compra antiga preserva a mais nova', () => {
+  const agora = new Date('2026-12-28T12:00:00Z')
+  const historico = [
+    { id: 1, base: new Date('2026-12-01T12:00:00Z'), expiraDepois: new Date('2026-12-31T12:00:00Z'), dias: 30 },
+    { id: 2, base: new Date('2026-12-31T12:00:00Z'), expiraDepois: new Date('2027-01-30T12:00:00Z'), dias: 30 },
+  ]
+  const d = decidirPagamento({ pagamento: { id: 1, status: 'refunded', payment_method_id: 'pix' }, dadosCrianca: { plano: 'pix', pixStatus: 'pago', pixExpiraEm: historico[1].expiraDepois }, idAtualPix: 2, vinculado: true, historicoPix: historico, agora })
+  assert.equal(d.camposCrianca.pixStatus, 'pago')
+  assert.ok(d.camposCrianca.pixDiasRestantes >= 29)
+})
+test('cobrança cartão aprovada grava período; recusada só carência; clamp de mês', () => {
+  const agora = new Date('2026-01-31T12:00:00Z')
+  assert.equal(somarMesesClamp(agora, 1).toISOString().slice(0, 10), '2026-02-28')
+  const ok = decidirCobrancaCartao({ cobranca: { transaction_amount: 20, currency_id: 'BRL', debit_date: agora.toISOString(), payment: { status: 'approved', status_detail: 'accredited' } }, dadosCrianca: {}, vinculado: true, agora })
+  assert.equal(ok.camposCrianca.cartaoCobrancaStatus, 'paga')
+  assert.equal(ok.camposCrianca.cartaoPeriodoPagoAte.toISOString().slice(0, 10), '2026-02-28')
+  const recusada = decidirCobrancaCartao({ cobranca: { transaction_amount: 20, currency_id: 'BRL', debit_date: agora.toISOString(), payment: { status: 'rejected' } }, dadosCrianca: {}, vinculado: true, agora })
+  assert.equal(recusada.camposCrianca.cartaoCobrancaStatus, 'recusada')
+  assert.ok(recusada.camposCrianca.cartaoPeriodoPagoAte.getTime() - agora.getTime() <= 3 * 86400000)
+})
+test('plano família espelha para criança nova e ignora inativa como fonte', () => {
+  const agora = new Date('2026-12-28T12:00:00Z')
+  const campos = camposPlanoFamilia([
+    { status: 'inativo', assinaturaAtiva: true, assinaturaStatus: 'ativa', plano: 'assinatura' },
+    { status: 'ativo', plano: 'pix', pixStatus: 'pago', assinaturaInicio: agora, pixExpiraEm: new Date('2027-01-27T12:00:00Z') },
+    { status: 'ativo' },
+  ], agora)
+  assert.equal(campos.plano, 'pix')
+  assert.equal(chaveEventoMP({ status: 'approved', status_detail: 'partially_refunded', transaction_amount_refunded: 5 }), 'approved|partially_refunded|5')
+})

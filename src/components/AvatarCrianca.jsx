@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { fotoExibivel } from "../utils/fotoUpload";
 // Avatar da criança: foto enviada pelo responsável (prioridade),
 // avatar ilustrado em SVG escolhido no painel, emoji antigo (contas
 // existentes) ou a inicial do nome. Tudo desenhado no código —
@@ -138,6 +140,7 @@ export function ehAvatarSvg(avatar) {
 }
 
 export default function AvatarCrianca({ fotoUrl, avatar, nome, tamanho = 56, borda = "rgba(255,255,255,0.35)" }) {
+  const [fotoQuebrada, setFotoQuebrada] = useState(false);
   const base = {
     width: tamanho,
     height: tamanho,
@@ -151,7 +154,7 @@ export default function AvatarCrianca({ fotoUrl, avatar, nome, tamanho = 56, bor
     background: "rgba(255,255,255,0.15)",
     boxSizing: "border-box",
   };
-  if (typeof fotoUrl === "string" && (fotoUrl.startsWith("https://") || /^data:image\/(jpeg|png|webp);base64,/.test(fotoUrl))) {
+  if (fotoExibivel(fotoUrl) && !fotoQuebrada) {
     return (
       <div style={base}>
         <img
@@ -160,6 +163,7 @@ export default function AvatarCrianca({ fotoUrl, avatar, nome, tamanho = 56, bor
           width={tamanho}
           height={tamanho}
           loading="lazy"
+          onError={() => setFotoQuebrada(true)}
           style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
         />
       </div>

@@ -58,12 +58,34 @@ export function planoAtivoCliente(dados, agora = new Date()) {
     primeiraCobrancaEm: agendado ? inicioCartao : null,
   };
 
+  const pagoAte = paraDataCliente(dados.cartaoPeriodoPagoAte);
+  const cobrancaRuim = ["recusada", "reembolsada", "chargeback", "mediacao"]
+    .includes(dados.cartaoCobrancaStatus);
+  const periodoCartaoVencido = pagoAte && pagoAte.getTime() <= agora.getTime() &&
+    (cobrancaRuim || dados.cartaoCobrancaStatus === "aguardando");
   // Cartão agendado cujo início já chegou vale como ativo, mesmo
-  // antes de o job diário trocar o status.
-  if ((dados.assinaturaAtiva === true && dados.assinaturaStatus === "ativa") ||
+  // antes de o job diário trocar o status — mas só dentro do período
+  // pago/carência gravado pelo servidor quando ele existe.
+  if (!periodoCartaoVencido && !(cobrancaRuim && !pagoAte) &&
+      ((dados.assinaturaAtiva === true && dados.assinaturaStatus === "ativa") ||
       (dados.assinaturaStatus === "agendada" && inicioCartao &&
-       inicioCartao.getTime() <= agora.getTime()))
-    return { ativo: true, tipo: "cartao", diasRestantes: null, expiraEm: null, ...extra };
+       inicioCartao.getTime() <= agora.getTime())))
+    return { ativo: true, tipo: "cartao", diasRestantes: null, expiraEm: pagoAte, ...extra };
+  // Agendada durante um período anterior já pago: a ponte continua.
+  if (agendado) {
+    const ponte = paraDataCliente(dados.acessoAte);
+    const expiraPixPonte = dados.plano === "pix" && dados.pixStatus === "pago"
+      ? expiracaoPixCliente(dados) : null;
+    const fimPonte = [ponte, expiraPixPonte].filter(Boolean)
+      .sort((a, b) => b.getTime() - a.getTime())[0] || null;
+    if (fimPonte && fimPonte.getTime() > agora.getTime())
+      return {
+        ativo: true,
+        tipo: expiraPixPonte && fimPonte.getTime() === expiraPixPonte.getTime() ? "pix" : "cartao",
+        diasRestantes: Math.ceil((fimPonte.getTime() - agora.getTime()) / (24 * 60 * 60 * 1000)),
+        expiraEm: fimPonte, ...extra,
+      };
+  }
 
   // Cartão cancelado/pausado: acesso até o fim do período já pago
   // (acessoAte gravado pelo webhook), depois bloqueia. Se o Pix

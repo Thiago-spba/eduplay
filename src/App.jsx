@@ -415,7 +415,7 @@ export default function App() {
   // ── 5. Painel do responsável ──
   if (isRotaPais) {
     if (!authChecked) return null;
-    if (!paisUser) return <Navigate to="/login" replace />;
+    if (!paisUser) return <Navigate to={`/login?destino=${encodeURIComponent(window.location.pathname + window.location.search)}`} replace />;
     return (
       <Suspense fallback={PageLoader}>
         <div
@@ -442,7 +442,7 @@ export default function App() {
   // ── 6. Painel admin (só thiago.rpba@gmail.com) ──
   if (isRotaAdmin) {
     if (!authChecked) return null;
-    if (!paisUser) return <Navigate to="/login" replace />;
+    if (!paisUser) return <Navigate to={`/login?destino=${encodeURIComponent(window.location.pathname + window.location.search)}`} replace />;
     if (paisUser.email !== ADMIN_EMAIL) return <Navigate to="/" replace />;
     return (
       <Suspense fallback={PageLoader}>

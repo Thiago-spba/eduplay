@@ -4,7 +4,7 @@
 // busca os documentos, chama estas funções dentro de uma transação e
 // grava o resultado junto com o registro em `pagamentosProcessados`.
 const crypto = require('crypto')
-const { cartaoAtivo, cartaoAgendado, pixValido, expiracaoPix, inicioCartao, paraData } = require('./plano')
+const { cartaoAtivo, cartaoAgendado, pixValido, expiracaoPix, inicioCartao, paraData, fimTrialDaCrianca } = require('./plano')
 
 const VALOR_PLANO = 20
 const VALOR_ANUAL = 180
@@ -40,15 +40,25 @@ const hashCodigo = (codigo) =>
 // HMAC-SHA256 com a chave secreta do webhook (painel MP → Webhooks).
 // Se o data.id for alfanumérico, o MP assina em minúsculas.
 function montarManifestMP({ dataId, xRequestId, ts }) {
-  return `id:${String(dataId).toLowerCase()};request-id:${xRequestId};ts:${ts};`
+  // Documentação oficial: par ausente é omitido do manifest, não
+  // substituído pelo corpo da notificação.
+  const partes = []
+  if (dataId !== undefined && dataId !== null && String(dataId) !== '') {
+    partes.push(`id:${String(dataId).toLowerCase()};`)
+  }
+  if (xRequestId) partes.push(`request-id:${xRequestId};`)
+  partes.push(`ts:${ts};`)
+  return partes.join('')
 }
 
 function validarAssinaturaWebhookMP({ secret, xSignature, xRequestId, dataId }) {
   // Fail-closed: sem secret configurado, nenhum webhook é aceito.
   if (!secret || typeof secret !== 'string' || !secret.trim()) return false
   if (!xSignature || typeof xSignature !== 'string') return false
-  if (!xRequestId || typeof xRequestId !== 'string') return false
-  if (dataId === undefined || dataId === null || String(dataId) === '') return false
+  // Pelo menos um identificador assinado precisa existir; só ts
+  // permitiria reaproveitar a assinatura para outro recurso.
+  const temDataId = dataId !== undefined && dataId !== null && String(dataId) !== ''
+  if (!temDataId && !xRequestId) return false
 
   let ts = null
   let v1 = null
@@ -69,6 +79,40 @@ function validarAssinaturaWebhookMP({ secret, xSignature, xRequestId, dataId }) 
   return a.length === b.length && crypto.timingSafeEqual(a, b)
 }
 
+// Chave de idempotência financeira: status sozinho escondia transição
+// importante (approved -> approved/partially_refunded). Inclui detalhe
+// e valor estornado quando o Mercado Pago os informa.
+function chaveEventoMP(recurso) {
+  const status = recurso?.status || ''
+  const detalhe = recurso?.status_detail || recurso?.payment?.status_detail || ''
+  const estornado = recurso?.transaction_amount_refunded ??
+    recurso?.payment?.transaction_amount_refunded ?? ''
+  return `${status}|${detalhe}|${estornado}`
+}
+function jaProcessado(statusProcessado, recurso) {
+  if (!statusProcessado) return false
+  if (statusProcessado === chaveEventoMP(recurso)) return true
+  // Legado: registros antigos guardavam só o status. Eles só valem
+  // como replay se não houver detalhe/estorno novo para aplicar.
+  if (!String(statusProcessado).includes('|') &&
+      statusProcessado === recurso?.status) {
+    const detalhe = recurso?.status_detail || recurso?.payment?.status_detail || ''
+    const estornado = Number(recurso?.transaction_amount_refunded ||
+      recurso?.payment?.transaction_amount_refunded || 0)
+    return !detalhe || (detalhe === 'accredited' && !(estornado > 0))
+  }
+  return false
+}
+function somarMesesClamp(data, meses) {
+  const d = new Date(data)
+  const dia = d.getUTCDate()
+  d.setUTCDate(1)
+  d.setUTCMonth(d.getUTCMonth() + meses)
+  const ultimoDia = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate()
+  d.setUTCDate(Math.min(dia, ultimoDia))
+  return d
+}
+
 // Fim do período já pago do cartão, para o cancelamento não bloquear
 // na hora: vale a próxima cobrança que o Mercado Pago informa
 // (next_payment_date); sem ela (ou já vencida), projeta os ciclos a
@@ -76,6 +120,12 @@ function validarAssinaturaWebhookMP({ secret, xSignature, xRequestId, dataId }) 
 // até passar de agora. Sem início conhecido, não inventa período:
 // acesso encerra agora.
 function fimPeriodoPagoCartao({ assinatura, dadosCrianca, agora = new Date() }) {
+  // Período pago confirmado por cobrança aprovada manda. next_payment_date
+  // é só a próxima tentativa de débito, não prova de pagamento.
+  const pagoAte = paraData(dadosCrianca?.cartaoPeriodoPagoAte)
+  if (pagoAte) return pagoAte
+  if (['recusada', 'reembolsada', 'chargeback', 'mediacao']
+      .includes(dadosCrianca?.cartaoCobrancaStatus)) return agora
   const proxima = assinatura?.next_payment_date
     ? new Date(assinatura.next_payment_date) : null
   if (proxima && !Number.isNaN(proxima.getTime()) && proxima.getTime() > agora.getTime()) {
@@ -86,9 +136,9 @@ function fimPeriodoPagoCartao({ assinatura, dadosCrianca, agora = new Date() }) 
   if (!inicio || Number.isNaN(inicio.getTime())) return agora
   const periodoCartao = dadosCrianca?.assinaturaCartaoPeriodo || dadosCrianca?.planoPeriodo
   const meses = periodoCartao === 'anual' ? 12 : 1
-  const fim = new Date(inicio)
+  let fim = new Date(inicio)
   for (let i = 0; i < 600 && fim.getTime() <= agora.getTime(); i++) {
-    fim.setMonth(fim.getMonth() + meses)
+    fim = somarMesesClamp(fim, meses)
   }
   return fim
 }
@@ -100,121 +150,72 @@ const planoDoValor = (valor, moeda) =>
   moeda === MOEDA_PLANO ? PLANOS[Number(valor)] || null : null
 const valorMoedaOk = (valor, moeda) => !!planoDoValor(valor, moeda)
 
-// ── Decisão: pagamento avulso (Pix) ───────────────────────────────────
-// Entradas já conferidas na API do MP pelo index.js (nunca confiar no
-// corpo da notificação). `vinculado` = o ID consta como checkout
-// pendente criado por nós para esta criança, ou como ID atual/legado
-// gravado (criança legada ou doc do responsável). `statusProcessado`
-// é o último status já aplicado deste payment id (idempotência).
-// Retorna { acao, motivo, camposCrianca?, idAtualPix? }.
-function decidirPagamento({ pagamento, dadosCrianca, idAtualPix, vinculado, statusProcessado, valorEsperado = null, agora = new Date() }) {
-  const status = pagamento?.status
-  const id = pagamento?.id
+// ── Histórico de Pix empilhado ───────────────────────────────────────
+// Fica no documento do responsável (servidor), nunca no da criança.
+// Cada segmento guarda base/fim/dias para estorno de qualquer compra
+// recalcular o restante sem apagar período de outra compra.
+function normalizarHistoricoPix(historico) {
+  if (!Array.isArray(historico)) return []
+  return historico.map((e) => ({
+    id: e?.id,
+    base: paraData(e?.base),
+    expiraDepois: paraData(e?.expiraDepois),
+    dias: Number(e?.dias) || 0,
+  })).filter((e) => e.id != null && e.base && e.expiraDepois && e.dias > 0)
+}
+function restanteHistoricoPix(historico, agora) {
+  return normalizarHistoricoPix(historico).reduce((total, e) => {
+    const inicioRestante = Math.max(agora.getTime(), e.base.getTime())
+    const restante = Math.max(0, e.expiraDepois.getTime() - inicioRestante)
+    return total + Math.min(e.dias * 86400000, restante)
+  }, 0)
+}
 
-  // Anti-replay: o mesmo payment id com o mesmo status já foi aplicado.
-  // Reenviar a confirmação de um Pix aprovado antigo NÃO reinicia os
-  // 30 dias; reenviar um reembolso antigo NÃO derruba plano novo.
-  if (statusProcessado && statusProcessado === status) {
+// ── Decisão: pagamento avulso (Pix) ───────────────────────────────────
+function decidirPagamento({ pagamento, dadosCrianca, idAtualPix, vinculado, statusProcessado, valorEsperado = null, historicoPix = [], agora = new Date() }) {
+  const status = pagamento?.status
+  const detalhe = pagamento?.status_detail || ''
+  const id = pagamento?.id
+  const historico = normalizarHistoricoPix(historicoPix)
+
+  if (jaProcessado(statusProcessado, pagamento)) {
     return { acao: 'ignorar', motivo: 'ja_processado' }
   }
   if (!vinculado) return { acao: 'ignorar', motivo: 'sem_vinculo' }
 
   const ehPix = pagamento.payment_method_id === 'pix' ||
     pagamento.payment_type_id === 'bank_transfer'
+  const temCartao = cartaoAtivo(dadosCrianca, agora)
+  const temCartaoAgendado = cartaoAgendado(dadosCrianca, agora)
+  const entradaAtual = historico.find((e) => mesmoId(e.id, id))
+  const ehAtual = mesmoId(id, idAtualPix) || !!entradaAtual
 
-  if (status === 'approved') {
-    // Cobrança recorrente de cartão também gera "payment": não é Pix
-    // e não pode virar plano Pix (quem ativa cartão é o preapproval).
-    if (!ehPix) return { acao: 'ignorar', motivo: 'nao_e_pix' }
-    const planoPix = planoDoValor(pagamento.transaction_amount, pagamento.currency_id)
-    // Checkout da família: o valor pago tem que ser o do checkout criado
-    // (quantidade de filhos na hora da compra), não qualquer valor válido.
-    if (!planoPix || (valorEsperado != null && Number(pagamento.transaction_amount) !== Number(valorEsperado))) {
-      return { acao: 'ignorar', motivo: 'valor_moeda_divergente' }
-    }
-    // Renovação antecipada EMPILHA (28/12/2026): quem renova com
-    // 5 dias restantes e compra 30 fica com 35 — a nova expiração é
-    // a expiração atual + período comprado, nunca agora + período
-    // apagando o que já estava pago. Vencido/inexistente: agora + período.
-    const pixAtualValido = pixValido(dadosCrianca, agora)
-    const expiraAtual = pixAtualValido ? expiracaoPix(dadosCrianca) : null
-    const base = expiraAtual && expiraAtual.getTime() > agora.getTime()
-      ? expiraAtual : agora
-    const novaExpiracao = new Date(
-      base.getTime() + planoPix.dias * 24 * 60 * 60 * 1000)
-    const inicioPix = pixAtualValido
-      ? (paraData(dadosCrianca?.assinaturaInicio) || agora) : agora
-    return {
-      acao: 'ativar_pix',
-      motivo: `pix_aprovado_${planoPix.periodo}`,
-      idAtualPix: id,
-      camposCrianca: {
-        assinaturaAtiva: true,
-        plano: 'pix',
-        pixStatus: 'pago',
-        planoPeriodo: planoPix.periodo,
-        planoQtdFilhos: planoPix.qtdFilhos,
-        assinaturaInicio: inicioPix,
-        // Duração total do período vigente (início -> expiração),
-        // para qualquer cálculo derivado bater com pixExpiraEm.
-        pixDuracaoDias: Math.max(planoPix.dias,
-          Math.ceil((novaExpiracao.getTime() - inicioPix.getTime()) /
-            (24 * 60 * 60 * 1000))),
-        pixUltimaDuracaoDias: planoPix.dias,
-        pixDiasRestantes: Math.ceil(
-          (novaExpiracao.getTime() - agora.getTime()) /
-            (24 * 60 * 60 * 1000)),
-        pixExpiraEm: novaExpiracao,
-        // Para reembolso da última compra devolver só o período dela,
-        // sem apagar os dias que já estavam pagos antes.
-        pixExpiraAntesUltimoPagamento: expiraAtual || null,
-      },
-    }
-  }
-
-  if (['refunded', 'charged_back', 'cancelled'].includes(status)) {
-    // Só derruba se este pagamento é o Pix ATUAL da criança. Reembolso/
-    // cancelamento de Pix antigo (já substituído) ou de checkout que
-    // nunca ativou não toca no plano vigente (ex.: cartão ativo).
-    if (!mesmoId(id, idAtualPix)) {
-      return { acao: 'registrar', motivo: 'pagamento_nao_atual' }
-    }
-    const temCartao = cartaoAtivo(dadosCrianca, agora)
-    const temCartaoAgendado = cartaoAgendado(dadosCrianca, agora)
-    // Reembolso da renovação empilhada: volta para a expiração que
-    // existia antes dela, se ainda estiver no futuro.
-    const expiraAnterior = paraData(dadosCrianca?.pixExpiraAntesUltimoPagamento)
-    if (expiraAnterior && expiraAnterior.getTime() > agora.getTime()) {
-      const inicioPix = paraData(dadosCrianca?.assinaturaInicio) || agora
+  // Chargeback devolvido ao vendedor: o dinheiro voltou, restaura o
+  // período que estava suspenso, sem comprar dias novos.
+  if (status === 'charged_back' && detalhe === 'reimbursed' && ehAtual) {
+    const expira = expiracaoPix(dadosCrianca)
+    if (expira && expira.getTime() > agora.getTime()) {
       return {
-        acao: 'derrubar_pix',
-        motivo: `pix_${status}_restaura_anterior`,
-        idAtualPix: null,
+        acao: 'ativar_pix', motivo: 'pix_chargeback_reembolsado_ao_vendedor',
+        idAtualPix: id, historicoPix: historico,
         camposCrianca: {
-          pixStatus: 'pago',
-          pixExpiraEm: expiraAnterior,
-          pixExpiraAntesUltimoPagamento: null,
-          pixDuracaoDias: Math.ceil(
-            (expiraAnterior.getTime() - inicioPix.getTime()) /
-              (24 * 60 * 60 * 1000)),
-          pixDiasRestantes: Math.ceil(
-            (expiraAnterior.getTime() - agora.getTime()) /
-              (24 * 60 * 60 * 1000)),
-          assinaturaAtiva: true,
-          plano: 'pix',
+          assinaturaAtiva: true, plano: 'pix', pixStatus: 'pago',
+          pixExpiraEm: expira,
+          pixDiasRestantes: Math.ceil((expira.getTime() - agora.getTime()) / 86400000),
         },
       }
     }
+    return { acao: 'registrar', motivo: 'pix_chargeback_reimbursed_vencido' }
+  }
+
+  // Mediação/contestação: suspende só o Pix contestado. Se voltar a
+  // approved, restaura a expiração original (não empilha de novo).
+  if (status === 'in_mediation' && ehPix && ehAtual) {
     return {
-      acao: 'derrubar_pix',
-      motivo: `pix_${status}`,
-      idAtualPix: null,
+      acao: 'derrubar_pix', motivo: 'pix_in_mediation', idAtualPix: id,
+      historicoPix: historico,
       camposCrianca: {
-        pixStatus: status,
-        pixDiasRestantes: 0,
-        pixExpiraAntesUltimoPagamento: null,
-        // Reembolso do Pix não derruba cartão ativo; cartão agendado
-        // continua agendado e passa a valer na data dele.
+        pixStatus: 'in_mediation', pixDiasRestantes: 0,
         assinaturaAtiva: temCartao,
         plano: temCartao ? 'assinatura' : 'expirado',
         ...(temCartaoAgendado ? { assinaturaStatus: 'agendada' } : {}),
@@ -222,10 +223,287 @@ function decidirPagamento({ pagamento, dadosCrianca, idAtualPix, vinculado, stat
     }
   }
 
-  // pending/in_process/rejected/expired de checkout que não ativou:
-  // só registra. Em especial, NUNCA sobrescrever pixStatus 'pago' de
-  // um plano vigente por causa de um checkout novo abandonado.
+  if (status === 'approved') {
+    if (!ehPix) return { acao: 'ignorar', motivo: 'nao_e_pix' }
+    const planoPix = planoDoValor(pagamento.transaction_amount, pagamento.currency_id)
+    if (!planoPix || (valorEsperado != null && Number(pagamento.transaction_amount) !== Number(valorEsperado))) {
+      return { acao: 'ignorar', motivo: 'valor_moeda_divergente' }
+    }
+    const estornado = Number(pagamento.transaction_amount_refunded || 0)
+    const total = Number(pagamento.transaction_amount || 0)
+    const parcial = detalhe === 'partially_refunded' || estornado > 0
+
+    // Voltou de mediação/chargeback: restaura, não empilha.
+    if (ehAtual && ['in_mediation', 'charged_back'].includes(dadosCrianca?.pixStatus)) {
+      const expira = expiracaoPix(dadosCrianca)
+      if (expira && expira.getTime() > agora.getTime() && !parcial) {
+        return {
+          acao: 'ativar_pix', motivo: 'pix_restaurado_apos_contestacao',
+          idAtualPix: id, historicoPix: historico,
+          camposCrianca: {
+            assinaturaAtiva: true, plano: 'pix', pixStatus: 'pago',
+            pixExpiraEm: expira,
+            pixDiasRestantes: Math.ceil((expira.getTime() - agora.getTime()) / 86400000),
+          },
+        }
+      }
+    }
+
+    // Estorno parcial de compra já ativa: encurta proporcionalmente
+    // o segmento dela, sem derrubar dias de outras compras.
+    if (parcial && entradaAtual) {
+      const fracaoRestante = total > 0 ? Math.max(0, 1 - estornado / total) : 0
+      const diasRestantesSegmento = Math.floor(entradaAtual.dias * fracaoRestante)
+      const novoHistorico = historico.map((e) => mesmoId(e.id, id)
+        ? { ...e, dias: diasRestantesSegmento,
+            expiraDepois: new Date(e.base.getTime() + diasRestantesSegmento * 86400000) }
+        : e).filter((e) => e.dias > 0)
+      const restanteMs = restanteHistoricoPix(novoHistorico, agora)
+      if (restanteMs <= 0) {
+        return {
+          acao: 'derrubar_pix', motivo: 'pix_estorno_parcial_total',
+          idAtualPix: novoHistorico.length ? novoHistorico[novoHistorico.length - 1].id : null,
+          historicoPix: novoHistorico,
+          camposCrianca: {
+            pixStatus: 'refunded', pixDiasRestantes: 0,
+            pixExpiraAntesUltimoPagamento: null,
+            assinaturaAtiva: temCartao,
+            plano: temCartao ? 'assinatura' : 'expirado',
+            ...(temCartaoAgendado ? { assinaturaStatus: 'agendada' } : {}),
+          },
+        }
+      }
+      const novaExpiracao = new Date(agora.getTime() + restanteMs)
+      return {
+        acao: 'ativar_pix', motivo: 'pix_estorno_parcial_proporcional',
+        idAtualPix: novoHistorico[novoHistorico.length - 1].id,
+        historicoPix: novoHistorico,
+        camposCrianca: {
+          assinaturaAtiva: true, plano: 'pix', pixStatus: 'pago',
+          pixExpiraEm: novaExpiracao,
+          pixDiasRestantes: Math.ceil(restanteMs / 86400000),
+        },
+      }
+    }
+
+    const diasEfetivos = parcial && total > 0
+      ? Math.floor(planoPix.dias * Math.max(0, 1 - estornado / total))
+      : planoPix.dias
+    if (diasEfetivos <= 0) return { acao: 'ignorar', motivo: 'pix_totalmente_estornado' }
+
+    // Empilha sobre Pix vigente e também sobre o trial: pagar durante
+    // o teste não faz o período pago correr junto com os dias grátis.
+    const pixAtualValido = pixValido(dadosCrianca, agora)
+    const expiraAtual = pixAtualValido ? expiracaoPix(dadosCrianca) : null
+    const fimTrial = fimTrialDaCrianca(dadosCrianca, agora)
+    const base = [agora, expiraAtual, fimTrial].filter(Boolean)
+      .sort((a, b) => b.getTime() - a.getTime())[0]
+    const novaExpiracao = new Date(base.getTime() + diasEfetivos * 86400000)
+    const inicioPix = pixAtualValido
+      ? (paraData(dadosCrianca?.assinaturaInicio) || base) : base
+    const novoHistorico = [...historico.filter((e) => !mesmoId(e.id, id)), {
+      id, base, expiraDepois: novaExpiracao, dias: diasEfetivos,
+    }]
+    return {
+      acao: 'ativar_pix',
+      motivo: `pix_aprovado_${planoPix.periodo}`,
+      idAtualPix: id,
+      historicoPix: novoHistorico,
+      camposCrianca: {
+        assinaturaAtiva: true,
+        plano: 'pix',
+        pixStatus: 'pago',
+        planoPeriodo: planoPix.periodo,
+        planoQtdFilhos: planoPix.qtdFilhos,
+        assinaturaInicio: inicioPix,
+        pixDuracaoDias: Math.max(diasEfetivos,
+          Math.ceil((novaExpiracao.getTime() - inicioPix.getTime()) / 86400000)),
+        pixUltimaDuracaoDias: diasEfetivos,
+        pixDiasRestantes: Math.ceil((novaExpiracao.getTime() - agora.getTime()) / 86400000),
+        pixExpiraEm: novaExpiracao,
+        pixExpiraAntesUltimoPagamento: expiraAtual || null,
+      },
+    }
+  }
+
+  if (['refunded', 'charged_back', 'cancelled'].includes(status)) {
+    if (!ehAtual) return { acao: 'registrar', motivo: 'pagamento_nao_atual' }
+    // Com histórico, remove só o segmento estornado e recalcula.
+    if (entradaAtual) {
+      const novoHistorico = historico.filter((e) => !mesmoId(e.id, id))
+      const restanteMs = restanteHistoricoPix(novoHistorico, agora)
+      if (restanteMs > 0) {
+        const novaExpiracao = new Date(agora.getTime() + restanteMs)
+        const inicioPix = paraData(dadosCrianca?.assinaturaInicio) || agora
+        return {
+          acao: 'derrubar_pix', motivo: `pix_${status}_restaura_restante`,
+          idAtualPix: novoHistorico[novoHistorico.length - 1].id,
+          historicoPix: novoHistorico,
+          camposCrianca: {
+            pixStatus: 'pago', pixExpiraEm: novaExpiracao,
+            pixExpiraAntesUltimoPagamento: novoHistorico.length > 1
+              ? novoHistorico[novoHistorico.length - 2].expiraDepois : null,
+            pixDuracaoDias: Math.ceil((novaExpiracao.getTime() - inicioPix.getTime()) / 86400000),
+            pixDiasRestantes: Math.ceil(restanteMs / 86400000),
+            assinaturaAtiva: true, plano: 'pix',
+          },
+        }
+      }
+      return {
+        acao: 'derrubar_pix', motivo: `pix_${status}`,
+        // Chargeback pode ser revertido (reimbursed): mantém o ID
+        // atual suspenso para conseguir restaurar depois.
+        idAtualPix: status === 'charged_back' ? id : null,
+        historicoPix: status === 'charged_back' ? historico : novoHistorico,
+        camposCrianca: {
+          pixStatus: status, pixDiasRestantes: 0,
+          pixExpiraAntesUltimoPagamento: null,
+          assinaturaAtiva: temCartao,
+          plano: temCartao ? 'assinatura' : 'expirado',
+          ...(temCartaoAgendado ? { assinaturaStatus: 'agendada' } : {}),
+        },
+      }
+    }
+    // Legado sem histórico: restaura expiração anterior conhecida.
+    const expiraAnterior = paraData(dadosCrianca?.pixExpiraAntesUltimoPagamento)
+    if (expiraAnterior && expiraAnterior.getTime() > agora.getTime()) {
+      const inicioPix = paraData(dadosCrianca?.assinaturaInicio) || agora
+      return {
+        acao: 'derrubar_pix', motivo: `pix_${status}_restaura_anterior`,
+        idAtualPix: null, historicoPix: historico,
+        camposCrianca: {
+          pixStatus: 'pago', pixExpiraEm: expiraAnterior,
+          pixExpiraAntesUltimoPagamento: null,
+          pixDuracaoDias: Math.ceil((expiraAnterior.getTime() - inicioPix.getTime()) / 86400000),
+          pixDiasRestantes: Math.ceil((expiraAnterior.getTime() - agora.getTime()) / 86400000),
+          assinaturaAtiva: true, plano: 'pix',
+        },
+      }
+    }
+    return {
+      acao: 'derrubar_pix', motivo: `pix_${status}`,
+      idAtualPix: status === 'charged_back' ? id : null,
+      historicoPix: historico,
+      camposCrianca: {
+        pixStatus: status, pixDiasRestantes: 0,
+        pixExpiraAntesUltimoPagamento: null,
+        assinaturaAtiva: temCartao,
+        plano: temCartao ? 'assinatura' : 'expirado',
+        ...(temCartaoAgendado ? { assinaturaStatus: 'agendada' } : {}),
+      },
+    }
+  }
+
   return { acao: 'registrar', motivo: `status_${status || 'desconhecido'}` }
+}
+
+// ── Decisão: cobrança recorrente do cartão ────────────────────────────
+// authorized do preapproval só prova meio de pagamento válido. Quem
+// prova período pago é a cobrança (subscription_authorized_payment /
+// payment da assinatura): aprovada grava período; recusada/reembolsada/
+// chargeback encerra depois da carência/período já pago.
+function decidirCobrancaCartao({ cobranca, dadosCrianca, vinculado, statusProcessado, agora = new Date() }) {
+  const pagamento = cobranca?.payment || cobranca || {}
+  const status = pagamento.status || cobranca?.status
+  const detalhe = pagamento.status_detail || cobranca?.status_detail || ''
+  const recursoChave = { status, status_detail: detalhe,
+    transaction_amount_refunded: pagamento.transaction_amount_refunded }
+  if (jaProcessado(statusProcessado, recursoChave)) {
+    return { acao: 'ignorar', motivo: 'ja_processado' }
+  }
+  if (!vinculado) return { acao: 'ignorar', motivo: 'sem_vinculo' }
+  const valor = cobranca?.transaction_amount ?? pagamento.transaction_amount
+  const moeda = cobranca?.currency_id ?? pagamento.currency_id
+  const planoCartao = planoDoValor(valor, moeda)
+  if (!planoCartao) return { acao: 'ignorar', motivo: 'valor_moeda_divergente' }
+  const debito = paraData(cobranca?.debit_date) || paraData(pagamento.date_approved) ||
+    paraData(pagamento.date_created) || agora
+  const temPix = pixValido(dadosCrianca, agora)
+  const expiraPix = temPix ? expiracaoPix(dadosCrianca) : null
+  const pagoAteAtual = paraData(dadosCrianca?.cartaoPeriodoPagoAte)
+  const cancelada = ['cancelled', 'paused'].includes(dadosCrianca?.assinaturaStatus)
+
+  if (status === 'approved' && detalhe !== 'partially_refunded' &&
+      !(Number(pagamento.transaction_amount_refunded || 0) > 0)) {
+    const meses = planoCartao.periodo === 'anual' ? 12 : 1
+    const fim = somarMesesClamp(debito, meses)
+    const pagoAte = pagoAteAtual && pagoAteAtual.getTime() > fim.getTime()
+      ? pagoAteAtual : fim
+    return {
+      acao: 'ativar_cartao', motivo: 'cobranca_cartao_aprovada',
+      camposCrianca: {
+        assinaturaAtiva: true,
+        assinaturaStatus: cancelada ? dadosCrianca.assinaturaStatus : 'ativa',
+        plano: temPix && expiraPix.getTime() > agora.getTime() ? 'pix' : 'assinatura',
+        planoPeriodo: planoCartao.periodo,
+        planoQtdFilhos: planoCartao.qtdFilhos,
+        assinaturaCartaoPeriodo: planoCartao.periodo,
+        assinaturaCartaoQtdFilhos: planoCartao.qtdFilhos,
+        cartaoCobrancaStatus: 'paga',
+        cartaoPeriodoPagoAte: pagoAte,
+        cartaoUltimaCobrancaEm: debito,
+        acessoAte: cancelada ? pagoAte : null,
+        primeiraCobrancaCartaoEm: null,
+      },
+    }
+  }
+
+  const parcial = status === 'approved' &&
+    (detalhe === 'partially_refunded' || Number(pagamento.transaction_amount_refunded || 0) > 0)
+  if (parcial || ['refunded', 'charged_back', 'in_mediation', 'rejected', 'cancelled'].includes(status)) {
+    if (status === 'charged_back' && detalhe === 'reimbursed') {
+      const meses = planoCartao.periodo === 'anual' ? 12 : 1
+      const pagoAte = pagoAteAtual || somarMesesClamp(debito, meses)
+      return {
+        acao: 'ativar_cartao', motivo: 'cobranca_chargeback_reembolsado_ao_vendedor',
+        camposCrianca: {
+          assinaturaAtiva: pagoAte.getTime() > agora.getTime(),
+          assinaturaStatus: cancelada ? dadosCrianca.assinaturaStatus : 'ativa',
+          plano: temPix ? 'pix' : 'assinatura',
+          cartaoCobrancaStatus: 'paga', cartaoPeriodoPagoAte: pagoAte,
+          cartaoUltimaCobrancaEm: debito,
+        },
+      }
+    }
+    let pagoAte = pagoAteAtual
+    let cobrancaStatus = 'recusada'
+    if (parcial) {
+      const total = Number(valor || 0)
+      const estornado = Number(pagamento.transaction_amount_refunded || 0)
+      const meses = planoCartao.periodo === 'anual' ? 12 : 1
+      const fimCheio = somarMesesClamp(debito, meses)
+      const duracao = fimCheio.getTime() - debito.getTime()
+      pagoAte = new Date(debito.getTime() +
+        Math.floor(duracao * Math.max(0, 1 - (total ? estornado / total : 1))))
+      cobrancaStatus = 'reembolsada'
+    } else if (status === 'refunded') {
+      pagoAte = agora; cobrancaStatus = 'reembolsada'
+    } else if (status === 'charged_back') {
+      pagoAte = agora; cobrancaStatus = 'chargeback'
+    } else if (status === 'in_mediation') {
+      pagoAte = agora; cobrancaStatus = 'mediacao'
+    } else {
+      // Recusa: carência curta para nova tentativa do MP/atualizar
+      // cartão, sem transformar authorized em acesso eterno.
+      const carencia = new Date(debito.getTime() + 3 * 86400000)
+      pagoAte = pagoAteAtual && pagoAteAtual.getTime() > carencia.getTime()
+        ? pagoAteAtual : carencia
+    }
+    const dentro = pagoAte && pagoAte.getTime() > agora.getTime()
+    return {
+      acao: 'derrubar_cartao', motivo: `cobranca_cartao_${status}`,
+      camposCrianca: {
+        assinaturaAtiva: temPix || dentro,
+        assinaturaStatus: cancelada ? dadosCrianca.assinaturaStatus : 'ativa',
+        plano: temPix ? 'pix' : dentro ? 'assinatura' : 'expirado',
+        cartaoCobrancaStatus: cobrancaStatus,
+        cartaoPeriodoPagoAte: pagoAte,
+        cartaoUltimaCobrancaEm: debito,
+        acessoAte: cancelada ? pagoAte : dadosCrianca?.acessoAte || null,
+      },
+    }
+  }
+  return { acao: 'registrar', motivo: `cobranca_status_${status || 'desconhecido'}` }
 }
 
 // ── Decisão: assinatura recorrente (preapproval / cartão) ─────────────
@@ -233,18 +511,15 @@ function decidirPreapproval({ assinatura, dadosCrianca, idAtualPreapproval, vinc
   const status = assinatura?.status
   const id = assinatura?.id
 
-  if (statusProcessado && statusProcessado === status) {
+  if (jaProcessado(statusProcessado, assinatura)) {
     return { acao: 'ignorar', motivo: 'ja_processado' }
   }
   if (!vinculado) return { acao: 'ignorar', motivo: 'sem_vinculo' }
 
   if (status === 'authorized') {
-    // Só ativa com valor/moeda exatos do plano, presentes na resposta.
     const valor = assinatura.auto_recurring?.transaction_amount
     const moeda = assinatura.auto_recurring?.currency_id
     const planoCartao = planoDoValor(valor, moeda)
-    // Valor e frequência têm que bater: 20 = mensal (1 mês),
-    // 180 = anual (12 meses). Frequência ausente = legado mensal.
     const freq = assinatura.auto_recurring?.frequency
     const freqTipo = assinatura.auto_recurring?.frequency_type
     const freqOk = planoCartao && (freq == null ||
@@ -253,38 +528,38 @@ function decidirPreapproval({ assinatura, dadosCrianca, idAtualPreapproval, vinc
         (valorEsperado != null && Number(valor) !== Number(valorEsperado))) {
       return { acao: 'ignorar', motivo: 'valor_moeda_divergente' }
     }
-    // Já há outro cartão ativo OU agendado: checkout duplicado
-    // autorizado depois não troca a assinatura vigente.
     if ((cartaoAtivo(dadosCrianca, agora) || cartaoAgendado(dadosCrianca, agora)) &&
         !mesmoId(id, idAtualPreapproval)) {
       return { acao: 'registrar', motivo: 'cartao_ja_ativo' }
     }
     const temPix = pixValido(dadosCrianca, agora)
     const expiraPix = temPix ? expiracaoPix(dadosCrianca) : null
-    // Anti-cobrança dupla: a primeira cobrança é a maior data entre
-    // o start_date do Mercado Pago, a data calculada no servidor ao
-    // criar o checkout e o fim do Pix vigente. Checkout legado sem
-    // start_date, autorizado durante o Pix, fica agendado até o Pix
-    // acabar para o acesso nunca contar o mesmo período duas vezes.
+    const ponte = paraData(dadosCrianca?.acessoAte)
+    const ponteValida = ponte && ponte.getTime() > agora.getTime() ? ponte : null
+    const fimTrial = fimTrialDaCrianca(dadosCrianca, agora)
     const datasInicio = [
       paraData(assinatura.auto_recurring?.start_date),
       paraData(primeiraCobrancaEsperada),
-      expiraPix,
+      expiraPix, ponteValida, fimTrial,
     ].filter(Boolean)
     const inicioCartaoEfetivo = datasInicio.length
       ? new Date(Math.max(...datasInicio.map(d => d.getTime()))) : agora
     const agendada = inicioCartaoEfetivo.getTime() > agora.getTime()
+    const pagoAteAtual = paraData(dadosCrianca?.cartaoPeriodoPagoAte)
+    const carencia = new Date((agendada ? inicioCartaoEfetivo : agora).getTime() + 3 * 86400000)
     const camposCrianca = {
-      // Agendada: quem libera até a primeira cobrança é o Pix pago.
-      // Sem Pix e início futuro, não libera antes de cobrar.
-      assinaturaAtiva: temPix || !agendada,
+      assinaturaAtiva: temPix || !!ponteValida || !agendada,
       assinaturaStatus: agendada ? 'agendada' : 'ativa',
-      acessoAte: null,
+      // Não apagar período anterior já pago ao agendar cartão novo.
+      acessoAte: agendada ? ponteValida : null,
       assinaturaCanceladaEm: null,
       assinaturaCartaoInicio: agendada ? inicioCartaoEfetivo : agora,
       primeiraCobrancaCartaoEm: agendada ? inicioCartaoEfetivo : null,
       assinaturaCartaoPeriodo: planoCartao.periodo,
       assinaturaCartaoQtdFilhos: planoCartao.qtdFilhos,
+      cartaoCobrancaStatus: 'aguardando',
+      cartaoPeriodoPagoAte: pagoAteAtual && pagoAteAtual.getTime() > carencia.getTime()
+        ? pagoAteAtual : carencia,
       plano: temPix ? 'pix' : agendada ? 'assinatura_agendada' : 'assinatura',
     }
     if (!agendada) {
@@ -300,8 +575,6 @@ function decidirPreapproval({ assinatura, dadosCrianca, idAtualPreapproval, vinc
   }
 
   if (status === 'cancelled' || status === 'paused') {
-    // Replay de assinatura antiga cancelada não derruba a atual:
-    // só derruba se este preapproval é o vigente da criança.
     if (!mesmoId(id, idAtualPreapproval)) {
       return { acao: 'registrar', motivo: 'preapproval_nao_atual' }
     }
@@ -309,11 +582,11 @@ function decidirPreapproval({ assinatura, dadosCrianca, idAtualPreapproval, vinc
     const expiraPix = temPix ? expiracaoPix(dadosCrianca) : null
     const eraAgendada = cartaoAgendado(dadosCrianca, agora) ||
       dadosCrianca?.assinaturaStatus === 'agendada'
-    // Cancelar ANTES da primeira cobrança: nada foi pago no cartão,
-    // então nenhum período extra nasce daí — vale só o Pix até o fim
-    // dele. Cancelar cartão já cobrado mantém o período pago.
+    const ponte = paraData(dadosCrianca?.acessoAte)
+    // Cancelar agendada não apaga ponte de período anterior já pago.
     const fimPagoCartao = eraAgendada
-      ? agora : fimPeriodoPagoCartao({ assinatura, dadosCrianca, agora })
+      ? (ponte && ponte.getTime() > agora.getTime() ? ponte : agora)
+      : fimPeriodoPagoCartao({ assinatura, dadosCrianca, agora })
     const acessoAte = new Date(Math.max(
       fimPagoCartao.getTime(), expiraPix ? expiraPix.getTime() : 0))
     const dentroDoPago = acessoAte.getTime() > agora.getTime()
@@ -332,7 +605,6 @@ function decidirPreapproval({ assinatura, dadosCrianca, idAtualPreapproval, vinc
     }
   }
 
-  // pending etc.: checkout aberto não mexe no plano ativo.
   return { acao: 'registrar', motivo: `status_${status || 'desconhecido'}` }
 }
 
@@ -345,15 +617,46 @@ function primeiraCobrancaCartao({ criancas = [], agora = new Date() } = {}) {
     if (!dados || dados.status === 'inativo') continue
     const candidatos = []
     if (pixValido(dados, agora)) candidatos.push(expiracaoPix(dados))
-    if (['cancelled', 'paused'].includes(dados.assinaturaStatus)) {
-      candidatos.push(paraData(dados.acessoAte))
-    }
+    candidatos.push(paraData(dados.acessoAte))
+    candidatos.push(fimTrialDaCrianca(dados, agora))
     for (const d of candidatos) {
       if (d && d.getTime() > agora.getTime() &&
           (!maior || d.getTime() > maior.getTime())) maior = d
     }
   }
   return maior
+}
+
+const CAMPOS_PLANO_FAMILIA = [
+  'assinaturaAtiva', 'assinaturaStatus', 'assinaturaInicio',
+  'assinaturaCanceladaEm', 'acessoAte', 'plano', 'planoPeriodo',
+  'planoQtdFilhos', 'pixStatus', 'pixDuracaoDias', 'pixUltimaDuracaoDias',
+  'pixDiasRestantes', 'pixExpiraEm', 'pixExpiraAntesUltimoPagamento',
+  'assinaturaCartaoInicio', 'primeiraCobrancaCartaoEm',
+  'assinaturaCartaoPeriodo', 'assinaturaCartaoQtdFilhos',
+  'cartaoCobrancaStatus', 'cartaoPeriodoPagoAte', 'cartaoUltimaCobrancaEm',
+]
+// Fonte de verdade para espelhar plano em criança nova/reativada:
+// escolhe o irmão ativo com plano válido/agendado mais forte.
+function camposPlanoFamilia(criancas = [], agora = new Date()) {
+  const ativos = criancas.filter((c) => c && c.status !== 'inativo')
+  const pontuar = (c) => {
+    if (cartaoAtivo(c, agora)) return 400
+    if (pixValido(c, agora)) return 300 + Math.min(60,
+      Math.ceil((expiracaoPix(c).getTime() - agora.getTime()) / 86400000))
+    if (cartaoAgendado(c, agora)) return 200
+    const ponte = paraData(c.acessoAte)
+    if (ponte && ponte.getTime() > agora.getTime()) return 100
+    return 0
+  }
+  const fonte = ativos.map((c) => ({ c, pontos: pontuar(c) }))
+    .sort((a, b) => b.pontos - a.pontos)[0]
+  if (!fonte || fonte.pontos <= 0) return null
+  const campos = {}
+  for (const campo of CAMPOS_PLANO_FAMILIA) {
+    if (fonte.c[campo] !== undefined) campos[campo] = fonte.c[campo]
+  }
+  return campos
 }
 
 module.exports = {
@@ -369,5 +672,11 @@ module.exports = {
   validarAssinaturaWebhookMP,
   decidirPagamento,
   decidirPreapproval,
+  decidirCobrancaCartao,
+  chaveEventoMP,
+  jaProcessado,
+  somarMesesClamp,
+  camposPlanoFamilia,
+  CAMPOS_PLANO_FAMILIA,
   fimPeriodoPagoCartao,
 }

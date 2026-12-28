@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert";
-import { validarArquivoFoto, mensagemErroFoto } from "./fotoUpload.js";
+import { validarArquivoFoto, mensagemErroFoto, fotoExibivel } from "./fotoUpload.js";
 
 test("validação da foto: aceita imagem, barra não-imagem e grande demais com motivo", () => {
   assert.equal(validarArquivoFoto({ type: "image/jpeg", size: 2_000_000, name: "foto.jpg" }), null);
@@ -22,4 +22,12 @@ test("erro da foto diz a causa e o que fazer, por etapa", () => {
   assert.match(mensagemErroFoto({ code: "storage/quota-exceeded" }), /limite/);
   // Nunca mais a mensagem genérica antiga sem motivo
   assert.doesNotMatch(mensagemErroFoto(new Error("x")), /Tente outra imagem/);
+});
+
+test("foto exibível só data URL de imagem ou https sem espaços", () => {
+  assert.equal(fotoExibivel("data:image/jpeg;base64,abc123+/="), true);
+  assert.equal(fotoExibivel("https://exemplo/foto.jpg"), true);
+  assert.equal(fotoExibivel("texto qualquer"), false);
+  assert.equal(fotoExibivel("https://exemplo/foto .jpg"), false);
+  assert.equal(fotoExibivel("data:text/html;base64,abc"), false);
 });

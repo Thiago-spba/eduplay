@@ -8,7 +8,8 @@ import {
   query, where, orderBy, serverTimestamp, increment, limit,
 } from "firebase/firestore";
 import { db } from "./firebaseDb";
-import { fmtDataSP, ehFimDeSemanaSP, ehFeriadoNacionalISO, ehFeriadoNacionalSP, periodoFeriasISO } from "../utils/datas";
+import { fmtDataSP, ehFimDeSemanaSP, ehFeriadoNacionalISO, ehFeriadoNacionalSP, periodoFeriasISO, continuarNasFerias } from "../utils/datas";
+import { sequenciaDeDias, recordeDeDias, totalDiasAtivos } from "../utils/metricas";
 
 // Reexportado para quem já importava daqui (ex.: MapaPage)
 export { ehFimDeSemanaSP, ehFeriadoNacionalSP };
@@ -206,6 +207,8 @@ function normalizarProgresso(bruto) {
       (d) => typeof d === "string" && DATA_ISO_RE.test(d),
     ),
     diasSeguidos: comoNumero(dados.diasSeguidos),
+    totalDiasAtivosHistorico: comoNumero(dados.totalDiasAtivosHistorico),
+    recordeDias: comoNumero(dados.recordeDias),
     missoesFeitas: comoNumero(dados.missoesFeitas),
     missoesCompletas: comoLista(dados.missoesCompletas),
     badges: comoLista(dados.badges),
@@ -290,10 +293,30 @@ export function diasDesdeUltimoEstudo(prog) {
   return diasUteisEntre(ultimo, fmtDataSP(new Date()));
 }
 
-/** Sequência válida hoje: zera se o último estudo foi antes de ontem (o recorde fica guardado) */
-export function sequenciaAtual(prog) {
+/**
+ * Sequência atual derivada dos dias reais: fim de semana, feriado e
+ * férias não quebram; dia letivo perdido quebra. `crianca` informa a
+ * opção de continuar nas férias. Sem dias gravados, cai no contador
+ * antigo só se ele ainda estiver vivo pelo último dia conhecido.
+ */
+export function sequenciaAtual(prog, crianca = null) {
+  const dias = comoLista(prog?.diasAtivos);
+  if (dias.length) {
+    return sequenciaDeDias(dias, new Date(), {
+      continuarNasFerias: continuarNasFerias(crianca),
+    });
+  }
   const d = diasDesdeUltimoEstudo(prog);
   return d !== null && d <= 1 ? prog.diasSeguidos || 0 : 0;
+}
+export function recordeAtual(prog, crianca = null) {
+  return Math.max(prog?.recordeDias || 0,
+    recordeDeDias(comoLista(prog?.diasAtivos), {
+      continuarNasFerias: continuarNasFerias(crianca),
+    }));
+}
+export function totalDiasAtivosProgresso(prog, extras = {}) {
+  return totalDiasAtivos({ progresso: prog, ...extras });
 }
 
 /** Data (AAAA-MM-DD, fuso SP) em que a missão foi concluída, ou null */
@@ -332,25 +355,33 @@ export function statusDiaSP(missoes, iso, diasAtivos = []) {
 }
 
 /** Registra dia de estudo (chamado só ao concluir missão) e atualiza sequência */
-export async function registrarAcessoDiario(codigoAcesso) {
-  const fmtSP = (d) => d.toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
-  const hoje = fmtSP(new Date());
+export async function registrarAcessoDiario(codigoAcesso, crianca = null) {
+  const hoje = fmtDataSP(new Date());
   const prog = await getProgresso(codigoAcesso);
-
-  if (prog.diasAtivos.includes(hoje)) return prog;
-
-  // Sábado e domingo não quebram a sequência (sexta -> segunda continua)
-  const ultimoDia = prog.diasAtivos.sort().at(-1);
-  const diasSeguidos = ultimoDia && diasUteisEntre(ultimoDia, hoje) <= 1 ? prog.diasSeguidos + 1 : 1;
-  const novosDias = [...prog.diasAtivos, hoje].slice(-90);
-
+  const diasUnicos = [...new Set(prog.diasAtivos)].sort();
+  const totalAnterior = Math.max(prog.totalDiasAtivosHistorico || 0, diasUnicos.length);
+  if (diasUnicos.includes(hoje)) {
+    // Migração silenciosa do contador histórico, sem inventar dia.
+    if ((prog.totalDiasAtivosHistorico || 0) < totalAnterior) {
+      await setDoc(doc(db, "progresso", codigoAcesso),
+        { totalDiasAtivosHistorico: totalAnterior }, { merge: true });
+      return { ...prog, diasAtivos: diasUnicos, totalDiasAtivosHistorico: totalAnterior };
+    }
+    return { ...prog, diasAtivos: diasUnicos };
+  }
+  // Sem corte em 90: histórico completo fica gravado e o contador
+  // totalDiasAtivosHistorico preserva o total mesmo se um dia a
+  // lista precisar ser resumida.
+  const novosDias = [...diasUnicos, hoje].sort();
+  const opcoes = { continuarNasFerias: continuarNasFerias(crianca) };
+  const diasSeguidos = sequenciaDeDias(novosDias, hoje, opcoes);
   const atualizado = {
     diasAtivos: novosDias,
+    totalDiasAtivosHistorico: totalAnterior + 1,
     diasSeguidos,
-    recordeDias: Math.max(prog.recordeDias || 0, diasSeguidos),
+    recordeDias: Math.max(prog.recordeDias || 0, recordeDeDias(novosDias, opcoes), diasSeguidos),
     ultimoAcesso: serverTimestamp(),
   };
-
   await setDoc(doc(db, "progresso", codigoAcesso), atualizado, { merge: true });
   return { ...prog, ...atualizado };
 }

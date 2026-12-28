@@ -23,10 +23,9 @@ service firebase.storage {
       allow read: if naoAnonimo() &&
         arquivo.matches('^' + request.auth.uid + '_[0-9]+$');
       // Escrita só do dono com conta real: nome começa com o uid do pai.
-      allow create, update: if naoAnonimo() &&
-        arquivo.matches('^' + request.auth.uid + '_[0-9]+$') &&
-        request.resource.size <= 2 * 1024 * 1024 &&
-        request.resource.contentType.matches('image/(jpeg|png|webp|gif)');
+      // Caminho legado fechado para escrita: foto/prêmio novos ficam
+      // no documento (data URL). Leitura/delete do dono continuam.
+      allow create, update: if false;
       allow delete: if naoAnonimo() &&
         arquivo.matches('^' + request.auth.uid + '_[0-9]+$');
     }
@@ -36,10 +35,7 @@ service firebase.storage {
       // Leitura via SDK só do dono; a criança vê pela download URL com token.
       allow read: if naoAnonimo() &&
         arquivo.matches('^' + request.auth.uid + '_[0-9]+$');
-      allow create, update: if naoAnonimo() &&
-        arquivo.matches('^' + request.auth.uid + '_[0-9]+$') &&
-        request.resource.size <= 512 * 1024 &&
-        request.resource.contentType.matches('image/(jpeg|png|webp)');
+      allow create, update: if false;
       allow delete: if naoAnonimo() &&
         arquivo.matches('^' + request.auth.uid + '_[0-9]+$');
     }

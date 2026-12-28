@@ -95,18 +95,29 @@ export async function comprimirFoto(file, { lado = 256, quadrada = true, qualida
   const largura = fonte.width || fonte.naturalWidth;
   const altura = fonte.height || fonte.naturalHeight;
   if (!largura || !altura) throw new Error("decodificar");
+  // Imagem gigante em dimensões pode travar aparelho simples mesmo
+  // com arquivo pequeno: recusa com motivo em vez de congelar a tela.
+  if (largura > 12000 || altura > 12000 || largura * altura > 80_000_000) {
+    fonte.close?.();
+    throw new Error("foto-grande");
+  }
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("compressao");
+  // JPEG não tem transparência: fundo branco evita PNG transparente
+  // virar foto com fundo preto.
+  const pintarFundo = () => { ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, canvas.width, canvas.height); };
   if (quadrada) {
     const corte = Math.min(largura, altura);
     canvas.width = lado;
     canvas.height = lado;
+    pintarFundo();
     ctx.drawImage(fonte, (largura - corte) / 2, (altura - corte) / 2, corte, corte, 0, 0, lado, lado);
   } else {
     const escala = Math.min(1, lado / Math.max(largura, altura));
     canvas.width = Math.max(1, Math.round(largura * escala));
     canvas.height = Math.max(1, Math.round(altura * escala));
+    pintarFundo();
     ctx.drawImage(fonte, 0, 0, canvas.width, canvas.height);
   }
   fonte.close?.();
@@ -127,8 +138,9 @@ export const LIMITE_DATA_URL_PREMIO = 180000; // regra aceita 200000
 
 /** A foto guardada pode ser exibida? https antiga ou data URL de imagem. */
 export function fotoExibivel(url) {
-  return typeof url === "string" &&
-    (url.startsWith("https://") || /^data:image\/(jpeg|png|webp);base64,/.test(url));
+  return typeof url === "string" && url.length <= 200000 &&
+    (/^https:\/\/[^\s]+$/.test(url) ||
+     /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(url));
 }
 
 function blobParaDataUrl(blob) {
@@ -151,6 +163,8 @@ export async function fotoParaDataUrl(file, { lado = 256, quadrada = true, limit
     { lado: Math.max(160, Math.round(lado * 0.75)), qualidade: 0.72 },
     { lado: Math.max(128, Math.round(lado * 0.55)), qualidade: 0.62 },
     { lado: 128, qualidade: 0.55 },
+    { lado: 96, qualidade: 0.48 },
+    { lado: 80, qualidade: 0.42 },
   ];
   let ultimo = "";
   for (const t of tentativas) {
@@ -158,6 +172,7 @@ export async function fotoParaDataUrl(file, { lado = 256, quadrada = true, limit
     ultimo = await blobParaDataUrl(blob);
     if (ultimo.length <= limite) return ultimo;
   }
-  if (ultimo.length <= limite * 1.15) return ultimo;
+  // Nunca devolver acima do limite: a regra do Firestore recusaria
+  // depois e o pai veria falha sem entender (prêmio estourava assim).
   throw new Error("foto-grande");
 }

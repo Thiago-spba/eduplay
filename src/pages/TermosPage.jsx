@@ -260,6 +260,12 @@ export default function TermosPage() {
             durante um per&#237;odo j&#225; pago no Pix, a primeira
             cobran&#231;a no cart&#227;o &#233; agendada para o fim desse
             per&#237;odo, sem cobran&#231;a duplicada pelo mesmo tempo.
+            Pagamento feito durante o teste gratuito come&#231;a a contar
+            depois do fim do teste, sem sobrepor os dias gratuitos. Se uma
+            cobran&#231;a no cart&#227;o for recusada, h&#225; 3 dias de
+            car&#234;ncia para regularizar; depois o acesso pausa at&#233; a
+            confirma&#231;&#227;o do pagamento. Reembolso parcial reduz o
+            per&#237;odo proporcionalmente ao valor devolvido.
             O cancelamento pode ser feito quando o respons&#225;vel
             legal quiser, pelo Mercado Pago ou pelo e-mail
             contato@olloapp.com.br, sem fidelidade e sem multa. Ao
