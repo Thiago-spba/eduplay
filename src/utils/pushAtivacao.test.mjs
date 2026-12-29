@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert";
 import fs from "node:fs";
+import vm from "node:vm";
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -133,4 +135,15 @@ test("card flutuante profissional centralizado, sem bloquear uso", () => {
   assert.match(painel, /Fique por dentro do EduPlay/);
   assert.match(css, /\.eduplay-card-notificacoes \{[^}]*left: 50%/s);
   assert.match(css, /prefers-reduced-motion/);
+});
+
+test("SW de push gerado tem sintaxe válida (29/12: regex sem escape quebrava o registro)", () => {
+  execFileSync(process.execPath, ["scripts/gerar-push-sw.mjs"], {
+    cwd: repo,
+    env: { ...process.env, VITE_FIREBASE_API_KEY: "teste", VITE_FIREBASE_PROJECT_ID: "teste", VITE_FIREBASE_APP_ID: "1:1234567890:web:abc" },
+  });
+  const gerado = ler("public/firebase-messaging-sw.js");
+  new vm.Script(gerado);
+  assert.match(gerado, /\/\^\\\/pais\(\\\?\|\$\)\//);
+  assert.match(ler("src/index.css"), /\.eduplay-card-notificacoes \{[^}]*top: 50%;[^}]*transform: translate\(-50%, -50%\)/s);
 });
