@@ -97,7 +97,7 @@ function montarPushTeste({
   return null
 }
 
-function montarPayloadPushTeste({ tokens, aviso }) {
+function montarPayloadPushTeste({ tokens, aviso, agora = new Date() }) {
   const { visual } = aviso
   const data = {
     title: aviso.title,
@@ -111,15 +111,16 @@ function montarPayloadPushTeste({ tokens, aviso }) {
     icon: visual.icon,
     badge: visual.badge,
     image: visual.image,
-    // Tag própria para o teste não substituir um aviso real na tela.
-    tag: `${visual.tag}-teste`,
+    // Tag própria e única por disparo: teste repetido não substitui
+    // o anterior em silêncio nem um aviso real na tela.
+    tag: `${visual.tag}-teste-${agora.getTime()}`,
   }
   if (visual.acaoTitulo) data.acaoTitulo = visual.acaoTitulo
   return {
     tokens,
     data,
     webpush: {
-      headers: { Urgency: 'normal', TTL: '86400' },
+      headers: { Urgency: 'high', TTL: '86400' },
       fcmOptions: { link: visual.link },
     },
   }
@@ -222,16 +223,32 @@ async function executarPushTesteAdmin({
     throw criarErro('failed-precondition', 'Não consegui montar esse push de teste com os dados reais da conta.')
   }
 
-  const resultado = await enviar(montarPayloadPushTeste({ tokens, aviso }))
+  const resultado = await enviar(montarPayloadPushTeste({ tokens, aviso, agora }))
+  const respostas = Array.isArray(resultado?.responses) ? resultado.responses : []
+  // Diagnóstico por aparelho sem expor token: só posição, sucesso e
+  // código/mensagem do erro do FCM. "Aceito pelo FCM" não é o mesmo
+  // que "apareceu na tela" — a tela confirma a segunda parte.
+  const diagnostico = tokens.map((_, i) => {
+    const r = respostas[i] || {}
+    return {
+      aparelho: i + 1,
+      aceito: r.success === true,
+      ...(r.success === true
+        ? {}
+        : {
+            codigo: String(r.error?.code || 'sem-resposta-do-fcm'),
+            detalhe: String(r.error?.message || 'O Firebase não detalhou a falha.').slice(0, 240),
+          }),
+    }
+  })
   const enviados = Number.isFinite(resultado?.successCount)
     ? resultado.successCount
-    : (Array.isArray(resultado?.responses)
-      ? resultado.responses.filter((r) => r?.success).length
-      : 0)
+    : diagnostico.filter((d) => d.aceito).length
   if (enviados < 1) {
+    const primeiro = diagnostico.find((d) => !d.aceito)
     throw criarErro(
       'unavailable',
-      'O Firebase não aceitou o push de teste em nenhum aparelho. Confira se os avisos continuam ativados neste aparelho e tente de novo.',
+      `O Firebase não aceitou o push de teste em nenhum aparelho (${primeiro?.codigo || 'sem detalhe'}). Confira se os avisos continuam ativados neste aparelho e tente de novo.`,
     )
   }
 
@@ -244,6 +261,7 @@ async function executarPushTesteAdmin({
     enviados,
     aparelhos: tokens.length,
     falhas: Math.max(0, tokens.length - enviados),
+    diagnostico,
   }
 }
 

@@ -112,7 +112,13 @@ test('teste simples: texto exato, só tokens do chamador, sem tocar dedupe/lembr
   assert.deepEqual(chamadas.envios[0].tokens, [token(1), token(2)])
   assert.equal(chamadas.envios[0].data.teste, 'true')
   assert.equal(chamadas.envios[0].data.tipoTeste, 'teste')
-  assert.equal(chamadas.envios[0].data.tag, 'eduplay-teste-teste')
+  assert.equal(chamadas.envios[0].data.tag, `eduplay-teste-teste-${AGORA.getTime()}`)
+  assert.equal(chamadas.envios[0].webpush.headers.Urgency, 'high')
+  assert.deepEqual(r.diagnostico, [
+    { aparelho: 1, aceito: true },
+    { aparelho: 2, aceito: true },
+  ])
+  assert.equal(JSON.stringify(r.diagnostico).includes(token(1)), false)
   assert.match(chamadas.envios[0].data.icon, /icon-512\.png$/)
   assert.match(chamadas.envios[0].data.badge, /badge-96\.png$/)
   assert.match(chamadas.envios[0].data.image, /pai-resumo\.jpg$/)
@@ -229,4 +235,27 @@ test('montagem pura do teste simples usa apresentação do EduPlay', () => {
   assert.equal(aviso.body, TEXTO_TESTE_SIMPLES)
   assert.equal(aviso.visual.url, '/pais?secao=config')
   assert.equal(aviso.visual.acaoTitulo, 'Ver no EduPlay')
+})
+
+test('diagnóstico parcial mostra código por aparelho sem expor token', async () => {
+  const parcial = deps({
+    enviar: async () => ({
+      successCount: 1,
+      failureCount: 1,
+      responses: [
+        { success: true, messageId: 'msg-1' },
+        { success: false, error: { code: 'messaging/registration-token-not-registered', message: 'Token morto' } },
+      ],
+    }),
+  })
+  const r = await executarPushTesteAdmin(parcial.deps)
+  assert.equal(r.enviados, 1)
+  assert.equal(r.falhas, 1)
+  assert.deepEqual(r.diagnostico[1], {
+    aparelho: 2,
+    aceito: false,
+    codigo: 'messaging/registration-token-not-registered',
+    detalhe: 'Token morto',
+  })
+  assert.equal(JSON.stringify(r).includes(token(2)), false)
 })

@@ -10,6 +10,10 @@
 
 import { doc, getDoc, setDoc, updateDoc, arrayRemove } from "firebase/firestore";
 import { tokensComNovo } from "../utils/pushAtivacao";
+import {
+  opcoesNotificacaoPush,
+  opcoesNotificacaoSimples,
+} from "../utils/pushNotificacao";
 import { db } from "./firebaseDb";
 import { app } from "./firebaseApp";
 
@@ -64,6 +68,38 @@ async function tokenAtual(m) {
   return getToken(m, { vapidKey: CHAVE_VAPID, serviceWorkerRegistration });
 }
 
+let ouvindoPrimeiroPlano = false;
+
+/**
+ * Mensagem com o painel aberto/focado cai em onMessage, não no
+ * service worker. Sem este ouvinte, o FCM aceita o envio e nenhuma
+ * notificação aparece — foi o que aconteceu no teste do admin com o
+ * painel aberto no Chrome. Mostramos a mesma notificação do caminho
+ * de fundo, pelo registro do service worker de push.
+ */
+export async function ouvirPushPrimeiroPlano() {
+  if (ouvindoPrimeiroPlano || !pushConfigurado() || permissaoPush() !== "granted") {
+    return false;
+  }
+  const m = await messaging();
+  if (!m) return false;
+  const { onMessage } = await import("firebase/messaging");
+  ouvindoPrimeiroPlano = true;
+  onMessage(m, async (payload) => {
+    const dados = payload?.data || {};
+    const titulo = dados.title || payload?.notification?.title || "EduPlay";
+    const registro = await registroPush();
+    try {
+      await registro.showNotification(titulo, opcoesNotificacaoPush(dados));
+    } catch (_) {
+      // Imagem/badge/ação recusados pelo aparelho não podem engolir
+      // o aviso: tenta de novo só com o essencial.
+      await registro.showNotification(titulo, opcoesNotificacaoSimples(dados));
+    }
+  });
+  return true;
+}
+
 /** Este aparelho já tem token guardado na conta? */
 export async function tokenDesteAparelho(uid) {
   if (!uid || !pushConfigurado() || permissaoPush() !== "granted") return null;
@@ -72,6 +108,7 @@ export async function tokenDesteAparelho(uid) {
     if (!m) return null;
     const token = await tokenAtual(m);
     if (!token) return null;
+    await ouvirPushPrimeiroPlano().catch(() => false);
     const snap = await getDoc(doc(db, "responsaveis", uid));
     const tokens = snap.data()?.pushTokens;
     return Array.isArray(tokens) && tokens.includes(token) ? token : null;
@@ -103,6 +140,7 @@ export async function ativarPush(uid) {
   await updateDoc(ref, {
     pushTokens: tokensComNovo(snap.data()?.pushTokens, token),
   });
+  await ouvirPushPrimeiroPlano().catch(() => false);
   return "ativado";
 }
 
