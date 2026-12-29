@@ -3353,6 +3353,7 @@ export default function PaisPage({ userPai, timer }) {
   const [diagCarregando, setDiagCarregando] = useState(false);
   const [diagGabaritoAberto, setDiagGabaritoAberto] = useState(false);
   const [diasTrial, setDiasTrial] = useState(null);
+  const [trialCarregado, setTrialCarregado] = useState(false);
   const [autoMissoes, setAutoMissoes] = useState(false);
   const [pixDiasRestantes, setPixDiasRestantes] = useState(null);
   const [pixExpirado, setPixExpirado] = useState(false);
@@ -3695,9 +3696,10 @@ export default function PaisPage({ userPai, timer }) {
         try {
           const trial = await verificarTrial(crianca.id);
           setDiasTrial(trial.trial ? trial.diasRestantes : null);
+          setTrialCarregado(true);
           if (trial.tipoPlano === "pix" && trial.diasPlanoRestantes != null)
             setPixDiasRestantes(trial.diasPlanoRestantes);
-        } catch (_) {}
+        } catch (_) { setTrialCarregado(true); }
 
         setEtapa("painel");
         gerarMensagemIA(crianca, sessoes, {
@@ -5067,7 +5069,7 @@ export default function PaisPage({ userPai, timer }) {
           c={c}
           escuro={e}
           planoAtivo={filhos.some((f) => planoAtivoCliente(f).ativo)}
-          diasTrial={diasTrial}
+          diasTrial={trialCarregado ? (diasTrial ?? 0) : null}
           precoTexto={`R$ ${precoFamilia(qtdFilhosAtivos)}/mês para ${rotuloFilhos(qtdFilhosAtivos)}`}
           aoAssinar={() => setSecao("assinar")}
         />
@@ -5434,7 +5436,7 @@ export default function PaisPage({ userPai, timer }) {
           ].map((aba) => (
             <button
               key={aba.id}
-              onClick={() => setSecao(aba.id)}
+              onClick={() => { setSecao(aba.id); if (aba.id === "visao") { window.__eduplayAbrirMensagens = true; setTimeout(() => window.dispatchEvent(new Event("eduplay-abrir-mensagens")), 60); } }}
               style={{
                 // 3 por fileira: cabe "Relatório" mesmo com fonte 22px,
                 // sem cortar nem empurrar aba para fora da tela.

@@ -190,7 +190,8 @@ export function CaixaMensagens({ c, uid }) {
         setItens(lista);
         // Veio do toque na notificação (?mensagem=id|ultima): abre
         // direto o card da mensagem e rola até ele.
-        const pedida = new URLSearchParams(window.location.search).get("mensagem");
+        const pedida = new URLSearchParams(window.location.search).get("mensagem") || (window.__eduplayAbrirMensagens ? "ultima" : null);
+        window.__eduplayAbrirMensagens = false;
         if (pedida && lista.length) {
           const alvo = pedida === "ultima" ? lista[0] : lista.find((m) => m.id === pedida) || lista[0];
           setAberta(alvo.id);
@@ -205,6 +206,22 @@ export function CaixaMensagens({ c, uid }) {
       .catch(() => { if (vivo) setItens([]); });
     return () => { vivo = false; };
   }, [uid]);
+  useEffect(() => {
+    const abrir = () => {
+      const alvo = itens.find((m) => !m.lidaEm); if (!alvo) return;
+      if (alvo) {
+        setAberta(alvo.id);
+        if (!alvo.lidaEm) {
+          setItens((l) => l.map((x) => x.id === alvo.id ? { ...x, lidaEm: new Date() } : x));
+          updateDoc(doc(db, "responsaveis", uid, "mensagens", alvo.id), { lidaEm: serverTimestamp() }).catch(() => {});
+          window.dispatchEvent(new Event("eduplay-mensagens-mudaram"));
+        }
+      }
+      setTimeout(() => document.getElementById("caixa-mensagens-eduplay")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
+    };
+    window.addEventListener("eduplay-abrir-mensagens", abrir);
+    return () => window.removeEventListener("eduplay-abrir-mensagens", abrir);
+  }, [itens, uid]);
   if (!itens.length) return null;
   const novas = itens.filter((m) => !m.lidaEm).length;
   const alternar = async (m) => {
