@@ -19,7 +19,7 @@ const { validarEmailDemo, estruturaVerificacaoEmailFutura } = require('./emailDe
 const { chaveTrialEmail, decidirRegistroTrial, chaveTrialAparelho, decidirRegistrosTrial } = require('./trialEmail')
 const { ehAdminToken, idFilaRevisao, montarItemFila, itemParaTela } = require('./revisao')
 const { exigirAppCheck } = require('./appcheck')
-const { estadoDescanso, ehFeriadoNacionalISO, ehSextaSP, hojeISO_SP, segundaDaSemanaISO, proximaSegundaISO, bimestreEfetivo, ehFeriasEscolaresISO, continuarNasFerias, serieEfetiva, anoLetivoAtual } = require('./calendario')
+const { estadoDescanso, ehFeriadoNacionalISO, ehSextaSP, hojeISO_SP, segundaDaSemanaISO, proximaSegundaISO, bimestreEfetivo, ehFeriasEscolaresISO, continuarNasFerias, serieEfetiva, serieAutomatica, serieManualValida, anoLetivoAtual } = require('./calendario')
 const { escolherPontoFraco, temaRevisao, relatorioDiagnostico } = require('./pontosFracos')
 const { periodosDosResumos, periodoAnteriorDe, montarResumo, normalizarFrequencias } = require('./resumo')
 const { decidirPush, montarMensagemPush, montarMensagemRepeticao, decidirAvisoRenovacaoPix, montarMensagemRenovacaoPix, decidirAvisoCarenciaCartao, montarMensagemCarenciaCartao, ajustarForaDoSono, montarApresentacaoPush, tokenMorto, HORARIOS_PUSH, ADIAR_PUSH_HORAS, validarPedidoAdiar } = require('./push')
@@ -1068,7 +1068,8 @@ exports.gerarMissao = onCall(
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso Negado: Agente não identificado.')
 
     let { disciplina, tema } = request.data || {}
-    const { serie, bimestre, contextoTemporal, isDemo, demoModo, emailInteressado, consentimentoNovidades, titulosJaGerados, codigoAcesso, tipo } = request.data || {}
+    let { serie, bimestre } = request.data || {}
+    const { contextoTemporal, isDemo, demoModo, emailInteressado, consentimentoNovidades, titulosJaGerados, codigoAcesso, tipo } = request.data || {}
     // Valida ANTES de consumir demo/rate limit: entrada inválida não
     // pode queimar vagas dos tetos nem a demonstração com e-mail.
     if (!DISCIPLINAS_PERMITIDAS.includes(disciplina)) throw new HttpsError('invalid-argument', 'Disciplina inválida.')
@@ -1186,6 +1187,10 @@ exports.gerarMissao = onCall(
       // trial ativo ou assinatura em dia — ver planoValido() acima.
       const criancaMissao = await exigirAcessoValido(uidMissao, codigoAcesso, emailVerificadoDoToken(request))
       exigirForaDoDescanso(request, criancaMissao)
+      // Série/bimestre vigentes vêm do cadastro da criança (automático
+      // ou escolha do responsável), não do que o cliente mandou.
+      serie = serieEfetiva(criancaMissao)
+      bimestre = bimestreEfetivo(criancaMissao.bimestreManual)
       // Revisão de sexta (manual): o servidor escolhe o ponto fraco da
       // semana — o cliente não decide disciplina/tema da revisão.
       if (tipo === 'revisao-sexta') {
@@ -1683,10 +1688,10 @@ exports.buscarVideoAula = onCall(
     const crianca = await exigirCriancaComPlano(request, codigoAcesso)
     // A série do cadastro manda; a enviada pelo app é só reserva para
     // cadastro antigo sem série. Assim ninguém pede vídeo de outra faixa.
-    const serieEfetiva = SERIES_PERMITIDAS.includes(crianca.serie) ? crianca.serie : serie
+    const serieVideo = crianca ? serieEfetiva(crianca) : serie
     return buscarVideosTema({
       busca,
-      serieEfetiva,
+      serieEfetiva: serieVideo,
       consumirLimite: async () => {
         await consumirRateLimit('buscarVideoAula', request.auth.uid, 15)
         await consumirRateLimitCrianca('buscarVideoAulaCrianca', codigoAcesso, 15)
@@ -3661,12 +3666,12 @@ async function processarLoteAutoMissoes() {
           const limiteDia = criancaData.limiteMissoes || resp.limiteMissoes || 3
           // Série de cada filho (irmãos podem estar em séries diferentes);
           // resp.serie é o legado de quando era um filho só.
-          // Série promove sozinha na virada do ano letivo; escolha
-          // manual do responsável (serieAno vigente) não é sobrescrita.
+          // Automático vira em 01/01; escolha manual não é sobrescrita.
           const serie = serieEfetiva(criancaData)
-          if (serie !== criancaData.serie || !criancaData.serieAno) {
+          if (!serieManualValida(criancaData.serieManual) &&
+              (serieAutomatica(criancaData) !== criancaData.serie || criancaData.serieAno !== anoLetivoAtual())) {
             await db.collection('criancas').doc(criancaId)
-              .set({ serie, serieAno: anoLetivoAtual() }, { merge: true })
+              .set({ serie: serieAutomatica(criancaData), serieAno: anoLetivoAtual() }, { merge: true })
               .catch(() => {})
           }
           // Bimestre: escolha do responsável prevalece sobre o calendário.

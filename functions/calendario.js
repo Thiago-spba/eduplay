@@ -128,9 +128,7 @@ function estadoDescanso(agora = new Date(), opcoes = {}) {
 // prevalece; sem escolha, vale o automático.
 const BIMESTRES_VALIDOS = ['1bimestre', '2bimestre', '3bimestre', '4bimestre']
 function bimestreAutomaticoISO(iso) {
-  // Férias de fim de ano: já é o 1º bimestre do ano seguinte.
-  const p = periodoFeriasISO(iso)
-  if (p && p.inicio.slice(0, 4) !== p.fim.slice(0, 4)) return '1bimestre'
+  // Dezembro ainda é 4º bimestre; o 1º do ano seguinte só entra em 01/01.
   const mes = Number(String(iso || '').slice(5, 7))
   return mes <= 4 ? '1bimestre' : mes <= 7 ? '2bimestre' : mes <= 9 ? '3bimestre' : '4bimestre'
 }
@@ -141,31 +139,40 @@ function bimestreEfetivo(bimestreManual, agora = new Date()) {
 }
 
 
-// Ano letivo da data: nas férias de fim de ano (dez-fev) já é o ano
-// seguinte — quem passou de ano já aparece na série nova e no 1º bimestre.
+// Ano da série/bimestre: ano do calendário em São Paulo. A virada é em
+// 01/01, não no começo das férias de dezembro.
 function anoLetivoISO(iso) {
-  const p = periodoFeriasISO(iso)
-  if (p && p.inicio.slice(0, 4) !== p.fim.slice(0, 4)) return Number(p.fim.slice(0, 4))
   return Number(String(iso || '').slice(0, 4))
 }
 const anoLetivoAtual = (agora = new Date()) => anoLetivoISO(partesSP(agora).iso)
 
-// Série que vale hoje: promove sozinha na virada do ano letivo
-// (6º em 2026 -> 7º em 2027). serieAno diz a que ano a série gravada
-// se refere; escolha manual do responsável grava serieAno do ano
-// vigente, então não é sobrescrita naquele ano. Sem serieAno
-// (cadastro antigo), infere do ano de criação.
-function serieEfetiva(crianca, agora = new Date()) {
-  const base = Number(String(crianca?.serie || '').replace('ano', ''))
-  if (![6, 7, 8, 9].includes(base)) return '6ano'
+const SERIES_VALIDAS = ['6ano', '7ano', '8ano', '9ano']
+const serieManualValida = (serie) => SERIES_VALIDAS.includes(serie) ? serie : null
+
+function anoBaseSerie(crianca, agora) {
   let anoBase = Number(crianca?.serieAno)
   if (!Number.isInteger(anoBase) || anoBase < 2020) {
-    const criado = crianca?.criadoEm?.toDate ? crianca.criadoEm.toDate()
-      : crianca?.criadoEm ? new Date(crianca.criadoEm) : null
+    const bruto = crianca?.criadoEm
+    const criado = bruto?.toDate ? bruto.toDate()
+      : bruto?.seconds ? new Date(bruto.seconds * 1000)
+      : bruto ? new Date(bruto) : null
     anoBase = criado && !isNaN(criado) ? anoLetivoISO(partesSP(criado).iso) : anoLetivoAtual(agora)
   }
-  const diff = Math.max(0, anoLetivoAtual(agora) - anoBase)
-  return `${Math.min(9, base + diff)}ano`
+  return anoBase
+}
+
+// Série automática. Registro antigo promovido já em dezembro
+// (7ano/2027 ainda em 2026) volta para 6º até 31/12 e promove em 01/01.
+function serieAutomatica(crianca, agora = new Date()) {
+  const base = Number(String(crianca?.serie || '').replace('ano', ''))
+  if (![6, 7, 8, 9].includes(base)) return '6ano'
+  const diff = anoLetivoAtual(agora) - anoBaseSerie(crianca, agora)
+  return `${Math.min(9, Math.max(6, base + diff))}ano`
+}
+
+// Escolha manual do responsável prevalece enquanto estiver ativa.
+function serieEfetiva(crianca, agora = new Date()) {
+  return serieManualValida(crianca?.serieManual) || serieAutomatica(crianca, agora)
 }
 
 const ehSextaSP = (agora = new Date()) => diaSemanaISO(partesSP(agora).iso) === 5
@@ -194,5 +201,5 @@ module.exports = {
   segundaDaSemanaISO, proximaSegundaISO, somarDiasISO, diaSemanaISO,
   BIMESTRES_VALIDOS, bimestreAutomaticoISO, bimestreEfetivo,
   FERIAS_ESCOLARES, periodoFeriasISO, ehFeriasEscolaresISO, continuarNasFerias, feriasValemISO,
-  anoLetivoISO, anoLetivoAtual, serieEfetiva,
+  anoLetivoISO, anoLetivoAtual, SERIES_VALIDAS, serieManualValida, serieAutomatica, serieEfetiva,
 }

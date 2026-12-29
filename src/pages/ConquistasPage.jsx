@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTema } from "../context/ThemeContext";
 import BottomNav from "../components/BottomNav";
+import { serieEfetiva } from "../utils/datas";
 import TrilhaDoSaber from "../components/TrilhaDoSaber";
 import AvatarCrianca from "../components/AvatarCrianca";
 import { calcularNivel, tituloDoNivel, montarMundos } from "../utils/trilha";
@@ -456,7 +457,7 @@ export default function ConquistasPage() {
     );
   }
 
-  const serie = crianca?.serie || "6ano";
+  const serie = crianca ? serieEfetiva(crianca) : "6ano";
   const serieNum = parseInt(serie.replace("ano", "")) || 6;
   const totalFeitas = Object.values(missoesPorDisc)
     .flat()

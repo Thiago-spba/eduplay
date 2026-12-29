@@ -8,7 +8,7 @@ import {
   query, where, orderBy, serverTimestamp, increment, limit, writeBatch,
 } from "firebase/firestore";
 import { db } from "./firebaseDb";
-import { fmtDataSP, ehFimDeSemanaSP, ehFeriadoNacionalISO, ehFeriadoNacionalSP, periodoFeriasISO, continuarNasFerias } from "../utils/datas";
+import { fmtDataSP, ehFimDeSemanaSP, ehFeriadoNacionalISO, ehFeriadoNacionalSP, continuarNasFerias } from "../utils/datas";
 import { sequenciaDeDias, recordeDeDias, totalDiasAtivos } from "../utils/metricas";
 
 // Reexportado para quem já importava daqui (ex.: MapaPage)
@@ -241,9 +241,7 @@ export async function getProgresso(codigoAcesso) {
  * jan-abr = 1º, mai-jul = 2º, ago-set = 3º, out-dez = 4º
  */
 export function bimestreAtualSP(data = new Date()) {
-  // Férias de fim de ano: já é o 1º bimestre do ano seguinte.
-  const p = periodoFeriasISO(fmtDataSP(data));
-  if (p && p.inicio.slice(0, 4) !== p.fim.slice(0, 4)) return "1bimestre";
+  // Dezembro ainda é 4º bimestre; o 1º do ano seguinte só entra em 01/01.
   const mes = Number(fmtDataSP(data).slice(5, 7));
   if (mes <= 4) return "1bimestre";
   if (mes <= 7) return "2bimestre";
