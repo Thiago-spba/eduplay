@@ -21,7 +21,7 @@ test("aba Famílias só no admin e coleções negadas ao cliente", () => {
 
 test("callables admin exigem admin e não expõem token/código no resumo", () => {
   const index = ler("functions/index.js");
-  for (const nome of ["listarFamiliasAdmin", "alterarStatusFamiliaAdmin", "gerarRascunhosMensagemAdmin", "enviarMensagemManualAdmin", "registrarSolicitacaoFinanceiraAdmin", "executarSolicitacaoFinanceiraAdmin"]) {
+  for (const nome of ["listarFamiliasAdmin", "alterarStatusFamiliaAdmin", "gerarRascunhosMensagemAdmin", "enviarMensagemManualAdmin", "recusarSolicitacaoFinanceiraAdmin", "executarSolicitacaoFinanceiraAdmin"]) {
     const trecho = index.slice(index.indexOf(`exports.${nome}`), index.indexOf(`exports.${nome}`) + 500);
     assert.match(trecho, /exigirAdmin\(request\)/, nome);
   }

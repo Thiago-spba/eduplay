@@ -276,8 +276,7 @@ export default function TermosPage() {
             confirma&#231;&#227;o do pagamento. Reembolso parcial reduz o
             per&#237;odo proporcionalmente ao valor devolvido.
             O cancelamento pode ser feito quando o respons&#225;vel
-            legal quiser, pelo Mercado Pago ou pelo e-mail
-            contato@olloapp.com.br, sem fidelidade e sem multa. Ao
+            legal quiser, no painel do responsável, aba Assinar, em “Cancelar plano ou pedir reembolso”, ou pelo Mercado Pago, sem fidelidade e sem multa. Ao
             cancelar a assinatura paga no cart&#227;o, nenhuma nova cobran&#231;a &#233;
             feita e o acesso continua ativo at&#233; o fim do per&#237;odo
             j&#225; pago; encerrado esse per&#237;odo, o acesso &#233;
