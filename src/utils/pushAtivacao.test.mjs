@@ -1,0 +1,43 @@
+import { test } from "node:test";
+import assert from "node:assert";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { senderDoAppId, tokensComNovo, mensagemErroPush } from "./pushAtivacao.js";
+
+const repo = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+const ler = (p) => fs.readFileSync(path.join(repo, p), "utf8");
+
+test("sender deriva do appId quando a variável de publicação falta", () => {
+  assert.equal(senderDoAppId("1:1234567890:web:abc"), "1234567890");
+  assert.equal(senderDoAppId(""), "");
+  assert.match(ler("src/services/firebaseApp.js"), /senderDoAppId/);
+  assert.match(ler("scripts/gerar-push-sw.mjs"), /match\(\/\^1:/);
+  // SW vazio silencioso era a falha de 28/12: build tem que parar.
+  assert.match(ler("scripts/gerar-push-sw.mjs"), /process\.exit\(1\)/);
+});
+
+test("ativação não estoura o limite de 5 tokens das rules", () => {
+  const antigos = ["a", "b", "c", "d", "e"].map((x) => x.repeat(30));
+  const novo = "n".repeat(30);
+  const lista = tokensComNovo(antigos, novo);
+  assert.equal(lista.length, 5);
+  assert.equal(lista.at(-1), novo);
+  assert.equal(tokensComNovo([...antigos, novo], novo).length, 5);
+  assert.deepEqual(tokensComNovo(null, novo), [novo]);
+});
+
+test("erro de ativação vira causa acionável, sem token", () => {
+  assert.match(mensagemErroPush({ code: "permission-denied" }), /guardar este aparelho/);
+  assert.match(mensagemErroPush({ code: "messaging/failed-service-worker-registration" }), /registrar o serviço de avisos/);
+  assert.match(mensagemErroPush(new Error("InvalidStateError: applicationServerKey")), /chave de avisos/);
+  assert.doesNotMatch(mensagemErroPush({ code: "permission-denied" }), /Confira a conexão/);
+});
+
+test("token pede registro explícito do SW de push", () => {
+  const servico = ler("src/services/push.js");
+  assert.match(servico, /firebase-messaging-sw\.js/);
+  assert.match(servico, /serviceWorkerRegistration/);
+  assert.match(servico, /updateDoc/);
+  assert.match(ler("src/components/ResumoPais.jsx"), /mensagemErroPush\(e\)/);
+});

@@ -8,7 +8,8 @@
 // o painel mostra que os avisos ainda estão sendo preparados, sem
 // botão morto. O envio no servidor tem trava própria (config/push).
 
-import { doc, getDoc, setDoc, arrayUnion, arrayRemove } from "firebase/firestore";
+import { doc, getDoc, setDoc, updateDoc, arrayRemove } from "firebase/firestore";
+import { tokensComNovo } from "../utils/pushAtivacao";
 import { db } from "./firebaseDb";
 import { app } from "./firebaseApp";
 
@@ -44,14 +45,32 @@ async function messaging() {
   return getMessaging(app);
 }
 
+// Registro explícito do SW de push, em escopo próprio, sem depender
+// do registro padrão do SDK nem disputar com o SW do PWA (escopo /).
+// update() garante que um SW vazio/antigo guardado no aparelho seja
+// substituído pelo arquivo atual antes de pedir o token.
+async function registroPush() {
+  const registro = await navigator.serviceWorker.register(
+    "/firebase-messaging-sw.js",
+    { scope: "/firebase-cloud-messaging-push-scope" },
+  );
+  await registro.update().catch(() => {});
+  return registro;
+}
+
+async function tokenAtual(m) {
+  const { getToken } = await import("firebase/messaging");
+  const serviceWorkerRegistration = await registroPush();
+  return getToken(m, { vapidKey: CHAVE_VAPID, serviceWorkerRegistration });
+}
+
 /** Este aparelho já tem token guardado na conta? */
 export async function tokenDesteAparelho(uid) {
   if (!uid || !pushConfigurado() || permissaoPush() !== "granted") return null;
   try {
     const m = await messaging();
     if (!m) return null;
-    const { getToken } = await import("firebase/messaging");
-    const token = await getToken(m, { vapidKey: CHAVE_VAPID });
+    const token = await tokenAtual(m);
     if (!token) return null;
     const snap = await getDoc(doc(db, "responsaveis", uid));
     const tokens = snap.data()?.pushTokens;
@@ -72,14 +91,18 @@ export async function ativarPush(uid) {
   if (permissao !== "granted") return "negado";
   const m = await messaging();
   if (!m) return "indisponivel";
-  const { getToken } = await import("firebase/messaging");
-  const token = await getToken(m, { vapidKey: CHAVE_VAPID });
+  const token = await tokenAtual(m);
   if (!token) return "indisponivel";
-  await setDoc(
-    doc(db, "responsaveis", uid),
-    { pushTokens: arrayUnion(token) },
-    { merge: true },
-  );
+  // updateDoc (não setDoc merge): se o documento do responsável não
+  // existir, as rules negam criar só com pushTokens e o erro precisa
+  // aparecer como permission-denied, não virar cadastro pela metade.
+  // A lista é cortada em 5: arrayUnion com 5 tokens antigos gravava o
+  // 6º e as rules negavam a ativação inteira.
+  const ref = doc(db, "responsaveis", uid);
+  const snap = await getDoc(ref);
+  await updateDoc(ref, {
+    pushTokens: tokensComNovo(snap.data()?.pushTokens, token),
+  });
   return "ativado";
 }
 
@@ -89,9 +112,9 @@ export async function desativarPush(uid) {
   try {
     const m = await messaging();
     if (m) {
-      const { getToken, deleteToken } = await import("firebase/messaging");
+      const { deleteToken } = await import("firebase/messaging");
       const token = pushConfigurado()
-        ? await getToken(m, { vapidKey: CHAVE_VAPID }).catch(() => null)
+        ? await tokenAtual(m).catch(() => null)
         : null;
       if (token) {
         await setDoc(

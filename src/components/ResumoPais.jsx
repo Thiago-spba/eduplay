@@ -3,6 +3,7 @@ import { doc, getDoc, setDoc, collection, query, orderBy, limit, getDocs } from 
 import { db } from "../services/firebaseDb";
 import { proximosResumos } from "../utils/datas";
 import { normalizarFrequencias, algumaFrequenciaLigada } from "../utils/resumoFrequencias";
+import { mensagemErroPush } from "../utils/pushAtivacao";
 
 // ─────────────────────────────────────────────────────────────
 // Resumo para os pais: escolha da frequência (Config) e caixa de resumos (Visão).
@@ -302,9 +303,9 @@ export function AvisosPush({ c, uid, mostrarTesteAdmin = false }) {
       if (r === "ativado") setEstado("ativado");
       else if (r === "negado") setEstado("bloqueado");
       else { setEstado("desativado"); setErro("Não consegui ativar os avisos neste aparelho. Tente de novo em alguns instantes."); }
-    } catch (_) {
+    } catch (e) {
       setEstado("desativado");
-      setErro("Não consegui ativar os avisos neste aparelho. Confira a conexão e tente de novo.");
+      setErro(mensagemErroPush(e));
     }
   };
 

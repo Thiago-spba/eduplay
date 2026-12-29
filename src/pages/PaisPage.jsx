@@ -7448,8 +7448,6 @@ export default function PaisPage({ userPai, timer }) {
                             serie: serieAuto,
                             serieAno: anoLetivoAtual(),
                             serieManual: null,
-                            serieAutomaticaBase: null,
-                            serieAutomaticaAno: null,
                             bimestreManual: null,
                           };
                           setConfig({ ...config, serie: serieAuto, serieManual: null, bimestre: bimestreAtualSP(), bimestreManual: null });
@@ -7472,7 +7470,7 @@ export default function PaisPage({ userPai, timer }) {
                               setFilho(filhoAnterior);
                               setFilhos((prev) => prev.map((f) => (f.id === filhoAnterior.id ? filhoAnterior : f)));
                             }
-                            setMsgConfig("Não consegui voltar ao automático. Confira a conexão e tente de novo.");
+                            setMsgConfig("Não consegui voltar ao automático agora. Feche e abra o painel e tente de novo; se continuar, avise o suporte com esta mensagem.");
                           }
                         }}
                         style={{ background: "none", border: "none", padding: 0, color: c.azul, fontWeight: 800, fontSize: "0.78rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", textDecoration: "underline" }}
