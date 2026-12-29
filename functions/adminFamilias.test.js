@@ -88,3 +88,33 @@ test('interessado anexado aparece no filtro e busca por criança ignora acento',
   assert.equal(filtrarFamilias([familia], { filtro: 'interessados' }).length, 1)
   assert.equal(filtrarFamilias([familia], { busca: 'joao pedro' }).length, 1)
 })
+
+test('envio manual completo: todos/individual, push, limite e resultado por destinatário', async () => {
+  const { processarEnvioMensagemManual, validarMensagemManual, apresentacaoMensagemManual } = require('./adminFamilias')
+  const validacao = validarMensagemManual({ cardId: 'ritmo', titulo: 'Olá', corpo: 'Mensagem acolhedora para a família.' })
+  const visual = apresentacaoMensagemManual(validacao.card, validacao.destino)
+  const familias = [
+    { id: 'ok', responsavel: 'Maria', tipo: 'familia', status: 'ativo', pushAtivado: true, consentimentoMensagens: true },
+    { id: 'sem', responsavel: 'João', tipo: 'familia', status: 'ativo', pushAtivado: false, consentimentoMensagens: true },
+    { id: 'limite', responsavel: 'Ana', tipo: 'familia', status: 'ativo', pushAtivado: true, consentimentoMensagens: true },
+    { id: 'demo', responsavel: 'Lead', tipo: 'interessado', status: 'interessado', pushAtivado: false, consentimentoMensagens: true },
+  ]
+  const enviados = []
+  const resultados = await processarEnvioMensagemManual({
+    familias, validacao, visual, agora: 123,
+    tokensPorFamilia: new Map([['ok', ['t'.repeat(30)]], ['limite', ['u'.repeat(30)]]]),
+    reivindicarLimite: async (f) => f.id !== 'limite',
+    liberarLimite: async () => {},
+    enviar: async (payload) => { enviados.push(payload); return { successCount: 1, failureCount: 0 } },
+  })
+  assert.equal(enviados.length, 1)
+  assert.equal(enviados[0].data.title, 'Olá')
+  assert.match(enviados[0].data.image, /lembrete-quarta|push/)
+  assert.deepEqual(resultados.map(r => [r.responsavel, r.status, r.motivo || null]), [
+    ['Maria', 'aceito_firebase', null],
+    ['João', 'ignorado', 'sem_push'],
+    ['Ana', 'ignorado', 'limite_diario'],
+    ['Lead', 'ignorado', 'interessado_demo'],
+  ])
+  assert.match(resultados[1].motivoTexto, /sem avisos push/)
+})

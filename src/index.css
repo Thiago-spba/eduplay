@@ -151,3 +151,8 @@ input {
 ::-webkit-scrollbar { width: 6px; }
 ::-webkit-scrollbar-track { background: var(--bg-principal); }
 ::-webkit-scrollbar-thumb { background: var(--verde-claro); border-radius: 3px; }
+/* Tela estreita: reserva a faixa do botão flutuante Aa para ele não
+   cobrir textos/cards. O conteúdo começa depois do controle. */
+@media (max-width: 430px) {
+  #root { padding-left: 64px; }
+}

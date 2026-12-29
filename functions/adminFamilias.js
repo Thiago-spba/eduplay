@@ -254,6 +254,74 @@ function podeReceberMensagemManual(familia) {
     familia.pushAtivado === true && familia.consentimentoMensagens !== false
 }
 
+const MOTIVOS_MENSAGEM_MANUAL = {
+  sem_push: 'Não recebeu: aparelho sem avisos push ativados.',
+  sem_consentimento: 'Não recebeu: família não aceitou mensagens.',
+  conta_inativa: 'Não recebeu: conta desativada ou excluída.',
+  interessado_demo: 'Não recebeu: interessado do demo ainda não tem cadastro/push.',
+  limite_diario: 'Não recebeu: limite de 1 mensagem manual hoje já usado.',
+  falhou: 'Não recebeu: o Firebase recusou o envio para os aparelhos.',
+}
+function motivoNaoRecebeMensagem(familia) {
+  if (familia?.tipo !== 'familia') return 'interessado_demo'
+  if (familia.status !== 'ativo') return 'conta_inativa'
+  if (familia.consentimentoMensagens === false) return 'sem_consentimento'
+  if (!familia.pushAtivado) return 'sem_push'
+  return null
+}
+// Caminho completo testável sem Firebase real: seleção, consentimento,
+// limite, payload e resultado por destinatário. O index injeta banco/FCM.
+async function processarEnvioMensagemManual({
+  familias = [], tokensPorFamilia = new Map(), validacao, visual,
+  reivindicarLimite, liberarLimite, enviar, agora = Date.now(),
+}) {
+  const resultados = []
+  for (const familia of familias) {
+    const base = { familiaId: familia.id, responsavel: familia.responsavel || 'Responsável' }
+    const motivo = motivoNaoRecebeMensagem(familia)
+    if (motivo) {
+      resultados.push({ ...base, status: 'ignorado', motivo, motivoTexto: MOTIVOS_MENSAGEM_MANUAL[motivo] })
+      continue
+    }
+    if (!(await reivindicarLimite(familia))) {
+      resultados.push({ ...base, status: 'ignorado', motivo: 'limite_diario', motivoTexto: MOTIVOS_MENSAGEM_MANUAL.limite_diario })
+      continue
+    }
+    const tokens = [...new Set(tokensPorFamilia.get(familia.id) || [])]
+      .filter(t => typeof t === 'string' && t.length >= 20).slice(0, 5)
+    if (!tokens.length) {
+      await liberarLimite(familia)
+      resultados.push({ ...base, status: 'ignorado', motivo: 'sem_push', motivoTexto: MOTIVOS_MENSAGEM_MANUAL.sem_push })
+      continue
+    }
+    try {
+      const envio = await enviar({
+        tokens,
+        data: {
+          title: validacao.titulo, body: validacao.corpo, tipo: 'manual-admin',
+          card: validacao.card.id, url: visual.url, icon: visual.icon,
+          badge: visual.badge, image: visual.image,
+          tag: `${visual.tag}-${agora}`, acaoTitulo: visual.acaoTitulo,
+        },
+        webpush: { headers: { Urgency: 'high', TTL: '86400' }, fcmOptions: { link: visual.link } },
+      })
+      const status = envio.successCount > 0 ? 'aceito_firebase' : 'falhou'
+      if (status === 'falhou') await liberarLimite(familia)
+      resultados.push({
+        ...base, status, aparelhos: envio.successCount || 0, falhas: envio.failureCount || 0,
+        ...(status === 'falhou' ? { motivo: 'falhou', motivoTexto: MOTIVOS_MENSAGEM_MANUAL.falhou } : {}),
+      })
+    } catch (err) {
+      await liberarLimite(familia)
+      resultados.push({
+        ...base, status: 'falhou', motivo: String(err.code || err.message || 'erro').slice(0, 120),
+        motivoTexto: MOTIVOS_MENSAGEM_MANUAL.falhou,
+      })
+    }
+  }
+  return resultados
+}
+
 function chaveLimiteMensagem(uid, agora = new Date()) {
   const dia = agora.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
   return `${uid}_${dia}`
@@ -316,6 +384,9 @@ module.exports = {
   validarMensagemManual,
   apresentacaoMensagemManual,
   podeReceberMensagemManual,
+  motivoNaoRecebeMensagem,
+  processarEnvioMensagemManual,
+  MOTIVOS_MENSAGEM_MANUAL,
   chaveLimiteMensagem,
   validarSolicitacaoFinanceira,
   validarPedidoFinanceiroResponsavel,

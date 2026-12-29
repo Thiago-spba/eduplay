@@ -27,7 +27,7 @@ const { executarPushTesteAdmin } = require('./pushTeste')
 const {
   CARDS_MENSAGEM_MANUAL, MODELOS_FINANCEIROS, resumirFamilia, resumirInteressado,
   filtrarFamilias, contagensFamilias, validarMensagemManual, apresentacaoMensagemManual,
-  podeReceberMensagemManual, chaveLimiteMensagem, validarPedidoFinanceiroResponsavel,
+  podeReceberMensagemManual, processarEnvioMensagemManual, chaveLimiteMensagem, validarPedidoFinanceiroResponsavel,
   registroAuditoria,
 } = require('./adminFamilias')
 const { montarGabarito } = require('./diagnostico')
@@ -4716,54 +4716,28 @@ exports.enviarMensagemManualAdmin = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, 
       : filtrarFamilias(familias, { filtro: request.data?.filtro || 'todas' }).slice(0, 200)
     if (!selecionadas.length) throw new HttpsError('invalid-argument', 'Nenhuma família selecionada.')
     const visual = apresentacaoMensagemManual(validacao.card, validacao.destino)
-    const resultados = []
-    for (const familia of selecionadas) {
-      if (!podeReceberMensagemManual(familia)) {
-        resultados.push({ familiaId: familia.id, status: 'ignorado', motivo: 'sem_push_ou_sem_consentimento' })
-        continue
-      }
-      const limiteRef = db.collection('adminMensagemLimites').doc(chaveLimiteMensagem(familia.id))
-      const reivindicado = await db.runTransaction(async (tx) => {
-        const snap = await tx.get(limiteRef)
-        if (snap.exists) return false
-        tx.set(limiteRef, {
-          familiaId: familia.id,
-          adminEmail: request.auth.token.email,
-          criadoEm: admin.firestore.FieldValue.serverTimestamp(),
+    const limites = new Map()
+    const resultados = await processarEnvioMensagemManual({
+      familias: selecionadas,
+      tokensPorFamilia: new Map(selecionadas.map(f => [f.id, responsaveisBrutos.get(f.id)?.pushTokens || []])),
+      validacao, visual,
+      reivindicarLimite: async (familia) => {
+        const limiteRef = db.collection('adminMensagemLimites').doc(chaveLimiteMensagem(familia.id))
+        limites.set(familia.id, limiteRef)
+        return db.runTransaction(async (tx) => {
+          const snap = await tx.get(limiteRef)
+          if (snap.exists) return false
+          tx.set(limiteRef, {
+            familiaId: familia.id,
+            adminEmail: request.auth.token.email,
+            criadoEm: admin.firestore.FieldValue.serverTimestamp(),
+          })
+          return true
         })
-        return true
-      })
-      if (!reivindicado) {
-        resultados.push({ familiaId: familia.id, status: 'ignorado', motivo: 'limite_diario' })
-        continue
-      }
-      const tokens = [...new Set((responsaveisBrutos.get(familia.id)?.pushTokens || [])
-        .filter(t => typeof t === 'string' && t.length >= 20))].slice(0, 5)
-      try {
-        const envio = await admin.messaging().sendEachForMulticast({
-          tokens,
-          data: {
-            title: validacao.titulo,
-            body: validacao.corpo,
-            tipo: 'manual-admin',
-            card: validacao.card.id,
-            url: visual.url,
-            icon: visual.icon,
-            badge: visual.badge,
-            image: visual.image,
-            tag: `${visual.tag}-${Date.now()}`,
-            acaoTitulo: visual.acaoTitulo,
-          },
-          webpush: { headers: { Urgency: 'normal', TTL: '86400' }, fcmOptions: { link: visual.link } },
-        })
-        const status = envio.successCount > 0 ? 'aceito_firebase' : 'falhou'
-        if (status === 'falhou') await limiteRef.delete().catch(() => {})
-        resultados.push({ familiaId: familia.id, status, aparelhos: envio.successCount, falhas: envio.failureCount })
-      } catch (err) {
-        await limiteRef.delete().catch(() => {})
-        resultados.push({ familiaId: familia.id, status: 'falhou', motivo: String(err.code || err.message || 'erro').slice(0, 120) })
-      }
-    }
+      },
+      liberarLimite: async (familia) => { await limites.get(familia.id)?.delete().catch(() => {}) },
+      enviar: (payload) => admin.messaging().sendEachForMulticast(payload),
+    })
     const registro = {
       adminEmail: request.auth.token.email,
       cardId: validacao.card.id,
