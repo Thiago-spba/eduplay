@@ -263,8 +263,8 @@ const TIPOS_PUSH_TESTE = [
   { id: "teste", label: "Teste simples" },
   { id: "quarta", label: "Quarta (lembrete)" },
   { id: "sexta", label: "Sexta (resumo)" },
-  { id: "renovacao_pix", label: "Renovação do Pix" },
-  { id: "carencia_cartao", label: "Carência do cartão" },
+  { id: "renovacao_pix", label: "Renovação do Pix (simulação)" },
+  { id: "carencia_cartao", label: "Carência do cartão (simulação)" },
   { id: "repeticao", label: "Repetição (receber depois)" },
 ];
 
@@ -381,7 +381,7 @@ export function AvisosPush({ c, uid, mostrarTesteAdmin = false }) {
       {mostrarTesteAdmin && (
         <div style={{ marginTop: 14, paddingTop: 14, borderTop: `1px solid ${c.borda}` }}>
           <p style={{ fontSize: "0.76rem", color: c.textoSub, margin: "0 0 8px", lineHeight: 1.5 }}>
-            Admin: dispare um aviso só para os seus aparelhos para conferir como ele aparece. Não agenda lembrete nem marca aviso real como enviado.
+            Admin: dispare um aviso só para os seus aparelhos para conferir como ele aparece. Renovação do Pix e carência do cartão são simulações marcadas como teste, com dias simulados. Não agenda lembrete, não altera pagamento nem marca aviso real como enviado.
           </p>
           <label style={{ display: "block", fontSize: "0.76rem", fontWeight: 800, color: c.texto, marginBottom: 6 }}>
             Tipo do teste

@@ -5,15 +5,15 @@
 // é um atalho para avisar famílias: a callable exige admin, lê apenas
 // os tokens do chamador, respeita a mesma trava config/push e não
 // grava dedupe, lembrete, claim nem qualquer outro estado dos avisos
-// reais. Renovação do Pix e carência do cartão só saem quando esse
-// estado existe de verdade nos dados do admin; nada é forjado.
+// reais. Renovação do Pix e carência do cartão são simulações
+// visuais somente para o admin: usam o nome real da criança e dias
+// simulados, sempre marcadas como teste, sem gravar nem forjar
+// estado Pix/carência e sem tocar dedupe.
 
 const {
   montarMensagemPush,
   montarMensagemRepeticao,
-  decidirAvisoRenovacaoPix,
   montarMensagemRenovacaoPix,
-  candidatoCarenciaCartao,
   montarMensagemCarenciaCartao,
   montarApresentacaoPush,
 } = require('./push')
@@ -30,6 +30,21 @@ const TIPOS_PUSH_TESTE = [
 const TEXTO_TESTE_SIMPLES =
   'Teste do EduPlay 🌱 — se você está vendo isto, os avisos funcionam neste aparelho.'
 
+const DIAS_SIMULADOS_PUSH_TESTE = {
+  renovacao_pix: 3,
+  carencia_cartao: 2,
+}
+
+function marcarSimulacao(msg, tipoTeste) {
+  const diasSimulados = DIAS_SIMULADOS_PUSH_TESTE[tipoTeste]
+  return {
+    title: `[TESTE] ${msg.title}`,
+    body: `Simulação de teste (${diasSimulados} dias): ${msg.body} Isto é só um teste; nenhum pagamento foi alterado.`,
+    simulacao: true,
+    diasSimulados,
+  }
+}
+
 function primeiroNome(crianca) {
   return String(crianca?.nome || 'Seu filho').trim().split(/\s+/)[0] || 'Seu filho'
 }
@@ -41,8 +56,6 @@ function montarPushTeste({
   diasSemana = 0,
   responsavelId,
   semanaISO,
-  decisaoRenovacaoPix = null,
-  candidatoCarencia = null,
 } = {}) {
   if (tipoTeste === 'teste') {
     return {
@@ -70,27 +83,23 @@ function montarPushTeste({
     })
     return { tipoTeste, tipo, ...msg, visual: montarApresentacaoPush(tipo, { repeticao: true }) }
   }
-  if (tipoTeste === 'renovacao_pix' && decisaoRenovacaoPix) {
-    const msg = montarMensagemRenovacaoPix({
-      nome: decisaoRenovacaoPix.nome,
-      diasRestantes: decisaoRenovacaoPix.diasRestantes,
-    })
+  if (tipoTeste === 'renovacao_pix') {
+    const diasSimulados = DIAS_SIMULADOS_PUSH_TESTE.renovacao_pix
+    const msg = montarMensagemRenovacaoPix({ nome, diasRestantes: diasSimulados })
     return {
       tipoTeste,
-      tipo: decisaoRenovacaoPix.tipo,
-      ...msg,
-      visual: montarApresentacaoPush(decisaoRenovacaoPix.tipo),
+      tipo: 'renovacao-pix',
+      ...marcarSimulacao(msg, tipoTeste),
+      visual: montarApresentacaoPush('renovacao-pix'),
     }
   }
-  if (tipoTeste === 'carencia_cartao' && candidatoCarencia) {
-    const msg = montarMensagemCarenciaCartao({
-      nome: candidatoCarencia.nome,
-      diasRestantes: candidatoCarencia.diasRestantes,
-    })
+  if (tipoTeste === 'carencia_cartao') {
+    const diasSimulados = DIAS_SIMULADOS_PUSH_TESTE.carencia_cartao
+    const msg = montarMensagemCarenciaCartao({ nome, diasRestantes: diasSimulados })
     return {
       tipoTeste,
       tipo: 'carencia-cartao',
-      ...msg,
+      ...marcarSimulacao(msg, tipoTeste),
       visual: montarApresentacaoPush('carencia-cartao'),
     }
   }
@@ -107,13 +116,16 @@ function montarPayloadPushTeste({ tokens, aviso, agora = new Date() }) {
     // O service worker usa esta marca para não oferecer
     // “Receber depois” no teste: clicar nunca agenda lembrete real.
     teste: 'true',
+    ...(aviso.simulacao
+      ? { simulacao: 'true', diasSimulados: String(aviso.diasSimulados) }
+      : {}),
     url: visual.url,
     icon: visual.icon,
     badge: visual.badge,
     image: visual.image,
     // Tag própria e única por disparo: teste repetido não substitui
     // o anterior em silêncio nem um aviso real na tela.
-    tag: `${visual.tag}-teste-${agora.getTime()}`,
+    tag: `${visual.tag}-${aviso.simulacao ? 'simulacao-teste' : 'teste'}-${agora.getTime()}`,
   }
   if (visual.acaoTitulo) data.acaoTitulo = visual.acaoTitulo
   return {
@@ -176,29 +188,18 @@ async function executarPushTesteAdmin({
     const ativas = (Array.isArray(criancas) ? criancas : [])
       .filter((c) => c && c.status !== 'inativo')
 
-    if (tipoTeste === 'renovacao_pix') {
-      const decisaoRenovacaoPix = decidirAvisoRenovacaoPix({
-        criancas: ativas,
-        agora,
-        // Ignora o dedupe só para montar o teste; nada é gravado.
-        ultimoAvisoChave: null,
-      })
-      if (!decisaoRenovacaoPix) {
+    if (tipoTeste === 'renovacao_pix' || tipoTeste === 'carencia_cartao') {
+      const crianca = ativas[0]
+      if (!crianca?.id) {
         throw criarErro(
           'failed-precondition',
-          'Não há Pix real na última semana nesta conta, então não vou forjar um aviso de renovação. Use o teste simples ou aguarde um Pix entrar nessa janela.',
+          'Nenhuma criança ativa nesta conta para montar a simulação com o nome real.',
         )
       }
-      aviso = montarPushTeste({ tipoTeste, decisaoRenovacaoPix })
-    } else if (tipoTeste === 'carencia_cartao') {
-      const candidato = candidatoCarenciaCartao(ativas, agora)
-      if (!candidato) {
-        throw criarErro(
-          'failed-precondition',
-          'Não há carência real de cartão nesta conta, então não vou forjar esse aviso. Use o teste simples ou aguarde uma cobrança recusada real.',
-        )
-      }
-      aviso = montarPushTeste({ tipoTeste, candidatoCarencia: candidato })
+      // Simulação visual somente para o admin: não lê nem grava
+      // estado Pix/carência, dedupe ou lembrete. Os dias são fixos
+      // e o título/texto/tag deixam claro que é teste.
+      aviso = montarPushTeste({ tipoTeste, nome: primeiroNome(crianca) })
     } else {
       const crianca = ativas[0]
       if (!crianca?.id) {
@@ -258,6 +259,9 @@ async function executarPushTesteAdmin({
     tipo: aviso.tipo,
     title: aviso.title,
     body: aviso.body,
+    ...(aviso.simulacao
+      ? { simulacao: true, diasSimulados: aviso.diasSimulados }
+      : {}),
     enviados,
     aparelhos: tokens.length,
     falhas: Math.max(0, tokens.length - enviados),
@@ -268,6 +272,7 @@ async function executarPushTesteAdmin({
 module.exports = {
   TIPOS_PUSH_TESTE,
   TEXTO_TESTE_SIMPLES,
+  DIAS_SIMULADOS_PUSH_TESTE,
   montarPushTeste,
   montarPayloadPushTeste,
   executarPushTesteAdmin,

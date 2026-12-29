@@ -3,12 +3,13 @@ const assert = require('node:assert')
 const {
   TIPOS_PUSH_TESTE,
   TEXTO_TESTE_SIMPLES,
+  DIAS_SIMULADOS_PUSH_TESTE,
   montarPushTeste,
+  montarPayloadPushTeste,
   executarPushTesteAdmin,
 } = require('./pushTeste')
 
 const AGORA = new Date('2026-12-28T15:00:00-03:00')
-const DIA = 24 * 60 * 60 * 1000
 const token = (n) => `token-admin-${n}-${'x'.repeat(24)}`
 
 function erro(code, message) {
@@ -141,63 +142,100 @@ test('quarta, sexta e repetição usam dados reais da semana e payload de teste'
   }
 })
 
-const criancaPix = (dias = 5) => ({
-  id: 'crianca-admin',
-  nome: 'Onze Silva',
-  status: 'ativo',
-  plano: 'pix',
-  pixStatus: 'pago',
-  assinaturaAtiva: true,
-  assinaturaInicio: { toDate: () => new Date(AGORA.getTime() - (30 - dias) * DIA) },
-  pixExpiraEm: { toDate: () => new Date(AGORA.getTime() + dias * DIA) },
+test('renovação Pix do admin é simulação marcada, sem estado real e sem alterar pagamento/dedupe', async () => {
+  const crianca = {
+    id: 'crianca-admin', nome: 'Onze Silva', status: 'ativo',
+    plano: 'assinatura', assinaturaAtiva: true,
+    pixStatus: 'sem-pix', pixExpiraEm: null,
+    ultimoAvisoRenovacaoPixChave: 'nao-mexer',
+  }
+  const criancaAntes = structuredClone(crianca)
+  const sim = deps({ lerCriancas: async () => [crianca] })
+  sim.deps.request.data.tipo = 'renovacao_pix'
+  const estadoAntes = structuredClone(sim.estadoReal)
+  const r = await executarPushTesteAdmin(sim.deps)
+  assert.equal(DIAS_SIMULADOS_PUSH_TESTE.renovacao_pix, 3)
+  assert.equal(r.simulacao, true)
+  assert.equal(r.diasSimulados, 3)
+  assert.match(r.title, /^\[TESTE\] Não deixe o ritmo de Onze/)
+  assert.match(r.body, /^Simulação de teste \(3 dias\):/)
+  assert.match(r.body, /Faltam 3 dias para o Pix terminar/)
+  assert.match(r.body, /nenhum pagamento foi alterado/)
+  const payload = sim.chamadas.envios[0]
+  assert.deepEqual(payload.tokens, [token(1), token(2)])
+  assert.equal(payload.data.teste, 'true')
+  assert.equal(payload.data.simulacao, 'true')
+  assert.equal(payload.data.diasSimulados, '3')
+  assert.match(payload.data.tag, /simulacao-teste/)
+  assert.equal(payload.data.acaoTitulo, 'Quero manter no ritmo')
+  assert.equal(payload.data.url, '/pais?secao=assinar&metodo=cartao')
+  assert.match(payload.data.image, /push\/renovacao-pix\.jpg$/)
+  assert.deepEqual(crianca, criancaAntes)
+  assert.deepEqual(sim.estadoReal, estadoAntes)
+
+  // Sem dedupe: repetir a simulação envia de novo só ao admin.
+  const deNovo = await executarPushTesteAdmin(sim.deps)
+  assert.equal(deNovo.simulacao, true)
+  assert.equal(sim.chamadas.envios.length, 2)
+  assert.deepEqual(crianca, criancaAntes)
+  assert.deepEqual(sim.estadoReal, estadoAntes)
 })
 
-test('renovação Pix só com Pix real na última semana; sem estado, não forja', async () => {
-  const ok = deps({ lerCriancas: async () => [criancaPix(5)] })
-  ok.deps.request.data.tipo = 'renovacao_pix'
-  const r = await executarPushTesteAdmin(ok.deps)
-  assert.match(r.title, /ritmo de Onze/)
-  assert.match(r.body, /Faltam 5 dias para o Pix terminar/)
-  assert.equal(ok.chamadas.envios[0].data.acaoTitulo, 'Quero manter no ritmo')
-  assert.equal(ok.chamadas.envios[0].data.url, '/pais?secao=assinar&metodo=cartao')
-
-  const semEstado = deps()
-  semEstado.deps.request.data.tipo = 'renovacao_pix'
-  await assert.rejects(
-    executarPushTesteAdmin(semEstado.deps),
-    (e) => e.code === 'failed-precondition' && /não vou forjar/.test(e.message),
-  )
-  assert.deepEqual(semEstado.chamadas.envios, [])
+test('carência do admin é simulação marcada, sem recusa real e sem alterar pagamento/dedupe', async () => {
+  const crianca = {
+    id: 'crianca-admin', nome: 'Onze Silva', status: 'ativo',
+    plano: 'assinatura', assinaturaAtiva: true, assinaturaStatus: 'ativa',
+    cartaoCobrancaStatus: 'paga', cartaoPeriodoPagoAte: '2027-01-24',
+    avisosCarenciaCartaoEnviados: ['nao-mexer'],
+  }
+  const criancaAntes = structuredClone(crianca)
+  const sim = deps({ lerCriancas: async () => [crianca] })
+  sim.deps.request.data.tipo = 'carencia_cartao'
+  const estadoAntes = structuredClone(sim.estadoReal)
+  const r = await executarPushTesteAdmin(sim.deps) // AGORA = 15h, fora de 10h/18h
+  assert.equal(DIAS_SIMULADOS_PUSH_TESTE.carencia_cartao, 2)
+  assert.equal(r.simulacao, true)
+  assert.equal(r.diasSimulados, 2)
+  assert.match(r.title, /^\[TESTE\] Faltam 2 dias de carência para Onze/)
+  assert.match(r.body, /^Simulação de teste \(2 dias\):/)
+  assert.match(r.body, /nenhum pagamento foi alterado/)
+  const payload = sim.chamadas.envios[0]
+  assert.deepEqual(payload.tokens, [token(1), token(2)])
+  assert.equal(payload.data.simulacao, 'true')
+  assert.equal(payload.data.diasSimulados, '2')
+  assert.match(payload.data.tag, /simulacao-teste/)
+  assert.equal(payload.data.acaoTitulo, 'Regularizar agora')
+  assert.match(payload.data.image, /push\/carencia-cartao\.jpg$/)
+  assert.deepEqual(crianca, criancaAntes)
+  assert.deepEqual(sim.estadoReal, estadoAntes)
 })
 
-const criancaCarencia = () => ({
-  id: 'crianca-admin',
-  nome: 'Onze Silva',
-  status: 'ativo',
-  assinaturaAtiva: true,
-  assinaturaStatus: 'ativa',
-  plano: 'assinatura',
-  cartaoCobrancaStatus: 'recusada',
-  cartaoUltimaCobrancaEm: { toDate: () => new Date('2026-12-27T09:00:00-03:00') },
-  cartaoPeriodoPagoAte: { toDate: () => new Date('2026-12-30T09:00:00-03:00') },
+test('simulação financeira continua restrita ao admin', async () => {
+  for (const tipo of ['renovacao_pix', 'carencia_cartao']) {
+    const negado = deps({
+      request: {
+        auth: { uid: 'outro', token: { email: 'outro@exemplo.com', email_verified: false } },
+        data: { tipo },
+      },
+    })
+    await assert.rejects(
+      executarPushTesteAdmin(negado.deps),
+      (e) => e.code === 'permission-denied',
+    )
+    assert.deepEqual(negado.chamadas.envios, [])
+  }
 })
 
-test('carência só com recusa real; teste pode sair fora de 10h/18h sem gravar aviso', async () => {
-  const ok = deps({ lerCriancas: async () => [criancaCarencia()] })
-  ok.deps.request.data.tipo = 'carencia_cartao'
-  const antes = structuredClone(ok.estadoReal)
-  const r = await executarPushTesteAdmin(ok.deps) // AGORA = 15h
-  assert.match(r.title, /carência|protegido/)
-  assert.equal(ok.chamadas.envios[0].data.acaoTitulo, 'Regularizar agora')
-  assert.deepEqual(ok.estadoReal, antes)
-
-  const semEstado = deps()
-  semEstado.deps.request.data.tipo = 'carencia_cartao'
-  await assert.rejects(
-    executarPushTesteAdmin(semEstado.deps),
-    (e) => e.code === 'failed-precondition' && /não vou forjar/.test(e.message),
-  )
-  assert.deepEqual(semEstado.chamadas.envios, [])
+test('montagem pura das simulações marca título, texto e tag', () => {
+  for (const [tipoTeste, dias] of [['renovacao_pix', 3], ['carencia_cartao', 2]]) {
+    const aviso = montarPushTeste({ tipoTeste, nome: 'Onze' })
+    assert.equal(aviso.simulacao, true)
+    assert.equal(aviso.diasSimulados, dias)
+    assert.match(aviso.title, /^\[TESTE\] /)
+    assert.match(aviso.body, new RegExp(`^Simulação de teste \\(${dias} dias\\):`))
+    const payload = montarPayloadPushTeste({ tokens: ['token'], aviso, agora: AGORA })
+    assert.match(payload.data.tag, /simulacao-teste/)
+  }
 })
 
 test('tipo inválido, sem token e FCM sem sucesso viram erro visível', async () => {
