@@ -7,7 +7,7 @@ import { gerarMissaoIA } from "../services/ia";
 import { httpsCallable } from "firebase/functions";
 import NovidadesPainel from "../components/NovidadesPainel";
 import AvatarCrianca, { AVATARES_SVG } from "../components/AvatarCrianca";
-import { ConfigResumo, CaixaResumos, AvisosPush, SeloMensagensNaoLidas } from "../components/ResumoPais";
+import { ConfigResumo, CaixaResumos, CaixaMensagens, CardFlutuanteNotificacoes, AvisosPush, SeloMensagensNaoLidas } from "../components/ResumoPais";
 import GabaritoDiagnostico from "../components/GabaritoDiagnostico";
 import PedidoFinanceiroResponsavel from "../components/PedidoFinanceiroResponsavel";
 import CardStatusConta from "../components/CardStatusConta";
@@ -3459,6 +3459,18 @@ export default function PaisPage({ userPai, timer }) {
     setMetodoAssinaturaNonce((n) => n + 1);
     setSecao("assinar");
   };
+  // Conta pendente: trial encerrado, sem plano pago e sem cartão
+  // agendado. Sem plano não há serviço no painel (avaliação
+  // diagnóstica, missões, relatório, orientação, resumos): ficam o
+  // status da conta, as mensagens do EduPlay, Config (consentimento
+  // e conta) e o caminho para adquirir um plano.
+  const contaPendente = trialCarregado && (diasTrial ?? 0) === 0 &&
+    !filhos.some((f) => { const p = planoAtivoCliente(f); return p.ativo || p.cartaoAgendado; });
+  useEffect(() => {
+    if (contaPendente && ["missoes", "relatorio", "orientacao"].includes(secao)) {
+      setSecao("assinar");
+    }
+  }, [contaPendente, secao]);
   // Abriu o painel: para as repetições do aviso push (máx. 3 no ciclo).
   useEffect(() => {
     if (!userPai?.uid) return;
@@ -3934,7 +3946,7 @@ export default function PaisPage({ userPai, timer }) {
 
   // ── Diagnóstico opcional (escolha do pai) ──
   const pedirDiagnostico = async () => {
-    if (!filho?.id || diagCarregando) return;
+    if (!filho?.id || diagCarregando || contaPendente) return;
     setDiagCarregando(true);
     setDiagMsg("");
     try {
@@ -5433,7 +5445,7 @@ export default function PaisPage({ userPai, timer }) {
             { id: "orientacao", label: "Família", icone: "💡" },
             { id: "config", label: "Config", icone: "⚙️" },
             { id: "assinar", label: "Assinar", icone: "🚀" },
-          ].map((aba) => (
+          ].filter((aba) => !contaPendente || ["visao", "config", "assinar"].includes(aba.id)).map((aba) => (
             <button
               key={aba.id}
               onClick={() => { setSecao(aba.id); if (aba.id === "visao") { window.__eduplayAbrirMensagens = true; setTimeout(() => window.dispatchEvent(new Event("eduplay-abrir-mensagens")), 60); } }}
@@ -5469,7 +5481,7 @@ export default function PaisPage({ userPai, timer }) {
           ))}
         </div>
 
-        {secao === "visao" && (
+        {secao === "visao" && !contaPendente && (
           <div
             style={{
               display: "flex",
@@ -7228,7 +7240,7 @@ export default function PaisPage({ userPai, timer }) {
 
         {/* Mais de um filho + novidades a caminho (fim da aba Visão) */}
         {/* Diagnóstico opcional: pai pede, criança faz, relatório curto */}
-        {secao === "visao" && (
+        {secao === "visao" && !contaPendente && (
           <div style={{ background: c.card, border: `1.5px solid ${c.borda}`, borderRadius: 16, padding: "16px", boxSizing: "border-box" }}>
             <p style={{ margin: "0 0 6px", fontSize: "0.95rem", fontWeight: 800, color: c.texto, lineHeight: 1.4 }}>
               🩺 Avaliação diagnóstica
@@ -7305,10 +7317,12 @@ export default function PaisPage({ userPai, timer }) {
           </div>
         )}
 
-        {secao === "visao" && <CaixaResumos c={c} uid={userPai?.uid} continuarNasFerias={feriasContinuar} />}
-        {secao === "visao" && <NovidadesPainel c={c} />}
+        {secao === "visao" && !contaPendente && <CaixaResumos c={c} uid={userPai?.uid} continuarNasFerias={feriasContinuar} />}
+        {secao === "visao" && contaPendente && <CaixaMensagens c={c} uid={userPai?.uid} />}
+        {secao === "visao" && contaPendente && <CardFlutuanteNotificacoes c={c} uid={userPai?.uid} />}
+        {secao === "visao" && !contaPendente && <NovidadesPainel c={c} />}
 
-        {secao === "missoes" && (
+        {secao === "missoes" && !contaPendente && (
           <div
             style={{
               display: "flex",
@@ -8066,7 +8080,7 @@ export default function PaisPage({ userPai, timer }) {
           </div>
         )}
 
-        {secao === "relatorio" && (
+        {secao === "relatorio" && !contaPendente && (
           <RelatorioTab
             key={secao}
             c={c}
@@ -8077,7 +8091,7 @@ export default function PaisPage({ userPai, timer }) {
             missoesTodas={missoesTodas}
           />
         )}
-        {secao === "orientacao" && (
+        {secao === "orientacao" && !contaPendente && (
           <OrientacaoTab key={filho?.id || "sem-filho"} c={c} e={e} filho={filho} getMissoesConcluidas={getMissoesConcluidas} totalConcluidas={totalConcluidas} />
         )}
 
