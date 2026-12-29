@@ -188,7 +188,9 @@ service cloud.firestore {
       allow update: if autenticado() && request.auth.uid == uid &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lidaEm']) &&
         request.resource.data.lidaEm == request.time;
-      allow create, delete: if false;
+      allow create: if false;
+      // O próprio responsável pode excluir do seu histórico.
+      allow delete: if autenticado() && request.auth.uid == uid;
     }
 
     // -- Resumos para os pais (gerados pelo servidor; só o próprio responsável lê) --

@@ -7,7 +7,7 @@ import { gerarMissaoIA } from "../services/ia";
 import { httpsCallable } from "firebase/functions";
 import NovidadesPainel from "../components/NovidadesPainel";
 import AvatarCrianca, { AVATARES_SVG } from "../components/AvatarCrianca";
-import { ConfigResumo, CaixaResumos, AvisosPush } from "../components/ResumoPais";
+import { ConfigResumo, CaixaResumos, AvisosPush, SeloMensagensNaoLidas } from "../components/ResumoPais";
 import GabaritoDiagnostico from "../components/GabaritoDiagnostico";
 import PedidoFinanceiroResponsavel from "../components/PedidoFinanceiroResponsavel";
 import CardStatusConta from "../components/CardStatusConta";
@@ -5459,7 +5459,10 @@ export default function PaisPage({ userPai, timer }) {
               }}
             >
               <span style={{ fontSize: "1.2rem", lineHeight: 1.1 }}>{aba.icone}</span>
-              {aba.label}
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                {aba.label}
+                {aba.id === "visao" && <SeloMensagensNaoLidas uid={userPai?.uid} />}
+              </span>
             </button>
           ))}
         </div>
