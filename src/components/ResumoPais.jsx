@@ -259,7 +259,7 @@ export function CardFlutuanteNotificacoes({ c, uid }) {
       <h2>Fique por dentro do EduPlay</h2>
       <p>
         Ative as notificações para receber os avisos da semana, o resumo
-        de sexta e as mensagens da equipe neste aparelho. Sem propaganda.
+        de sexta e as mensagens da equipe neste aparelho.
         Você pode desligar quando quiser em Config.
       </p>
       {erro && <p role="alert" className="erro">{erro}</p>}
