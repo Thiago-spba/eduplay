@@ -6354,8 +6354,10 @@ export default function PaisPage({ userPai, timer }) {
 
             {verDetalhesFilho && (
               <>
-            {/* Missoes pendentes */}
+            {/* Missoes pendentes (conta pendente, sem plano, não cobra pendentes) */}
             {(() => {
+              // Conta pendente (sem plano): não cobra missões pendentes.
+              if (diasTrial === 0 && !planoAtivoCliente(filho).ativo) return null;
               const todasMissoes = Object.values(missoesPorDisc).flat();
               // Atrasadas primeiro (a mais antiga no topo), depois as de hoje
               const pendentes = todasMissoes

@@ -362,7 +362,18 @@ export function CaixaResumos({ c, uid, continuarNasFerias = false }) {
     ])
       .then(([s, resp]) => {
         if (!vivo) return;
-        setItens(s.docs.map((d) => ({ id: d.id, ...d.data() })));
+        // Não apaga nada do banco: só não lista uma pilha de resumos
+        // vazios seguidos (conta sem estudo). Fica o vazio mais recente;
+        // resumos com estudo aparecem todos.
+        const todos = s.docs.map((d) => ({ id: d.id, ...d.data() }));
+        let jaMostrouVazio = false;
+        setItens(todos.filter((r) => {
+          const vazio = Array.isArray(r.linhas) && r.linhas.some((l) => typeof l === "string" && l.includes("não concluiu missões"));
+          if (!vazio) return true;
+          if (jaMostrouVazio) return false;
+          jaMostrouVazio = true;
+          return true;
+        }));
         setFreqs(normalizarFrequencias(resp?.data() || {}));
       })
       .catch(() => { if (vivo) { setItens([]); setErro("Não consegui carregar seus resumos agora."); } });
