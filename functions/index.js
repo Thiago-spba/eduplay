@@ -23,6 +23,7 @@ const { estadoDescanso, ehFeriadoNacionalISO, ehSextaSP, hojeISO_SP, segundaDaSe
 const { escolherPontoFraco, temaRevisao, relatorioDiagnostico } = require('./pontosFracos')
 const { periodosDosResumos, periodoAnteriorDe, montarResumo, normalizarFrequencias } = require('./resumo')
 const { decidirPush, montarMensagemPush, montarMensagemRepeticao, decidirAvisoRenovacaoPix, montarMensagemRenovacaoPix, decidirAvisoCarenciaCartao, montarMensagemCarenciaCartao, ajustarForaDoSono, montarApresentacaoPush, tokenMorto, HORARIOS_PUSH, ADIAR_PUSH_HORAS, validarPedidoAdiar } = require('./push')
+const { executarPushTesteAdmin } = require('./pushTeste')
 const { montarGabarito } = require('./diagnostico')
 const {
   MAX_TOKENS_MENSAGEM_PAIS, MAX_TOKENS_ORIENTACAO_PAIS,
@@ -2334,6 +2335,63 @@ exports.enviarLembretesPush = onSchedule(
       }
     }
   }
+)
+
+// Push de teste: só admin, só para os aparelhos do próprio admin e
+// só com config/push {ativado:true}. Não grava dedupe, lembrete,
+// claim nem token: é apenas para conferir a apresentação real.
+exports.enviarPushTeste = onCall(
+  { enforceAppCheck: EXIGIR_APP_CHECK, region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
+  async (request) => {
+    try {
+      return await executarPushTesteAdmin({
+        request,
+        exigirAdmin,
+        criarErro: (code, message) => new HttpsError(code, message),
+        lerConfigPush: async () => {
+          const snap = await db.collection('config').doc('push').get()
+          return snap.exists ? snap.data() : null
+        },
+        lerResponsavel: async (uid) => {
+          const snap = await db.collection('responsaveis').doc(uid).get()
+          return snap.exists ? snap.data() : null
+        },
+        lerCriancas: async (uid) => {
+          const snap = await db.collection('criancas')
+            .where('parentId', '==', uid).get()
+          return snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+        },
+        lerSemana: async (criancaId, agora) => {
+          const hojeISO = fmtDataSPServ(agora)
+          const semanaISO = segundaDaSemanaISO(hojeISO)
+          const missoesSnap = await db.collection('missoes').doc(criancaId)
+            .collection('geradas')
+            .where('feita', '==', true)
+            .where('feitaEm', '>=', new Date(`${semanaISO}T00:00:00-03:00`))
+            .orderBy('feitaEm', 'desc').get()
+          const dias = new Set()
+          let missoesSemana = 0
+          for (const d of missoesSnap.docs) {
+            const feitaEm = d.data().feitaEm
+            const dia = feitaEm?.toDate ? fmtDataSPServ(feitaEm.toDate()) : ''
+            if (dia && dia >= semanaISO && dia <= hojeISO) {
+              missoesSemana++
+              dias.add(dia)
+            }
+          }
+          return { missoesSemana, diasSemana: dias.size, semanaISO }
+        },
+        enviar: (payload) => admin.messaging().sendEachForMulticast(payload),
+      })
+    } catch (err) {
+      if (err instanceof HttpsError) throw err
+      console.error('[push-teste] falhou', refMascarada(request?.auth?.uid), err.message)
+      throw new HttpsError(
+        'internal',
+        'Não consegui enviar o push de teste agora. Confira a conexão e tente de novo.',
+      )
+    }
+  },
 )
 
 // ═══════════════════════════════════════════════════════════════════════

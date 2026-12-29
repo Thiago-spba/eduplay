@@ -211,6 +211,17 @@ function montarMensagemRepeticao({ tipo, etapa, nome, missoesSemana, responsavel
  */
 const SITE = 'https://eduplay.olloapp.com.br'
 function montarApresentacaoPush(tipo) {
+  if (tipo === 'teste') {
+    return {
+      url: '/pais?secao=config',
+      link: `${SITE}/pais?secao=config`,
+      icon: `${SITE}/icons/icon-512.png`,
+      badge: `${SITE}/icons/badge-96.png`,
+      image: `${SITE}/cards/pai-resumo.jpg`,
+      tag: 'eduplay-teste',
+      acaoTitulo: 'Ver no EduPlay',
+    }
+  }
   if (tipo === TIPO_PUSH_CARENCIA_CARTAO) {
     return {
       url: '/pais?secao=assinar&metodo=cartao',
@@ -459,4 +470,4 @@ function montarMensagemCarenciaCartao({ nome = null, diasRestantes } = {}) {
   }
 }
 
-module.exports = { TIPOS_PUSH, TIPO_PUSH_RENOVACAO_PIX, TIPO_PUSH_CARENCIA_CARTAO, HORAS_AVISO_CARENCIA, MAX_AVISOS_CARENCIA_DIA, MAX_AVISOS_CARENCIA_CICLO, decidirAvisoRenovacaoPix, montarMensagemRenovacaoPix, decidirAvisoCarenciaCartao, montarMensagemCarenciaCartao, HORARIOS_PUSH, ADIAR_PUSH_HORAS, BANCO_PUSH, escolherVariacao, montarMensagemRepeticao, ajustarForaDoSono, validarPedidoAdiar, decidirPush, montarMensagemPush, montarApresentacaoPush, tokenMorto }
+module.exports = { TIPOS_PUSH, TIPO_PUSH_RENOVACAO_PIX, TIPO_PUSH_CARENCIA_CARTAO, HORAS_AVISO_CARENCIA, MAX_AVISOS_CARENCIA_DIA, MAX_AVISOS_CARENCIA_CICLO, decidirAvisoRenovacaoPix, montarMensagemRenovacaoPix, candidatoCarenciaCartao, decidirAvisoCarenciaCartao, montarMensagemCarenciaCartao, HORARIOS_PUSH, ADIAR_PUSH_HORAS, BANCO_PUSH, escolherVariacao, montarMensagemRepeticao, ajustarForaDoSono, validarPedidoAdiar, decidirPush, montarMensagemPush, montarApresentacaoPush, tokenMorto }

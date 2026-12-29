@@ -57,10 +57,14 @@ messaging.onBackgroundMessage((payload) => {
     dir: "ltr",
     vibrate: [120, 60, 120],
     // Aviso de renovação do Pix: ação direta, sem "receber depois"
-    // (é um aviso único por ciclo). Resumos mantêm as duas ações.
+    // (é um aviso único por ciclo). Push de teste do admin também
+    // nunca oferece adiar, para não agendar lembrete real. Resumos
+    // reais mantêm as duas ações.
     actions: dados.acaoTitulo
       ? [{ action: "abrir", title: dados.acaoTitulo }]
-      : [{ action: "abrir", title: "Ver no EduPlay" }, { action: "adiar", title: "Receber depois" }],
+      : dados.teste === "true"
+        ? [{ action: "abrir", title: "Ver no EduPlay" }]
+        : [{ action: "abrir", title: "Ver no EduPlay" }, { action: "adiar", title: "Receber depois" }],
     data: { url: dados.url || "/pais?secao=visao", tipo: dados.tipo || "" },
   });
 });
