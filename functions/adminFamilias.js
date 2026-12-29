@@ -11,7 +11,7 @@ const FILTROS_FAMILIAS = ['todas', 'teste', 'pagantes', 'interessados', 'encerra
 const CARDS_MENSAGEM_MANUAL = [
   { id: 'boas-vindas', nome: 'Boas-vindas 🌱', tipoPush: 'teste', destino: '/pais?secao=visao' },
   { id: 'ritmo', nome: 'Ritmo da semana', tipoPush: 'lembrete-quarta', destino: '/pais?secao=visao' },
-  { id: 'resumo', nome: 'Resumo e desenvolvimento', tipoPush: 'resumo-sexta', destino: '/pais?secao=relatorio' },
+  { id: 'resumo', nome: 'Resumo da semana', tipoPush: 'resumo-sexta', destino: '/pais?secao=relatorio' },
   { id: 'renovacao', nome: 'Continuidade do plano', tipoPush: 'renovacao-pix', destino: '/pais?secao=assinar' },
   { id: 'cuidado', nome: 'Cuidado e acolhimento', tipoPush: 'carencia-cartao', destino: '/pais?secao=assinar' },
   { id: 'lembrete', nome: 'Lembrete gentil', tipoPush: 'repeticao', destino: '/pais?secao=visao' },
@@ -184,17 +184,22 @@ function resumirInteressado(id, dados = {}) {
   }
 }
 
+const semAcento = (v) => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
 function filtrarFamilias(familias, { filtro = 'todas', busca = '' } = {}) {
   const f = FILTROS_FAMILIAS.includes(filtro) ? filtro : 'todas'
-  const termo = texto(busca, 120).toLowerCase()
+  const termo = semAcento(texto(busca, 120))
   return familias.filter(item => {
-    if (f !== 'todas' && item.categoria !== f) return false
+    // Interessado que depois se cadastrou continua no filtro
+    // Interessados (interesse anexado), sem duplicar no total.
+    const noFiltro = f === 'todas' || item.categoria === f ||
+      (f === 'interessados' && !!item.interesseDemo)
+    if (!noFiltro) return false
     if (!termo) return true
-    const alvo = [item.responsavel, item.email, item.status, item.plano?.metodo,
+    const alvo = [item.responsavel, item.email, item.status, item.categoria, item.plano?.metodo,
       ...(item.filhos || []).flatMap(x => [x.nome, x.serie, x.bimestre]),
-      item.interesseDemo?.disciplina, item.interesseDemo?.serie]
-      .filter(Boolean).join(' ').toLowerCase()
-    return alvo.includes(termo)
+      item.interesseDemo?.disciplina, item.interesseDemo?.serie, item.interesseDemo?.email]
+      .filter(Boolean).join(' ')
+    return semAcento(alvo).includes(termo)
   })
 }
 
@@ -276,6 +281,15 @@ function validarSolicitacaoFinanceira(dados = {}) {
   }
 }
 
+function validarPedidoFinanceiroResponsavel(dados = {}) {
+  const tipoBruto = dados.tipo === 'reembolso' ? 'estorno' : dados.tipo
+  const tipo = ['cancelamento', 'estorno'].includes(tipoBruto) ? tipoBruto : null
+  if (!tipo) return { ok: false, erro: 'Escolha cancelar o plano ou pedir reembolso.' }
+  const motivo = texto(dados.motivo, 500)
+  if (motivo.length < 5) return { ok: false, erro: 'Conte em poucas palavras o motivo do pedido.' }
+  return { ok: true, tipo, motivo, garantia30Dias: tipo === 'estorno' && dados.garantia30Dias === true }
+}
+
 function registroAuditoria({ acao, adminEmail, familiaId, detalhes = {} }) {
   const limpos = {}
   for (const [k, v] of Object.entries(detalhes)) {
@@ -304,5 +318,6 @@ module.exports = {
   podeReceberMensagemManual,
   chaveLimiteMensagem,
   validarSolicitacaoFinanceira,
+  validarPedidoFinanceiroResponsavel,
   registroAuditoria,
 }

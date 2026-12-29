@@ -9,6 +9,7 @@ import NovidadesPainel from "../components/NovidadesPainel";
 import AvatarCrianca, { AVATARES_SVG } from "../components/AvatarCrianca";
 import { ConfigResumo, CaixaResumos, AvisosPush } from "../components/ResumoPais";
 import GabaritoDiagnostico from "../components/GabaritoDiagnostico";
+import PedidoFinanceiroResponsavel from "../components/PedidoFinanceiroResponsavel";
 import { functions } from "../services/firebaseFunctions";
 import { pinValido } from "../utils/pinParental";
 import { ehDiaLetivoISO, ehFeriasEscolaresISO, fmtDataSP, serieEfetiva, serieAutomatica, serieManualValida, ancoraSerieAutomatica, anoLetivoAtual } from "../utils/datas";
@@ -8084,9 +8085,9 @@ export default function PaisPage({ userPai, timer }) {
                   : " A renovação é automática no cartão."}
             </p>
             <p style={{ fontSize: "0.78rem", color: c.textoSub, margin: 0 }}>
-              Para cancelar: pelo Mercado Pago ou pelo e-mail
-              contato@olloapp.com.br. Cancelando, não há nova cobrança e o
-              acesso continua até o fim do período já pago; depois, bloqueia.
+              Para cancelar ou pedir reembolso, use o formulário logo
+              abaixo. Cancelando, não há nova cobrança e o acesso continua
+              até o fim do período já pago; depois, bloqueia.
             </p>
           </div>
         ) : secao === "assinar" && (
@@ -8510,6 +8511,8 @@ export default function PaisPage({ userPai, timer }) {
             </div>
           </div>
         )}
+
+        {secao === "assinar" && <PedidoFinanceiroResponsavel c={c} />}
 
         {secao === "config" && (
           <div

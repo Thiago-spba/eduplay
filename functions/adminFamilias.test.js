@@ -2,7 +2,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const {
   resumirFamilia, resumirInteressado, filtrarFamilias, validarMensagemManual,
-  podeReceberMensagemManual, chaveLimiteMensagem, validarSolicitacaoFinanceira,
+  podeReceberMensagemManual, chaveLimiteMensagem, validarSolicitacaoFinanceira, validarPedidoFinanceiroResponsavel,
   registroAuditoria, CARDS_MENSAGEM_MANUAL, contagensFamilias,
 } = require('./adminFamilias')
 
@@ -70,4 +70,21 @@ test('contagens sem duplicar demo que virou cadastro e conversão com denominado
   assert.equal(c.emTeste, 1)
   assert.equal(c.totalPessoas, 2)
   assert.deepEqual(c.conversaoTestePagante, { pagantes: 0, denominador: 1, percentual: 0 })
+})
+
+test('pedido financeiro nasce do responsável, sem admin preencher solicitante/valor', () => {
+  assert.deepEqual(validarPedidoFinanceiroResponsavel({ tipo: 'reembolso', motivo: 'Não notei evolução', garantia30Dias: true }),
+    { ok: true, tipo: 'estorno', motivo: 'Não notei evolução', garantia30Dias: true })
+  assert.equal(validarPedidoFinanceiroResponsavel({ tipo: 'cancelamento', motivo: '' }).ok, false)
+})
+
+test('interessado anexado aparece no filtro e busca por criança ignora acento', () => {
+  const familia = resumirFamilia({
+    uid: 'uid9', responsavel: { nomeResponsavel: 'Pai', email: 'pai@exemplo.com', status: 'ativo', trialInicio: ts('2026-11-01T09:00:00-03:00') },
+    criancas: [{ id: 'c9', nome: 'João Pedro', serie: '7ano', serieAno: 2026, status: 'ativo' }],
+    interessado: { email: 'pai@exemplo.com', serie: '9ano', bimestre: '4bimestre', disciplina: 'geografia' },
+    agora: AGORA,
+  })
+  assert.equal(filtrarFamilias([familia], { filtro: 'interessados' }).length, 1)
+  assert.equal(filtrarFamilias([familia], { busca: 'joao pedro' }).length, 1)
 })

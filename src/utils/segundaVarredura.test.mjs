@@ -62,3 +62,18 @@ test("coleções só do servidor negadas ao cliente", () => {
   assert.ok(regras.includes("match /checkoutCriacao/{id} { allow read, write: if false; }"));
   assert.ok(regras.includes("match /pagamentosRevisao/{id} { allow read, write: if false; }"));
 });
+
+test("cancelamento/reembolso nasce do responsável e admin só decide", () => {
+  const pais = ler("src/pages/PaisPage.jsx");
+  const pedido = ler("src/components/PedidoFinanceiroResponsavel.jsx");
+  const admin = ler("src/components/AdminFamilias.jsx");
+  const fns = ler("functions/index.js");
+  assert.match(pais, /PedidoFinanceiroResponsavel/);
+  assert.match(pedido, /solicitarCancelamentoReembolso/);
+  assert.match(fns, /exports\.solicitarCancelamentoReembolso/);
+  assert.match(fns, /origem: 'responsavel'/);
+  assert.doesNotMatch(fns, /exports\.registrarSolicitacaoFinanceiraAdmin/);
+  assert.doesNotMatch(admin, /Quem pediu|Modelo de mensagem|Registrar pedido/);
+  assert.match(admin, /Aprovar e executar/);
+  assert.match(admin, /recusarSolicitacaoFinanceiraAdmin/);
+});

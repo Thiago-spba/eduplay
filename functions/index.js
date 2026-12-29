@@ -27,7 +27,7 @@ const { executarPushTesteAdmin } = require('./pushTeste')
 const {
   CARDS_MENSAGEM_MANUAL, MODELOS_FINANCEIROS, resumirFamilia, resumirInteressado,
   filtrarFamilias, contagensFamilias, validarMensagemManual, apresentacaoMensagemManual,
-  podeReceberMensagemManual, chaveLimiteMensagem, validarSolicitacaoFinanceira,
+  podeReceberMensagemManual, chaveLimiteMensagem, validarPedidoFinanceiroResponsavel,
   registroAuditoria,
 } = require('./adminFamilias')
 const { montarGabarito } = require('./diagnostico')
@@ -4783,37 +4783,103 @@ exports.enviarMensagemManualAdmin = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, 
     return { ok: true, mensagemId: ref.id, resultados }
   }
 )
-exports.registrarSolicitacaoFinanceiraAdmin = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 60 },
+// O pedido nasce do RESPONSÁVEL no painel dele. O admin não preenche
+// solicitante/motivo/valor nem manda e-mail: ele só vê a fila e decide.
+exports.solicitarCancelamentoReembolso = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 60 },
   async (request) => {
-    exigirAdmin(request)
-    const familiaId = String(request.data?.familiaId || '')
-    if (!familiaId || familiaId.includes('/') || familiaId.startsWith('demo:')) {
-      throw new HttpsError('invalid-argument', 'Família inválida.')
-    }
-    const validacao = validarSolicitacaoFinanceira(request.data || {})
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
+    if (ehAnonimo(request)) throw new HttpsError('permission-denied', 'Acesso restrito ao responsável.')
+    const validacao = validarPedidoFinanceiroResponsavel(request.data || {})
     if (!validacao.ok) throw new HttpsError('invalid-argument', validacao.erro)
-    const respSnap = await db.collection('responsaveis').doc(familiaId).get()
-    if (!respSnap.exists) throw new HttpsError('not-found', 'Família não encontrada.')
+    await consumirRateLimit('pedidoFinanceiro', request.auth.uid, 5)
+    const familiaId = request.auth.uid
+    const respRef = db.collection('responsaveis').doc(familiaId)
+    const [respSnap, criancasSnap, pendentesSnap] = await Promise.all([
+      respRef.get(),
+      db.collection('criancas').where('parentId', '==', familiaId).get(),
+      db.collection('adminSolicitacoesFinanceiras')
+        .where('familiaId', '==', familiaId).where('status', '==', 'pendente').get(),
+    ])
+    if (!respSnap.exists && criancasSnap.empty) throw new HttpsError('not-found', 'Conta não encontrada.')
+    const responsavel = respSnap.exists ? respSnap.data() : {}
+    const criancas = criancasSnap.docs.map(d => d.data())
+    const temCartao = !!(responsavel.mpPreapprovalAtualId || responsavel.mpPreapprovalPendenteId ||
+      criancas.some(c => c.mpPreapprovalId || c.assinaturaStatus === 'ativa' || c.assinaturaStatus === 'agendada'))
+    const temPix = !!(responsavel.pixPaymentAtualId || responsavel.pixPaymentId ||
+      criancas.some(c => c.pixPaymentId || c.pixStatus === 'pago' || c.plano === 'pix'))
+    if (!temCartao && !temPix) {
+      throw new HttpsError('failed-precondition',
+        validacao.tipo === 'estorno'
+          ? 'Não encontramos pagamento nesta conta para pedir reembolso.'
+          : 'Não encontramos plano pago ou agendado nesta conta para cancelar.')
+    }
+    const existente = pendentesSnap.docs.find(d => d.data().tipo === validacao.tipo)
+    if (existente) return { ok: true, id: existente.id, jaExistia: true, status: 'pendente' }
+    const email = emailVerificadoDoToken(request) || responsavel.email || ''
+    const solicitante = String(responsavel.nomeResponsavel || responsavel.nome || request.auth.token.name || email || 'Responsável').slice(0, 160)
     const agora = new Date()
     const ref = await db.collection('adminSolicitacoesFinanceiras').add({
       familiaId,
-      responsavelEmail: respSnap.data().email || '',
+      origem: 'responsavel',
+      responsavelNome: solicitante,
+      responsavelEmail: String(email).slice(0, 254),
+      solicitante,
       tipo: validacao.tipo,
-      solicitante: validacao.solicitante,
       motivo: validacao.motivo,
-      valor: validacao.valor,
-      metodo: validacao.metodo,
-      modeloMensagem: validacao.modeloMensagem,
-      mensagemModelo: MODELOS_FINANCEIROS[validacao.modeloMensagem],
+      garantia30Dias: validacao.garantia30Dias,
+      // Valor real é conferido no Mercado Pago na execução; o
+      // responsável não digita valor e o admin não inventa.
+      valor: null,
+      metodo: temCartao ? 'cartao' : 'pix',
       status: 'pendente',
       criadoEm: admin.firestore.FieldValue.serverTimestamp(),
       prazoEm: admin.firestore.Timestamp.fromDate(new Date(agora.getTime() + 7 * 86400000)),
-      registradoPor: request.auth.token.email,
     })
-    await registrarAuditoriaAdmin(request, 'financeiro_registrado', familiaId, {
-      solicitacaoId: ref.id, tipo: validacao.tipo, valor: validacao.valor, metodo: validacao.metodo,
+    return { ok: true, id: ref.id, status: 'pendente' }
+  }
+)
+exports.listarMeusPedidosFinanceiros = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 60 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
+    if (ehAnonimo(request)) throw new HttpsError('permission-denied', 'Acesso restrito ao responsável.')
+    const snap = await db.collection('adminSolicitacoesFinanceiras')
+      .where('familiaId', '==', request.auth.uid).limit(20).get()
+    const pedidos = snap.docs.map(d => {
+      const x = d.data()
+      return {
+        id: d.id, tipo: x.tipo, motivo: x.motivo, status: x.status,
+        criadoEm: dataISOAdmin(x.criadoEm), prazoEm: dataISOAdmin(x.prazoEm),
+        executadoEm: dataISOAdmin(x.executadoEm), recusadoEm: dataISOAdmin(x.recusadoEm),
+        motivoRecusa: x.motivoRecusa || null,
+      }
+    }).sort((a, b) => String(b.criadoEm || '').localeCompare(String(a.criadoEm || '')))
+    return { ok: true, pedidos }
+  }
+)
+exports.recusarSolicitacaoFinanceiraAdmin = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 60 },
+  async (request) => {
+    exigirAdmin(request)
+    const id = String(request.data?.id || '')
+    const motivoRecusa = String(request.data?.motivoRecusa || '').trim().slice(0, 500)
+    if (!id || id.includes('/')) throw new HttpsError('invalid-argument', 'Solicitação inválida.')
+    if (request.data?.confirmacao !== 'RECUSAR') throw new HttpsError('failed-precondition', 'Digite RECUSAR para confirmar.')
+    if (motivoRecusa.length < 5) throw new HttpsError('invalid-argument', 'Informe o motivo da recusa para a auditoria.')
+    const ref = db.collection('adminSolicitacoesFinanceiras').doc(id)
+    const snap = await ref.get()
+    if (!snap.exists) throw new HttpsError('not-found', 'Solicitação não encontrada.')
+    const solicitacao = snap.data()
+    if (!['pendente', 'falhou'].includes(solicitacao.status)) {
+      throw new HttpsError('failed-precondition', 'Esta solicitação já foi processada.')
+    }
+    await ref.set({
+      status: 'recusado', motivoRecusa,
+      recusadoPor: request.auth.token.email,
+      recusadoEm: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true })
+    await registrarAuditoriaAdmin(request, `financeiro_${solicitacao.tipo}_recusado`, solicitacao.familiaId, {
+      solicitacaoId: id, motivoRecusa,
     })
-    return { ok: true, id: ref.id }
+    return { ok: true, id, status: 'recusado' }
   }
 )
 async function buscarPagamentoMP(id) {
@@ -4844,7 +4910,7 @@ exports.executarSolicitacaoFinanceiraAdmin = onCall({ enforceAppCheck: EXIGIR_AP
     const snap = await ref.get()
     if (!snap.exists) throw new HttpsError('not-found', 'Solicitação não encontrada.')
     const solicitacao = snap.data()
-    if (solicitacao.status !== 'pendente') {
+    if (!['pendente', 'falhou'].includes(solicitacao.status)) {
       throw new HttpsError('failed-precondition', 'Esta solicitação já foi processada.')
     }
     const respRef = db.collection('responsaveis').doc(solicitacao.familiaId)
@@ -4860,7 +4926,11 @@ exports.executarSolicitacaoFinanceiraAdmin = onCall({ enforceAppCheck: EXIGIR_AP
       let resultadoMP = null
       if (solicitacao.tipo === 'cancelamento') {
         const ids = [responsavel.mpPreapprovalAtualId, responsavel.mpPreapprovalPendenteId].filter(Boolean)
-        if (!ids.length) throw new Error('Nenhuma assinatura de cartão encontrada para cancelar.')
+        if (!ids.length) {
+          // Pix não renova sozinho: cancelar registra a decisão e o
+          // acesso segue até o fim do período já pago, sem estorno.
+          resultadoMP = { acao: 'pix_sem_renovacao_automatica' }
+        } else {
         for (const preapprovalId of [...new Set(ids.map(String))]) {
           const ok = await cancelarPreapprovalMP(preapprovalId)
           if (!ok) throw new Error('Mercado Pago não confirmou o cancelamento.')
@@ -4868,6 +4938,7 @@ exports.executarSolicitacaoFinanceiraAdmin = onCall({ enforceAppCheck: EXIGIR_AP
           if (atual) await aplicarEventoMP({ tipo: 'preapproval', recurso: atual }).catch(() => {})
         }
         resultadoMP = { acao: 'assinatura_cancelada' }
+        }
       } else {
         let pagamentoId = solicitacao.metodo === 'pix'
           ? responsavel.pixPaymentAtualId || responsavel.pixPaymentId

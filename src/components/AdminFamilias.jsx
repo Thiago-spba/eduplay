@@ -48,7 +48,6 @@ export default function AdminFamilias({ c }) {
   const [corpo, setCorpo] = useState("");
   const [objetivoIA, setObjetivoIA] = useState("");
   const [rascunhos, setRascunhos] = useState([]);
-  const [financeiro, setFinanceiro] = useState({ familiaId: "", tipo: "estorno", solicitante: "", motivo: "", valor: "", metodo: "automatico", modeloMensagem: "estorno" });
 
   const chamar = async (nome, payload = {}) => {
     const fn = httpsCallable(getFunctions(undefined, "us-central1"), nome);
@@ -67,14 +66,26 @@ export default function AdminFamilias({ c }) {
   useEffect(() => { carregar(); }, []);
 
   const familias = useMemo(() => {
-    const termo = busca.trim().toLowerCase();
+    const semAcento = (v) => String(v || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const termo = semAcento(busca.trim());
     return (dados?.familias || []).filter((f) => {
-      if (filtro !== "todas" && f.categoria !== filtro) return false;
+      const noFiltro = filtro === "todas" || f.categoria === filtro ||
+        (filtro === "interessados" && !!f.interesseDemo);
+      if (!noFiltro) return false;
       if (!termo) return true;
-      return [f.responsavel, f.email, ...(f.filhos || []).map((x) => x.nome),
-        f.interesseDemo?.disciplina].filter(Boolean).join(" ").toLowerCase().includes(termo);
+      return semAcento([f.responsavel, f.email, f.status, f.categoria,
+        ...(f.filhos || []).flatMap((x) => [x.nome, x.serie, x.bimestre]),
+        f.interesseDemo?.disciplina, f.interesseDemo?.serie, f.interesseDemo?.email]
+        .filter(Boolean).join(" ")).includes(termo);
     });
   }, [dados, filtro, busca]);
+  const destinatariosMensagem = useMemo(() => {
+    const base = selecionadas.length
+      ? (dados?.familias || []).filter((f) => selecionadas.includes(f.id))
+      : familias;
+    return base.filter((f) => f.tipo === "familia" && f.status === "ativo" &&
+      f.pushAtivado && f.consentimentoMensagens !== false);
+  }, [dados, familias, selecionadas]);
 
   const alternarSelecao = (id) => setSelecionadas((prev) =>
     prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]);
@@ -113,16 +124,17 @@ export default function AdminFamilias({ c }) {
   };
 
   const enviarMensagem = async () => {
-    const destino = selecionadas.length
-      ? `${selecionadas.length} família(s) selecionada(s)`
-      : `grupo: ${FILTROS.find(([id]) => id === filtro)?.[1]}`;
+    if (!destinatariosMensagem.length) {
+      setErro("Nenhum destinatário visível pode receber push agora. Interessado só do demo, sem cadastro/push, não recebe esta mensagem.");
+      return;
+    }
+    const destino = `${destinatariosMensagem.length} família(s): ${destinatariosMensagem.map((f) => f.responsavel).join(", ")}`;
     if (!window.confirm(`Enviar agora para ${destino}? Só recebe quem ativou push e aceitou mensagens, no máximo 1 manual por família hoje.`)) return;
     setOcupado("mensagem"); setErro(""); setAviso("");
     try {
       const resp = await chamar("enviarMensagemManualAdmin", {
         confirmado: true, cardId, titulo, corpo,
-        familiaIds: selecionadas,
-        filtro: selecionadas.length ? undefined : filtro,
+        familiaIds: destinatariosMensagem.map((f) => f.id),
       });
       const aceitas = (resp.resultados || []).filter((r) => r.status === "aceito_firebase").length;
       const ignoradas = (resp.resultados || []).filter((r) => r.status === "ignorado").length;
@@ -132,17 +144,17 @@ export default function AdminFamilias({ c }) {
     finally { setOcupado(""); }
   };
 
-  const registrarFinanceiro = async () => {
-    setOcupado("financeiro"); setErro(""); setAviso("");
+  const recusarFinanceiro = async (item) => {
+    const motivoRecusa = window.prompt(`Motivo da recusa do pedido de ${item.responsavelEmail || item.familiaId}:`) || "";
+    if (motivoRecusa.trim().length < 5) { setErro("Informe o motivo da recusa para a auditoria."); return; }
+    const confirmacao = window.prompt("Digite RECUSAR para confirmar a recusa:") || "";
+    if (confirmacao !== "RECUSAR") return;
+    setOcupado(item.id); setErro(""); setAviso("");
     try {
-      await chamar("registrarSolicitacaoFinanceiraAdmin", {
-        ...financeiro,
-        valor: financeiro.valor === "" ? null : Number(financeiro.valor),
-      });
-      setAviso("Pedido financeiro registrado como pendente, com quem pediu, motivo e prazo.");
-      setFinanceiro((f) => ({ ...f, solicitante: "", motivo: "", valor: "" }));
+      await chamar("recusarSolicitacaoFinanceiraAdmin", { id: item.id, motivoRecusa: motivoRecusa.trim(), confirmacao });
+      setAviso("Pedido recusado e registrado na auditoria.");
       await carregar();
-    } catch (e) { setErro(e?.message || "Não foi possível registrar o pedido."); }
+    } catch (e) { setErro(e?.message || "Não foi possível recusar o pedido."); }
     finally { setOcupado(""); }
   };
 
@@ -152,7 +164,7 @@ export default function AdminFamilias({ c }) {
     setOcupado(item.id); setErro(""); setAviso("");
     try {
       await chamar("executarSolicitacaoFinanceiraAdmin", { id: item.id, confirmacao });
-      setAviso("Ação financeira executada e registrada. A mensagem modelo não foi enviada automaticamente.");
+      setAviso("Ação financeira executada e registrada na auditoria.");
       await carregar();
     } catch (e) { setErro(e?.message || "A ação financeira falhou e ficou registrada."); await carregar(); }
     finally { setOcupado(""); }
@@ -241,9 +253,9 @@ export default function AdminFamilias({ c }) {
                     {f.responsavel} <span style={{ color: c.accent }}>· {f.categoria}</span>
                   </p>
                   <p style={{ margin: "4px 0 0", color: c.textoSub, fontSize: "0.84rem", lineHeight: 1.55, overflowWrap: "anywhere" }}>
-                    {f.email || "sem e-mail"} · cadastro {dataCurta(f.criadoEm)} · status {f.status}
+                    {f.email || "sem e-mail"} · cadastro {dataCurta(f.criadoEm)} · {f.status === "ativo" ? (f.categoria === "encerrados" ? "conta ativa · plano/teste encerrado" : "conta ativa") : f.status === "inativo" ? "conta desativada" : f.status}
                     <br />Push: {f.pushAtivado ? `ativado (${f.aparelhosPush} aparelho(s))` : "não ativado"}
-                    {f.plano?.trial?.ativo && <> · Teste dia {f.plano.trial.diaAtual} de 5 ({dataCurta(f.plano.trial.inicio)} a {dataCurta(f.plano.trial.fim)})</>}
+                    {f.plano?.trial?.inicio && <> · Teste: início {dataCurta(f.plano.trial.inicio)} · fim {dataCurta(f.plano.trial.fim)}{f.plano.trial.ativo ? ` · dia ${f.plano.trial.diaAtual} de 5 · faltam ${Math.max(0, 6 - f.plano.trial.diaAtual)} dia(s) útil(eis) contando hoje` : " · encerrado"}</>}
                     {f.plano?.pagante && <> · Pagante {f.plano.metodo === "pix" ? `Pix até ${dataCurta(f.plano.pixExpiraEm)}` : "cartão"}</>}
                     {!f.plano?.pagante && !f.plano?.trial?.ativo && f.tipo === "familia" && <> · Sem plano pago vigente</>}
                   </p>
@@ -251,8 +263,8 @@ export default function AdminFamilias({ c }) {
                     <p key={i} style={{ margin: "8px 0 0", color: c.texto, fontSize: "0.86rem", lineHeight: 1.55 }}>
                       🌱 <strong>{filho.nome}</strong> · {NOMES_SERIE[filho.serie] || filho.serie} · {NOMES_BIM[filho.bimestre] || filho.bimestre}
                       <br /><span style={{ color: c.textoSub }}>
-                        {filho.desenvolvimento.missoes} missões · média {filho.desenvolvimento.media == null ? "sem sessões" : `${filho.desenvolvimento.media}%`}
-                        {" "}· {filho.desenvolvimento.diasUso} dia(s) de uso · última atividade {dataCurta(filho.desenvolvimento.ultimaAtividade)}
+                        Desenvolvimento: {filho.desenvolvimento.missoes} missões · média {filho.desenvolvimento.media == null ? "sem sessões" : `${filho.desenvolvimento.media}%`}
+                        <br />Frequência: {filho.desenvolvimento.diasUso} dia(s) de uso · sequência {filho.desenvolvimento.diasSeguidos || 0} dia(s) · última atividade {dataCurta(filho.desenvolvimento.ultimaAtividade)}
                       </span>
                     </p>
                   ))}
@@ -270,8 +282,8 @@ export default function AdminFamilias({ c }) {
                   {f.status !== "ativo" && <Botao c={c} primario disabled={!!ocupado} onClick={() => alterarStatus(f, "ativar")}>Ativar</Botao>}
                   {f.status === "ativo" && <Botao c={c} disabled={!!ocupado} onClick={() => alterarStatus(f, "desativar")}>Desativar</Botao>}
                   <Botao c={c} perigo disabled={!!ocupado} onClick={() => alterarStatus(f, "excluir")}>Excluir</Botao>
-                  <Botao c={c} onClick={() => setFinanceiro((atual) => ({ ...atual, familiaId: f.id, solicitante: f.email }))}>
-                    Registrar cancelamento/estorno
+                  <Botao c={c} onClick={() => document.getElementById("admin-financeiro")?.scrollIntoView({ behavior: "smooth" })}>
+                    Ver pedidos financeiros
                   </Botao>
                 </div>
               )}
@@ -285,7 +297,9 @@ export default function AdminFamilias({ c }) {
           ✉️ Mensagem manual
         </p>
         <p style={{ color: c.textoSub, fontSize: "0.86rem", lineHeight: 1.55 }}>
-          {selecionadas.length ? `${selecionadas.length} família(s) selecionada(s).` : `Sem seleção, envia para o grupo “${FILTROS.find(([id]) => id === filtro)?.[1]}”.`}
+          {destinatariosMensagem.length
+            ? `Vai para ${destinatariosMensagem.length} família(s) visível(is) com push: ${destinatariosMensagem.map((f) => f.responsavel).join(", ")}.`
+            : "Nenhuma família visível pode receber push agora. Interessado só do demo não recebe push."}
           {" "}Limite: 1 manual por família por dia. A IA só cria rascunho; você aprova e confirma.
         </p>
         <label style={rotulo}>Card</label>
@@ -337,64 +351,33 @@ export default function AdminFamilias({ c }) {
 
       <section style={{ background: c.card, borderRadius: 20, padding: 20, border: `2px solid ${c.borda}` }}>
         <p style={{ fontSize: "0.8rem", fontWeight: 900, color: c.textoSub, textTransform: "uppercase", letterSpacing: 1, margin: "0 0 8px" }}>
-          💳 Cancelamentos e estornos
+          💳 Pedidos de cancelamento e reembolso
         </p>
         <p style={{ color: c.textoSub, fontSize: "0.86rem", lineHeight: 1.55 }}>
-          Registre quem pediu, quando, motivo e valor. Executar exige digitar EXECUTAR.
-          A mensagem acolhedora fica registrada para aprovação e não é enviada automaticamente.
+          Pedidos feitos pelos próprios responsáveis no painel deles.
+          Você só analisa e decide: aprovar/executar ou recusar. Nada é enviado automaticamente.
         </p>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(210px,1fr))", gap: 12 }}>
-          <div><label style={rotulo}>Família</label>
-            <select value={financeiro.familiaId} onChange={(e) => setFinanceiro({ ...financeiro, familiaId: e.target.value })} style={input}>
-              <option value="">Escolha a família</option>
-              {(dados.familias || []).filter((f) => f.tipo === "familia").map((f) => (
-                <option key={f.id} value={f.id}>{f.responsavel} · {f.email}</option>
-              ))}
-            </select></div>
-          <div><label style={rotulo}>Tipo</label>
-            <select value={financeiro.tipo} onChange={(e) => setFinanceiro({ ...financeiro, tipo: e.target.value, modeloMensagem: e.target.value })} style={input}>
-              <option value="estorno">Estorno</option><option value="cancelamento">Cancelamento</option>
-            </select></div>
-          <div><label style={rotulo}>Quem pediu</label>
-            <input value={financeiro.solicitante} onChange={(e) => setFinanceiro({ ...financeiro, solicitante: e.target.value })} style={input} /></div>
-          <div><label style={rotulo}>Valor (vazio = total)</label>
-            <input inputMode="decimal" value={financeiro.valor} onChange={(e) => setFinanceiro({ ...financeiro, valor: e.target.value })} style={input} /></div>
-          <div><label style={rotulo}>Método</label>
-            <select value={financeiro.metodo} onChange={(e) => setFinanceiro({ ...financeiro, metodo: e.target.value })} style={input}>
-              <option value="automatico">Automático</option><option value="pix">Pix</option><option value="cartao">Cartão</option>
-            </select></div>
-          <div><label style={rotulo}>Modelo de mensagem</label>
-            <select value={financeiro.modeloMensagem} onChange={(e) => setFinanceiro({ ...financeiro, modeloMensagem: e.target.value })} style={input}>
-              <option value="cancelamento">Cancelamento</option><option value="estorno">Estorno solicitado</option><option value="estorno_concluido">Estorno concluído</option>
-            </select></div>
-        </div>
-        <label style={{ ...rotulo, marginTop: 12 }}>Motivo</label>
-        <textarea rows={3} value={financeiro.motivo} onChange={(e) => setFinanceiro({ ...financeiro, motivo: e.target.value })}
-          style={{ ...input, resize: "vertical", marginBottom: 12 }} />
-        <Botao c={c} primario disabled={ocupado === "financeiro"} onClick={registrarFinanceiro}>Registrar pedido</Botao>
         <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 16 }}>
           {(dados.financeiro || []).map((item) => (
             <article key={item.id} style={{ background: c.card2, border: `1.5px solid ${c.borda}`, borderRadius: 14, padding: 14 }}>
               <p style={{ margin: 0, color: c.texto, fontWeight: 900, lineHeight: 1.5 }}>
-                {item.tipo} · {dinheiro(item.valor)} · {item.status}
+                {item.tipo === "estorno" ? "Reembolso" : "Cancelamento"} · {item.valor == null ? "valor total do pagamento" : dinheiro(item.valor)} · {item.metodo || "método a conferir"} · {item.status}
               </p>
               <p style={{ margin: "5px 0", color: c.textoSub, fontSize: "0.84rem", lineHeight: 1.55, overflowWrap: "anywhere" }}>
-                {item.responsavelEmail} · pediu: {item.solicitante} · {dataCurta(item.criadoEm)} · prazo {dataCurta(item.prazoEm)}
-                <br />Motivo: {item.motivo}
+                {item.responsavelNome || item.solicitante || "Responsável"} · {item.responsavelEmail} · pediu em {dataCurta(item.criadoEm)} · prazo {dataCurta(item.prazoEm)}
+                <br />Motivo: {item.motivo}{item.garantia30Dias ? <><br />Alega garantia de 30 dias — conferir condições.</> : null}{item.motivoRecusa ? <><br />Recusa: {item.motivoRecusa}</> : null}
                 {item.executadoPor && <><br />Executado por {item.executadoPor} em {dataCurta(item.executadoEm)}</>}
                 {item.erro && <><br />Erro: {item.erro}</>}
               </p>
-              {item.mensagemModelo && (
-                <p style={{ margin: "8px 0", color: c.textoSub, fontSize: "0.84rem", lineHeight: 1.55 }}>
-                  <strong style={{ color: c.texto }}>{item.mensagemModelo.titulo}</strong><br />{item.mensagemModelo.corpo}
-                </p>
-              )}
-              {item.status === "pendente" && (
-                <Botao c={c} perigo disabled={!!ocupado} onClick={() => executarFinanceiro(item)}>Executar no Mercado Pago</Botao>
+              {["pendente", "falhou"].includes(item.status) && (
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <Botao c={c} perigo disabled={!!ocupado} onClick={() => executarFinanceiro(item)}>Aprovar e executar</Botao>
+                  <Botao c={c} disabled={!!ocupado} onClick={() => recusarFinanceiro(item)}>Recusar</Botao>
+                </div>
               )}
             </article>
           ))}
-          {!(dados.financeiro || []).length && <p style={{ color: c.textoSub }}>Nenhum pedido financeiro registrado.</p>}
+          {!(dados.financeiro || []).length && <p style={{ color: c.textoSub }}>Nenhum pedido de cancelamento ou reembolso feito pelos responsáveis.</p>}
         </div>
       </section>
 
