@@ -6,9 +6,9 @@
 export function opcoesNotificacaoPush(dados = {}) {
   return {
     body: dados.body || "",
-    icon: dados.icon || "/icons/icon-512.png",
+    icon: dados.icon || "/icons/icon-push-512.png",
     badge: dados.badge || "/icons/badge-96.png",
-    image: dados.image || "/cards/pai-resumo.jpg",
+    image: dados.image || "/push/resumo-sexta.jpg",
     tag: dados.tag || "eduplay-aviso",
     // Mesma tag em outra aba substitui em vez de duplicar, mas
     // renotify garante que a substituição também avise.

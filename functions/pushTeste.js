@@ -68,7 +68,7 @@ function montarPushTeste({
     const msg = montarMensagemRepeticao({
       tipo, etapa: 1, nome, missoesSemana, responsavelId, semanaISO,
     })
-    return { tipoTeste, tipo, ...msg, visual: montarApresentacaoPush(tipo) }
+    return { tipoTeste, tipo, ...msg, visual: montarApresentacaoPush(tipo, { repeticao: true }) }
   }
   if (tipoTeste === 'renovacao_pix' && decisaoRenovacaoPix) {
     const msg = montarMensagemRenovacaoPix({

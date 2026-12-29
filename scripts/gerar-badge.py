@@ -30,5 +30,13 @@ quadro = Image.new("RGBA", (lado, lado), (255, 255, 255, 0))
 quadro.alpha_composite(
     simbolo, ((lado - simbolo.width) // 2, (lado - simbolo.height) // 2)
 )
-quadro.resize((96, 96), Image.LANCZOS).save(destino)
+# Respiro de ~14% de cada lado: o Android recorta o badge em
+# círculo pequeno e a silhueta encostada na borda perde as pontas.
+interno = 68
+saida = Image.new("RGBA", (96, 96), (255, 255, 255, 0))
+saida.alpha_composite(
+    quadro.resize((interno, interno), Image.LANCZOS),
+    ((96 - interno) // 2, (96 - interno) // 2),
+)
+saida.save(destino)
 print(f"[badge] {destino} gerado")

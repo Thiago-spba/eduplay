@@ -119,9 +119,9 @@ test('teste simples: texto exato, só tokens do chamador, sem tocar dedupe/lembr
     { aparelho: 2, aceito: true },
   ])
   assert.equal(JSON.stringify(r.diagnostico).includes(token(1)), false)
-  assert.match(chamadas.envios[0].data.icon, /icon-512\.png$/)
+  assert.match(chamadas.envios[0].data.icon, /icon-push-512\.png$/)
   assert.match(chamadas.envios[0].data.badge, /badge-96\.png$/)
-  assert.match(chamadas.envios[0].data.image, /pai-resumo\.jpg$/)
+  assert.match(chamadas.envios[0].data.image, /push\/teste\.jpg$/)
   assert.deepEqual(estadoReal, antes)
 })
 

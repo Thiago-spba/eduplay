@@ -409,7 +409,7 @@ test('carência: clique Assinar no cartão, ação Regularizar agora, 10h/18h', 
   const visual = montarApresentacaoPush('carencia-cartao')
   assert.equal(visual.url, '/pais?secao=assinar&metodo=cartao')
   assert.equal(visual.acaoTitulo, 'Regularizar agora')
-  assert.match(visual.icon, /icon-512\.png$/)
+  assert.match(visual.icon, /icon-push-512\.png$/)
   assert.match(visual.badge, /badge-96\.png$/)
   assert.equal(HORARIOS_PUSH['carencia-cartao'], '0 10,18 * * *')
 })

@@ -19,8 +19,8 @@
 // PERSONALIZAÇÃO (pedido do Thiago, 28/12/2026: "cards personalizados,
 // com a cara do Play"): quem desenha a notificação é o sistema do
 // aparelho, não o site — não é um card livre. O que dá para mandar:
-// ícone do EduPlay, badge monocromático (Android), imagem grande do
-// card do resumo (Android/Chrome expandido; iPhone ignora), vibração
+// ícone do EduPlay, badge monocromático (Android), imagem larga própria
+// do tipo de aviso (Android/Chrome expandido; iPhone ignora), vibração
 // padrão e clique direto na seção certa do painel do responsável.
 
 const { cartaoAtivo, cartaoAgendado, pixValido, expiracaoPix, paraData } = require('./plano')
@@ -206,52 +206,60 @@ function montarMensagemRepeticao({ tipo, etapa, nome, missoesSemana, responsavel
  * Apresentação com a cara do EduPlay + destino do clique.
  * - Sexta (resumo da semana): abre o painel direto na aba Relatório.
  * - Quarta (lembrete): abre a Visão, onde fica a caixa de resumos.
- * A imagem é o card do resumo já usado no compartilhamento; só o
+ * A imagem é larga (1200x600) e própria de cada tipo; só o
  * Android/Chrome mostra imagem grande na notificação expandida.
  */
 const SITE = 'https://eduplay.olloapp.com.br'
-function montarApresentacaoPush(tipo) {
+// Uma imagem larga (1200x600) por tipo de aviso, gerada por
+// scripts/gerar-push-imagens.py. O card quadrado de compartilhamento
+// era cortado pelo Android na notificação expandida (28/12/2026).
+const IMAGENS_PUSH = {
+  teste: 'teste.jpg',
+  'lembrete-quarta': 'lembrete-quarta.jpg',
+  'resumo-sexta': 'resumo-sexta.jpg',
+  [TIPO_PUSH_RENOVACAO_PIX]: 'renovacao-pix.jpg',
+  [TIPO_PUSH_CARENCIA_CARTAO]: 'carencia-cartao.jpg',
+  repeticao: 'repeticao.jpg',
+}
+function montarApresentacaoPush(tipo, { repeticao = false } = {}) {
+  const base = {
+    icon: `${SITE}/icons/icon-push-512.png`,
+    badge: `${SITE}/icons/badge-96.png`,
+    image: `${SITE}/push/${repeticao ? IMAGENS_PUSH.repeticao : IMAGENS_PUSH[tipo] || IMAGENS_PUSH['resumo-sexta']}`,
+  }
   if (tipo === 'teste') {
     return {
+      ...base,
       url: '/pais?secao=config',
       link: `${SITE}/pais?secao=config`,
-      icon: `${SITE}/icons/icon-512.png`,
-      badge: `${SITE}/icons/badge-96.png`,
-      image: `${SITE}/cards/pai-resumo.jpg`,
       tag: 'eduplay-teste',
       acaoTitulo: 'Ver no EduPlay',
     }
   }
   if (tipo === TIPO_PUSH_CARENCIA_CARTAO) {
     return {
+      ...base,
       url: '/pais?secao=assinar&metodo=cartao',
       link: `${SITE}/pais?secao=assinar&metodo=cartao`,
-      icon: `${SITE}/icons/icon-512.png`,
-      badge: `${SITE}/icons/badge-96.png`,
-      image: `${SITE}/cards/pai-resumo.jpg`,
       tag: 'eduplay-carencia-cartao',
       acaoTitulo: 'Regularizar agora',
     }
   }
   if (tipo === TIPO_PUSH_RENOVACAO_PIX) {
     return {
+      ...base,
       url: '/pais?secao=assinar&metodo=cartao',
       link: `${SITE}/pais?secao=assinar&metodo=cartao`,
-      icon: `${SITE}/icons/icon-512.png`,
-      badge: `${SITE}/icons/badge-96.png`,
-      image: `${SITE}/cards/pai-resumo.jpg`,
       tag: 'eduplay-renovacao-pix',
       acaoTitulo: 'Quero manter no ritmo',
     }
   }
   const secao = tipo === 'resumo-sexta' ? 'relatorio' : 'visao'
   return {
+    ...base,
     url: `/pais?secao=${secao}`,
     link: `${SITE}/pais?secao=${secao}`,
-    icon: `${SITE}/icons/icon-512.png`,
-    badge: `${SITE}/icons/badge-96.png`,
-    image: `${SITE}/cards/pai-resumo.jpg`,
-    tag: `eduplay-${tipo}`,
+    tag: repeticao ? `eduplay-repeticao-${tipo}` : `eduplay-${tipo}`,
   }
 }
 
@@ -470,4 +478,4 @@ function montarMensagemCarenciaCartao({ nome = null, diasRestantes } = {}) {
   }
 }
 
-module.exports = { TIPOS_PUSH, TIPO_PUSH_RENOVACAO_PIX, TIPO_PUSH_CARENCIA_CARTAO, HORAS_AVISO_CARENCIA, MAX_AVISOS_CARENCIA_DIA, MAX_AVISOS_CARENCIA_CICLO, decidirAvisoRenovacaoPix, montarMensagemRenovacaoPix, candidatoCarenciaCartao, decidirAvisoCarenciaCartao, montarMensagemCarenciaCartao, HORARIOS_PUSH, ADIAR_PUSH_HORAS, BANCO_PUSH, escolherVariacao, montarMensagemRepeticao, ajustarForaDoSono, validarPedidoAdiar, decidirPush, montarMensagemPush, montarApresentacaoPush, tokenMorto }
+module.exports = { IMAGENS_PUSH, TIPOS_PUSH, TIPO_PUSH_RENOVACAO_PIX, TIPO_PUSH_CARENCIA_CARTAO, HORAS_AVISO_CARENCIA, MAX_AVISOS_CARENCIA_DIA, MAX_AVISOS_CARENCIA_CICLO, decidirAvisoRenovacaoPix, montarMensagemRenovacaoPix, candidatoCarenciaCartao, decidirAvisoCarenciaCartao, montarMensagemCarenciaCartao, HORARIOS_PUSH, ADIAR_PUSH_HORAS, BANCO_PUSH, escolherVariacao, montarMensagemRepeticao, ajustarForaDoSono, validarPedidoAdiar, decidirPush, montarMensagemPush, montarApresentacaoPush, tokenMorto }

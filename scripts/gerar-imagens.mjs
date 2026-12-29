@@ -26,6 +26,18 @@ const IMAGENS = [
   "public/cards/colega-xp.jpg",
 ];
 
+// Imagens largas de push (1200x600, uma por tipo de aviso). Sem elas,
+// a notificação expandida do Android cortava o card quadrado.
+const IMAGENS_PUSH = [
+  "public/push/teste.jpg",
+  "public/push/lembrete-quarta.jpg",
+  "public/push/resumo-sexta.jpg",
+  "public/push/renovacao-pix.jpg",
+  "public/push/carencia-cartao.jpg",
+  "public/push/repeticao.jpg",
+  "public/icons/icon-push-512.png",
+];
+
 function pronta(rel) {
   const caminho = join(raiz, rel);
   return existsSync(caminho) && statSync(caminho).size > 20000;
@@ -39,9 +51,10 @@ function gerarComPython() {
   rodar("python3", ["scripts/gerar-og-card.py"]);
   rodar("python3", ["scripts/gerar-cards-compartilhar.py"]);
   rodar("python3", ["scripts/gerar-badge.py"]);
+  rodar("python3", ["scripts/gerar-push-imagens.py"]);
 }
 
-const faltando = IMAGENS.filter((rel) => !pronta(rel));
+const faltando = [...IMAGENS, ...IMAGENS_PUSH].filter((rel) => !pronta(rel));
 // Badge do push: pequeno por natureza, limiar próprio.
 const badge = join(raiz, "public/icons/badge-96.png");
 const badgePronto = existsSync(badge) && statSync(badge).size > 500;
@@ -57,7 +70,7 @@ if (faltando.length === 0 && badgePronto) {
     rodar("python3", ["-m", "pip", "install", "--user", "--quiet", "Pillow"]);
     gerarComPython();
   }
-  const aindaFaltando = IMAGENS.filter((rel) => !pronta(rel));
+  const aindaFaltando = [...IMAGENS, ...IMAGENS_PUSH].filter((rel) => !pronta(rel));
   if (aindaFaltando.length > 0) {
     console.error(
       `ERRO: imagens não geradas: ${aindaFaltando.join(", ")}. ` +

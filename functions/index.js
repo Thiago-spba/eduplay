@@ -2350,7 +2350,7 @@ exports.enviarLembretesPush = onSchedule(
           if (dia && dia >= segundaISO && dia <= hojeISO) { missoesSemana++; dias.add(dia) }
         }
         const msg = montarMensagemRepeticao({ tipo, etapa, nome, missoesSemana, responsavelId: respDoc.id, semanaISO: segundaISO })
-        const visual = montarApresentacaoPush(tipo)
+        const visual = montarApresentacaoPush(tipo, { repeticao: true })
         await admin.messaging().sendEachForMulticast({
           tokens,
           data: { title: msg.title, body: msg.body, tipo, url: visual.url, icon: visual.icon, badge: visual.badge, image: visual.image, tag: visual.tag },
