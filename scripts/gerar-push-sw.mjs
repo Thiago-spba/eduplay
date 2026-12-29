@@ -101,30 +101,52 @@ self.addEventListener("notificationclick", (event) => {
         if (r && r.ok) {
           return self.registration.showNotification("Combinado 🌱", {
             body: "Te lembro de novo em 2 horas.",
-            icon: "/icons/icon-512.png", tag: "eduplay-adiado", lang: "pt-BR",
+            icon: "/icons/icon-push-512.png", tag: "eduplay-adiado", lang: "pt-BR",
           });
         }
         return self.registration.showNotification("Não consegui adiar", {
           body: "Toque para abrir o EduPlay e ver agora.",
-          icon: "/icons/icon-512.png", tag: "eduplay-adiado", lang: "pt-BR",
+          icon: "/icons/icon-push-512.png", tag: "eduplay-adiado", lang: "pt-BR",
           data: { url: "/pais?secao=visao" },
         });
       }).catch(() => {}),
     );
     return;
   }
-  const destino = (event.notification.data && event.notification.data.url) || "/pais?secao=visao";
-  event.waitUntil(
-    clients.matchAll({ type: "window", includeUncontrolled: true }).then((janelas) => {
-      for (const janela of janelas) {
-        if ("focus" in janela) {
-          janela.navigate(destino);
-          return janela.focus();
-        }
-      }
-      return clients.openWindow(destino);
-    }),
-  );
+  // Destino conferido: só caminho interno do painel; sem URL válida,
+  // o tipo do aviso decide a seção. Endereço absoluto para o
+  // openWindow não depender do escopo deste service worker.
+  const dadosClique = event.notification.data || {};
+  const destinos = {
+    teste: "/pais?secao=config",
+    "lembrete-quarta": "/pais?secao=visao",
+    "resumo-sexta": "/pais?secao=relatorio",
+    "renovacao-pix": "/pais?secao=assinar&metodo=cartao",
+    "carencia-cartao": "/pais?secao=assinar&metodo=cartao",
+  };
+  const caminho = /^\/pais(\?|$)/.test(dadosClique.url || "")
+    ? dadosClique.url
+    : destinos[dadosClique.tipo] || "/pais?secao=visao";
+  const destino = new URL(caminho, self.location.origin).href;
+  event.waitUntil((async () => {
+    const janelas = await clients.matchAll({ type: "window", includeUncontrolled: true });
+    const janela = janelas.find((j) => {
+      try { return new URL(j.url).origin === self.location.origin; } catch (_) { return false; }
+    });
+    if (janela) {
+      // Este SW roda em escopo próprio e NÃO controla a janela do
+      // painel: navegar a janela é recusado e o clique morria sem
+      // direcionar (relato do Thiago em 28/12/2026). Focamos a aba
+      // e mandamos o destino por mensagem; a página navega. Se a
+      // mensagem não for possível, abrir a URL é a reserva.
+      try {
+        await janela.focus();
+        janela.postMessage({ tipoMensagem: "eduplay-push-clique", url: caminho });
+        return;
+      } catch (_) { /* cai para o openWindow abaixo */ }
+    }
+    await clients.openWindow(destino);
+  })());
 });
 `;
 
