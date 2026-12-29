@@ -45,12 +45,18 @@ messaging.onBackgroundMessage((payload) => {
   // Quem desenha é o sistema: Android/Chrome mostra ícone, badge,
   // imagem grande ao expandir e o botão de ação; iPhone mostra só
   // título, texto e ícone do app instalado.
-  self.registration.showNotification(titulo, {
+  // Devolver a promessa é obrigatório: o FCM envolve o retorno em
+  // event.waitUntil. Sem return, o Android pode suspender o service
+  // worker antes de a notificação aparecer, mesmo com o FCM tendo
+  // aceitado o envio.
+  return self.registration.showNotification(titulo, {
     body: dados.body || "",
     icon: dados.icon || "/icons/icon-512.png",
     badge: dados.badge || "/icons/badge-96.png",
     image: dados.image || "/cards/pai-resumo.jpg",
     tag: dados.tag || "eduplay-aviso",
+    renotify: true,
+    requireInteraction: true,
     lang: "pt-BR",
     dir: "ltr",
     vibrate: [120, 60, 120],
@@ -64,7 +70,16 @@ messaging.onBackgroundMessage((payload) => {
         ? [{ action: "abrir", title: "Ver no EduPlay" }]
         : [{ action: "abrir", title: "Ver no EduPlay" }, { action: "adiar", title: "Receber depois" }],
     data: { url: dados.url || "/pais?secao=visao", tipo: dados.tipo || "" },
-  });
+  }).catch(() => self.registration.showNotification(titulo, {
+    // Imagem/badge/ação recusados não podem engolir o aviso.
+    body: dados.body || "",
+    icon: "/icons/icon-512.png",
+    tag: dados.tag || "eduplay-aviso",
+    renotify: true,
+    requireInteraction: true,
+    lang: "pt-BR",
+    data: { url: dados.url || "/pais?secao=visao", tipo: dados.tipo || "" },
+  }));
 });
 
 self.addEventListener("notificationclick", (event) => {

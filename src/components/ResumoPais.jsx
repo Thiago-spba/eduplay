@@ -329,11 +329,16 @@ export function AvisosPush({ c, uid, mostrarTesteAdmin = false }) {
       ]);
       const r = await httpsCallable(functions, "enviarPushTeste")({ tipo: tipoTeste });
       const enviados = Number(r.data?.enviados) || 0;
+      const diagnostico = Array.isArray(r.data?.diagnostico) ? r.data.diagnostico : [];
+      const detalhe = diagnostico.map((d) => d.aceito
+        ? `Aparelho ${d.aparelho}: aceito pelo Firebase.`
+        : `Aparelho ${d.aparelho}: falhou (${d.codigo || "sem detalhe"}).`).join(" ");
       setFeedbackTeste({
         tipo: "sucesso",
-        texto: enviados === 1
-          ? "✅ Push de teste enviado para 1 aparelho. Veja como a notificação apareceu."
-          : `✅ Push de teste enviado para ${enviados} aparelhos. Veja como a notificação apareceu.`,
+        texto: (enviados === 1
+          ? "✅ Push de teste aceito para 1 aparelho. Veja se a notificação apareceu na tela. "
+          : `✅ Push de teste aceito para ${enviados} aparelhos. Veja se a notificação apareceu na tela. `)
+          + detalhe,
       });
     } catch (e) {
       setFeedbackTeste({
