@@ -36,11 +36,19 @@ test("token só do próprio responsável, com limite nas regras", () => {
   assert.match(regras, /d\.pushTokens\.size\(\) <= 5/);
 });
 
-test("sem a chave pública, o painel explica em vez de botão morto", () => {
+test("chave pública VAPID embutida libera ativação quando suportado", () => {
   const painel = ler("src/components/ResumoPais.jsx");
   assert.match(painel, /estão sendo preparados/);
+  assert.match(painel, /Ativar avisos neste aparelho/);
+  assert.match(painel, /if \(!push\.pushConfigurado\(\)\) return setEstado\("preparando"\)/);
+  assert.match(painel, /if \(!push\.pushSuportado\(\)\) return setEstado\("nao-suportado"\)/);
   const servico = ler("src/services/push.js");
   assert.match(servico, /VITE_FIREBASE_VAPID_KEY/);
+  const chave = servico.match(/CHAVE_PUBLICA_EMBUTIDA = "([A-Za-z0-9_-]+)"/)?.[1] || "";
+  const bytes = Buffer.from(chave, "base64url");
+  assert.equal(chave.length, 87);
+  assert.equal(bytes.length, 65);
+  assert.equal(bytes[0], 4); // ponto público não comprimido
 });
 
 test("privacidade explica o código do aparelho para avisos", () => {
