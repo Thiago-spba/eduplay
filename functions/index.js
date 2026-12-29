@@ -2476,7 +2476,21 @@ exports.enviarPushTeste = onCall(
           }
           return { missoesSemana, diasSemana: dias.size, semanaISO }
         },
-        enviar: (payload) => admin.messaging().sendEachForMulticast(payload),
+        guardarMensagemPainel: async (familia, mensagem) => {
+        // Caixa de mensagens do painel: persiste mesmo sem push, para
+        // a família ver ao entrar. Quem desligou a chavinha de
+        // propósito já foi barrado antes e não chega aqui.
+        await db.collection('responsaveis').doc(familia.id)
+          .collection('mensagens').add({
+            titulo: mensagem.titulo, corpo: mensagem.corpo,
+            cardId: mensagem.cardId, destino: mensagem.destino,
+            imagem: mensagem.imagem || null, origem: 'manual-admin',
+            lidaEm: null,
+            criadoEm: admin.firestore.FieldValue.serverTimestamp(),
+          })
+        return true
+      },
+      enviar: (payload) => admin.messaging().sendEachForMulticast(payload),
       })
     } catch (err) {
       if (err instanceof HttpsError) throw err
@@ -4853,6 +4867,7 @@ exports.enviarMensagemManualAdmin = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, 
       aceitas: resultados.filter(r => r.status === 'aceito_firebase').length,
       parciais: resultados.filter(r => r.status === 'parcial_firebase').length,
       recusadas: resultados.filter(r => r.status === 'falhou').length,
+      guardadasPainel: resultados.filter(r => r.guardadoPainel).length,
     })
     return { ok: true, mensagemId: ref.id, resultados }
   }

@@ -206,10 +206,12 @@ export default function AdminFamilias({ c }) {
       const parciais = resultados.filter((r) => r.status === "parcial_firebase").length;
       const recusadas = resultados.filter((r) => r.status === "falhou").length;
       const ignoradas = resultados.filter((r) => r.status === "ignorado").length;
+      const guardadas = resultados.filter((r) => r.status === "guardado_painel").length;
       setAviso(
         `Resultado: ${aceitas} família(s) aceita(s) pelo Firebase em todos os aparelhos` +
         `${parciais ? `, ${parciais} parcial(is)` : ""}` +
         `${recusadas ? `, ${recusadas} recusada(s)` : ""}` +
+        `${guardadas ? `, ${guardadas} guardada(s) na caixa do painel` : ""}` +
         `${ignoradas ? `, ${ignoradas} não enviada(s)` : ""}. ` +
         "Aceito pelo Firebase não confirma que apareceu na tela — detalhe por família e aparelho abaixo.",
       );
@@ -302,8 +304,10 @@ export default function AdminFamilias({ c }) {
       <section id="admin-mensagem" className="admin-secao" style={secao}>
         <p style={tituloSecao}>✉️ Enviar mensagem</p>
         <p style={{ color: c.textoSub, fontSize: "0.88rem", lineHeight: 1.55, margin: 0 }}>
-          Quatro passos, na ordem. Só recebe quem ligou a chavinha
-          “Aceitar mensagens do EduPlay” e tem aparelho registrado.
+          Quatro passos, na ordem. Quem ativou os avisos recebe
+          notificação no celular; quem ainda não ativou recebe na
+          caixa de mensagens do painel, ao entrar. Só quem desligou a
+          chavinha de propósito não recebe nada.
           Limite: 1 manual por família por dia. A IA só cria
           rascunho — quem aprova e envia é você.
         </p>
@@ -571,7 +575,7 @@ export default function AdminFamilias({ c }) {
                   border: `1.5px solid ${c.borda}`, background: c.card2,
                   color: c.textoSub, fontSize: "0.88rem", lineHeight: 1.55,
                 }}>
-                  {r.status === "aceito_firebase" ? "✅"
+                  {r.status === "aceito_firebase" || r.status === "guardado_painel" ? "✅"
                     : r.status === "parcial_firebase" ? "🟡" : "⚠️"}{" "}
                   <strong style={{ color: c.texto }}>{r.responsavel || r.familiaId || r.id}</strong>
                   {" — "}{r.motivoTexto || "Sem detalhe do resultado."}
