@@ -4,7 +4,6 @@ import { getFunctions, httpsCallable } from "firebase/functions";
 import { useTema } from "../context/ThemeContext";
 import { interessadosParaCsv } from "../utils/interessadosDemo";
 import AdminFamilias from "../components/AdminFamilias";
-import { TestePushAdmin } from "../components/ResumoPais";
 
 const ADMIN_EMAIL = "thiago.rpba@gmail.com";
 
@@ -379,7 +378,7 @@ export default function AdminPage({ userPai }) {
             }}>{nome}</button>
           ))}
         </nav>
-        {abaAdmin === "familias" ? <><TestePushAdmin c={c} /><AdminFamilias c={c} /></>
+        {abaAdmin === "familias" ? <AdminFamilias c={c} />
           : abaAdmin === "revisao" ? <FilaRevisao c={c} />
           : <ListaInteressadosDemo c={c} />}
 

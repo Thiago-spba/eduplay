@@ -41,12 +41,12 @@ test("cards sanfona recolhidos e seleção visível todos/uma com resultado", ()
   const admin = readFileSync(new URL("../../src/components/AdminFamilias.jsx", import.meta.url), "utf8");
   assert.match(admin, /<details key=\{f\.id\} className="admin-familia"/);
   assert.doesNotMatch(admin, /<details key=\{f\.id\}[^>]* open/);
-  assert.match(admin, /toque para detalhes/);
+  assert.match(admin, /toque no nome para o relatório/);
   // Seleção saiu da sanfona: passo 1 visível, Todos ou Uma família.
   assert.match(admin, /Quem vai receber\?/);
-  assert.match(admin, /Todas as famílias/);
+  assert.match(admin, /\["todos", "Todos"\], \["teste", "Em teste"\], \["pagantes", "Pagantes"\], \["pendentes", "Pendentes"\]/);
   assert.match(admin, /Escolha a família/);
   assert.doesNotMatch(admin, /Selecionar todas visíveis/);
-  assert.match(admin, /Resultado por família/);
+  assert.match(admin, /receberam no celular/);
   assert.match(admin, /familiaIds: escolhidasMensagem\.map/);
 });

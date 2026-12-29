@@ -20,7 +20,7 @@ test("sem faixa lateral reservada em tela estreita", () => {
   assert.doesNotMatch(ler("src/index.css"), /#root \{ padding-left: 64px; \}/);
 });
 
-test("teste de push fora da Config, só no admin", () => {
+test("teste de push fora da Config e fora do admin (Thiago pediu tirar)", () => {
   assert.doesNotMatch(ler("src/pages/PaisPage.jsx"), /mostrarTesteAdmin/);
-  assert.match(ler("src/pages/AdminPage.jsx"), /TestePushAdmin/);
+  assert.doesNotMatch(ler("src/pages/AdminPage.jsx"), /TestePushAdmin/);
 });

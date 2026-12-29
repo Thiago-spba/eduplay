@@ -332,3 +332,21 @@ test('manual: desligou ou nunca ligou guarda na caixa do painel, sem push', asyn
   assert.equal(resultados[0].motivo, 'sem_consentimento')
   assert.deepEqual(guardadas, [['off', 'Olá'], ['nunca', 'Olá']])
 })
+
+test('alertas e relatório: pendente, não renovou, crianças e uso', () => {
+  const f = resumirFamilia({
+    uid: 'u1',
+    responsavel: { nomeResponsavel: 'Maria', email: 'm@x.com', criadoEm: ts('2026-11-01T12:00:00-03:00'),
+      trialInicio: ts('2026-11-02T12:00:00-03:00'), pixHistorico: [{}, {}] },
+    criancas: [{ id: 'c1', nome: 'Ana', serie: '6ano', pixExpiraEm: ts('2026-12-20T12:00:00-03:00') }],
+    progressos: { c1: { missoesFeitas: 7, diasAtivos: ['2026-12-01'] } },
+    agora: AGORA,
+  })
+  assert.ok(f.alertas.some(a => a.tipo === 'pendente'))
+  assert.ok(f.alertas.some(a => a.tipo === 'renovacao'))
+  assert.equal(f.relatorio.totalCriancas, 1)
+  assert.equal(f.relatorio.pagamentosPixRegistrados, 2)
+  assert.equal(f.relatorio.gastoRegistrado, null)
+  assert.equal(f.relatorio.usoIA.missoesFeitas, 7)
+  assert.equal(filtrarFamilias([f], { filtro: 'pendentes' }).length, 1)
+})

@@ -134,7 +134,7 @@ export default function AdminFamilias({ c }) {
   const [busca, setBusca] = useState("");
   const [ocupado, setOcupado] = useState("");
   // Fluxo de mensagem: modo + família, card, texto, aprovação.
-  const [modoEnvio, setModoEnvio] = useState("uma"); // "uma" | "todas"
+  const [modoEnvio, setModoEnvio] = useState("todos"); // todos|teste|pagantes|pendentes|uma
   const [familiaId, setFamiliaId] = useState("");
   const [cardId, setCardId] = useState("boas-vindas");
   const [origemTexto, setOrigemTexto] = useState("escrever"); // "escrever" | "ia"
@@ -172,9 +172,14 @@ export default function AdminFamilias({ c }) {
     [dados],
   );
   const familiaEscolhida = todasFamilias.find((f) => f.id === familiaId) || null;
-  const escolhidasMensagem = modoEnvio === "todas"
-    ? todasFamilias
-    : familiaEscolhida ? [familiaEscolhida] : [];
+  const noGrupo = (f) => modoEnvio === "todos" ? true
+    : modoEnvio === "teste" ? f.categoria === "teste"
+    : modoEnvio === "pagantes" ? f.categoria === "pagantes"
+    : modoEnvio === "pendentes" ? (f.status === "ativo" && !f.plano?.pagante && !f.plano?.trial?.ativo)
+    : false;
+  const escolhidasMensagem = modoEnvio === "uma"
+    ? (familiaEscolhida ? [familiaEscolhida] : [])
+    : todasFamilias.filter(noGrupo);
   const avaliadas = escolhidasMensagem.map((f) => ({ familia: f, ...estadoRecebimento(f) }));
   const destinatarios = avaliadas.filter((a) => a.recebe);
   const naoDestinatarios = avaliadas.filter((a) => !a.recebe);
@@ -200,9 +205,9 @@ export default function AdminFamilias({ c }) {
       ? "esta família não pode receber agora (motivo no passo 1)"
       : "nenhuma família pode receber agora (motivos no passo 1)");
   }
-  if (!titulo.trim()) faltasParaEnviar.push("escreva o título no passo 3");
-  if (corpo.trim().length < 10) faltasParaEnviar.push("escreva a mensagem com pelo menos 10 letras no passo 3");
-  if (!aprovado) faltasParaEnviar.push("marque “Li a prévia e aprovo enviar” no passo 4");
+  if (!titulo.trim()) faltasParaEnviar.push("escreva o título no passo 2");
+  if (corpo.trim().length < 10) faltasParaEnviar.push("escreva a mensagem com pelo menos 10 letras no passo 2");
+  if (!aprovado) faltasParaEnviar.push("marque “Li a prévia e aprovo enviar” no passo 3");
   const podeEnviar = faltasParaEnviar.length === 0 && ocupado !== "mensagem";
   const familiaPropria = todasFamilias.find((f) => f.id === dados?.adminFamiliaId) || null;
   const bloqueadoUma = modoEnvio === "uma" && familiaEscolhida && !avaliadas[0]?.recebe;
@@ -231,21 +236,20 @@ export default function AdminFamilias({ c }) {
 
   const gerarIA = async () => {
     if (objetivoIA.trim().length < 5) {
-      setErro("Descreva em poucas palavras o objetivo da mensagem para a IA gerar os rascunhos.");
+      setErro("Digite o tema da mensagem para a IA gerar uma mensagem.");
       return;
     }
     setOcupado("ia"); setErro("");
     try {
       const publico = modoEnvio === "uma" && familiaEscolhida
         ? `uma família: ${familiaEscolhida.responsavel}${familiaEscolhida.filhos?.[0] ? `, responsável por ${familiaEscolhida.filhos[0].nome}` : ""}`
-        : `todas as famílias que podem receber (${destinatarios.length})`;
+        : `famílias do grupo escolhido que podem receber (${destinatarios.length})`;
       const resp = await chamar("gerarRascunhosMensagemAdmin", { objetivo: objetivoIA, publico });
-      setRascunhos(resp.rascunhos || []);
-      setRascunhoEscolhido(-1);
-      if (!(resp.rascunhos || []).length) {
-        setErro("A IA não devolveu rascunhos. Tente descrever o objetivo de outro jeito.");
-      }
-    } catch (e) { setErro(e?.message || "Não foi possível gerar rascunhos."); }
+      const r = resp.rascunho || (resp.rascunhos || [])[0];
+      setRascunhos(r ? [r] : []);
+      if (r) usarRascunho(r, 0);
+      else setErro("A IA não devolveu a mensagem. Tente outro tema.");
+    } catch (e) { setErro(e?.message || "Não foi possível gerar a mensagem."); }
     finally { setOcupado(""); }
   };
 
@@ -262,7 +266,9 @@ export default function AdminFamilias({ c }) {
     try {
       const resp = await chamar("enviarMensagemManualAdmin", {
         confirmado: true, cardId, titulo: titulo.trim(), corpo: corpo.trim(),
-        familiaIds: escolhidasMensagem.map((f) => f.id),
+        ...(modoEnvio === "uma"
+          ? { familiaIds: escolhidasMensagem.map((f) => f.id) }
+          : { filtro: modoEnvio === "todos" ? "todas" : modoEnvio }),
       });
       const resultados = resp.resultados || [];
       setResultadosMensagem(resultados);
@@ -271,14 +277,8 @@ export default function AdminFamilias({ c }) {
       const recusadas = resultados.filter((r) => r.status === "falhou").length;
       const ignoradas = resultados.filter((r) => r.status === "ignorado").length;
       const guardadas = resultados.filter((r) => r.status === "guardado_painel").length;
-      setAviso(
-        `Resultado: ${aceitas} família(s) aceita(s) pelo Firebase em todos os aparelhos` +
-        `${parciais ? `, ${parciais} parcial(is)` : ""}` +
-        `${recusadas ? `, ${recusadas} recusada(s)` : ""}` +
-        `${guardadas ? `, ${guardadas} guardada(s) na caixa do painel` : ""}` +
-        `${ignoradas ? `, ${ignoradas} não enviada(s)` : ""}. ` +
-        "Aceito pelo Firebase não confirma que apareceu na tela — detalhe por família e aparelho abaixo.",
-      );
+      const noCelular = aceitas + parciais;
+      setAviso(`Pronto: ${noCelular} família(s) receberam no celular e ${guardadas + recusadas} ficaram na caixa de mensagens do painel${ignoradas ? `; ${ignoradas} não receberam` : ""}.`);
       setAprovado(false);
       await carregar();
     } catch (e) {
@@ -368,12 +368,10 @@ export default function AdminFamilias({ c }) {
       <section id="admin-mensagem" className="admin-secao" style={secao}>
         <p style={tituloSecao}>✉️ Enviar mensagem</p>
         <p style={{ color: c.textoSub, fontSize: "0.88rem", lineHeight: 1.55, margin: 0 }}>
-          Quatro passos, na ordem. Quem ativou os avisos recebe
-          notificação no celular; quem ainda não ativou recebe na
-          caixa de mensagens do painel, ao entrar — inclusive quem
-          desligou a chavinha (sem notificação no celular).
-          Sem limite diário: você decide quantas enviar. A IA só cria
-          rascunho — quem aprova e envia é você.
+          Simples: escolha para quem, o tema, confira a prévia e envie.
+          Quem ativou os avisos recebe no celular; quem não ativou vê na
+          caixa de mensagens do painel ao entrar. A IA gera uma mensagem
+          só — quem aprova e envia é você. Sem limite diário.
         </p>
         {dados.pushServidorAtivado === false && (
           <p role="alert" style={{ color: "var(--danger-text)", fontWeight: 900, lineHeight: 1.55, margin: "12px 0 0" }}>
@@ -384,7 +382,7 @@ export default function AdminFamilias({ c }) {
 
         <Passo numero={1} titulo="Quem vai receber?" c={c}>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }} role="group" aria-label="Quem vai receber">
-            {[["uma", "Uma família"], ["todas", "Todas as famílias"]].map(([id, nome]) => (
+            {[["todos", "Todos"], ["teste", "Em teste"], ["pagantes", "Pagantes"], ["pendentes", "Pendentes"], ["uma", "Uma família"]].map(([id, nome]) => (
               <button key={id} aria-pressed={modoEnvio === id}
                 onClick={() => { setModoEnvio(id); setAprovado(false); }}
                 style={{
@@ -396,12 +394,6 @@ export default function AdminFamilias({ c }) {
                 }}>{nome}</button>
             ))}
           </div>
-          {familiaPropria && (
-            <Botao c={c} primario onClick={() => { setModoEnvio("uma"); setFamiliaId(familiaPropria.id); setAprovado(false); }}
-              style={{ width: "100%", marginTop: 12, minHeight: 56, fontSize: "1rem" }}>
-              🧪 Testar em mim ({familiaPropria.responsavel})
-            </Botao>
-          )}
           {bloqueadoUma && (
             <p role="alert" style={{
               margin: "12px 0 0", padding: "14px 16px", borderRadius: 12,
@@ -410,7 +402,7 @@ export default function AdminFamilias({ c }) {
             }}>
               ⛔ {familiaEscolhida.responsavel} não pode receber mensagem agora.
               <br />{avaliadas[0]?.texto}
-              <br />Os passos seguintes ficam bloqueados. Escolha outra família ou toque em “Testar em mim”.
+              <br />Os passos seguintes ficam bloqueados. Escolha outra família.
             </p>
           )}
           {modoEnvio === "uma" && (
@@ -451,20 +443,10 @@ export default function AdminFamilias({ c }) {
                 <br />{avaliadas[0]?.recebe ? "✅ " : "⚠️ "}{avaliadas[0]?.texto}
               </>
             )}
-            {modoEnvio === "todas" && (
+            {modoEnvio !== "uma" && (
               <>
-                <strong>{destinatarios.length} família(s) recebe(m)</strong>
-                {destinatarios.length > 0 && <>: {destinatarios.map((a) => a.familia.responsavel).join(", ")}</>}.
-                {naoDestinatarios.length > 0 && (
-                  <>
-                    <br /><strong>{naoDestinatarios.length} não recebe(m)</strong>:
-                    {naoDestinatarios.map((a) => (
-                      <span key={a.familia.id} style={{ display: "block", marginTop: 4 }}>
-                        ⚠️ {a.familia.responsavel} — {a.texto.replace(/^Não recebe[^:]*: /, "")}
-                      </span>
-                    ))}
-                  </>
-                )}
+                <strong>{destinatarios.length} família(s) neste grupo recebe(m)</strong>
+                {naoDestinatarios.length > 0 && <> · {naoDestinatarios.length} não recebe(m) (conta desativada/excluída)</>}.
               </>
             )}
           </div>
@@ -472,31 +454,7 @@ export default function AdminFamilias({ c }) {
 
         <fieldset disabled={semDestinatario} aria-disabled={semDestinatario}
           style={{ border: "none", margin: 0, padding: 0, minWidth: 0, opacity: semDestinatario ? 0.45 : 1 }}>
-        <Passo numero={2} titulo="Qual card vai junto?" c={c}>
-          <div className="admin-cards">
-            {(dados.cards || []).map((card) => (
-              <button key={card.id} aria-pressed={cardId === card.id} aria-label={`Card ${card.nome}`}
-                onClick={() => { setCardId(card.id); setAprovado(false); }}
-                style={{
-                  padding: 0, overflow: "hidden", borderRadius: 14, cursor: "pointer",
-                  border: `3px solid ${cardId === card.id ? c.accent : c.borda}`,
-                  background: c.card2, fontFamily: "'Nunito', sans-serif", textAlign: "left",
-                }}>
-                <img src={IMAGENS[card.id]} alt="" style={{
-                  display: "block", width: "100%", aspectRatio: "2 / 1", objectFit: "cover",
-                }} />
-                <span style={{
-                  display: "block", padding: "8px 10px", color: c.texto,
-                  fontWeight: 900, fontSize: "0.82rem", lineHeight: 1.35,
-                }}>
-                  {cardId === card.id ? "✅ " : ""}{card.nome}
-                </span>
-              </button>
-            ))}
-          </div>
-        </Passo>
-
-        <Passo numero={3} titulo="Qual é o texto?" c={c}>
+        <Passo numero={2} titulo="Tema da mensagem" c={c}>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }} role="group" aria-label="Como criar o texto">
             {[["escrever", "✍️ Eu escrevo"], ["ia", "🤖 Pedir para a IA"]].map(([id, nome]) => (
               <button key={id} aria-pressed={origemTexto === id}
@@ -513,33 +471,19 @@ export default function AdminFamilias({ c }) {
           {origemTexto === "ia" && (
             <div style={{ marginBottom: 12 }}>
               <label style={rotulo}>
-                O que você quer dizer? A IA escreve 3 rascunhos para você escolher e editar.
+                Tema: a IA gera uma mensagem bem feita, com o card do EduPlay. Você pode editar depois.
                 <input value={objetivoIA} aria-label="Objetivo da mensagem para a IA" onChange={(e) => setObjetivoIA(e.target.value)}
-                  placeholder={modoEnvio === "uma"
-                    ? "Ex.: incentivar esta família a manter o ritmo"
-                    : "Ex.: incentivar quem está no dia 3 do teste"}
+                  placeholder="Ex.: financeiro, voltar a estudar, promoção"
                   style={{ ...input, marginTop: 6 }} />
               </label>
               <Botao c={c} primario disabled={ocupado === "ia"} onClick={gerarIA}
                 style={{ width: "100%" }}>
-                {ocupado === "ia" ? "A IA está escrevendo..." : "🤖 Gerar 3 rascunhos com IA"}
+                {ocupado === "ia" ? "A IA está escrevendo..." : "🤖 Gerar mensagem com IA"}
               </Botao>
               <p style={{ color: c.textoSub, fontSize: "0.82rem", lineHeight: 1.5, margin: "8px 0 0" }}>
-                A IA nunca envia sozinha. Toque num rascunho para colocar no
+                A IA nunca envia sozinha. A mensagem gerada entra no título e no texto abaixo, para você editar e aprovar.
                 título e na mensagem abaixo, edite do seu jeito e aprove no passo 4.
               </p>
-              {rascunhos.map((r, i) => (
-                <button key={i} aria-pressed={rascunhoEscolhido === i}
-                  onClick={() => usarRascunho(r, i)}
-                  style={{
-                    display: "block", width: "100%", textAlign: "left", marginTop: 8, padding: 13,
-                    borderRadius: 12, cursor: "pointer", fontFamily: "'Nunito', sans-serif", lineHeight: 1.5,
-                    border: `2px solid ${rascunhoEscolhido === i ? c.accent : c.borda}`,
-                    background: c.card2, color: c.texto,
-                  }}>
-                  <strong>{rascunhoEscolhido === i ? "✅ " : ""}{r.titulo}</strong><br />{r.corpo}
-                </button>
-              ))}
             </div>
           )}
           <label style={rotulo}>
@@ -557,7 +501,7 @@ export default function AdminFamilias({ c }) {
           </label>
         </Passo>
 
-        <Passo numero={4} titulo="Confira a prévia, aprove e envie" c={c}>
+        <Passo numero={3} titulo="Confira a prévia e envie" c={c}>
           <div aria-label="Prévia da notificação" style={{
             border: `2px solid ${c.borda}`, borderRadius: 18, overflow: "hidden",
             background: c.card2, maxWidth: 480,
@@ -630,36 +574,6 @@ export default function AdminFamilias({ c }) {
               Para enviar: {faltasParaEnviar.join("; ")}.
             </p>
           )}
-          {!!resultadosMensagem.length && (
-            <div aria-live="polite" style={{ marginTop: 16, display: "flex", flexDirection: "column", gap: 10 }}>
-              <strong style={{ color: c.texto }}>Resultado por família</strong>
-              {resultadosMensagem.map((r) => (
-                <div key={r.familiaId || r.id} style={{
-                  padding: "12px 14px", borderRadius: 12,
-                  border: `1.5px solid ${c.borda}`, background: c.card2,
-                  color: c.textoSub, fontSize: "0.88rem", lineHeight: 1.55,
-                }}>
-                  {r.status === "aceito_firebase" || r.status === "guardado_painel" ? "✅"
-                    : r.status === "parcial_firebase" ? "🟡" : "⚠️"}{" "}
-                  <strong style={{ color: c.texto }}>{r.responsavel || r.familiaId || r.id}</strong>
-                  {" — "}{r.motivoTexto || "Sem detalhe do resultado."}
-                  {(r.diagnostico || []).map((d) => (
-                    <span key={d.aparelho} style={{ display: "block", marginTop: 6 }}>
-                      {d.aceito
-                        ? `✅ Aparelho ${d.aparelho}: aceito pelo Firebase (não confirma que apareceu na tela).`
-                        : `⚠️ Aparelho ${d.aparelho}: recusado (${d.codigo}). ${d.orientacao || ""}`}
-                    </span>
-                  ))}
-                  {r.tokensMortosRemovidos > 0 && (
-                    <span style={{ display: "block", marginTop: 6 }}>
-                      🧹 {r.tokensMortosRemovidos} registro(s) de aparelho morto(s) removido(s) da conta,
-                      para não recusar de novo na próxima.
-                    </span>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
         </Passo>
         </fieldset>
       </section>
@@ -730,8 +644,16 @@ export default function AdminFamilias({ c }) {
                     {f.tipo === "familia" && (
                       <> · mensagens: {f.consentimentoMensagens ? "ligado" : "desligado"} ({f.aparelhosPush || 0} aparelho(s)) {estado.recebe ? "✅" : "⚠️"}</>
                     )}
-                    {" "}· toque para detalhes
+                    {" "}· toque no nome para o relatório
                   </span>
+                  {(f.alertas || []).map((a) => (
+                    <span key={a.tipo + a.texto} style={{
+                      display: "inline-block", marginTop: 6, marginRight: 6, padding: "3px 10px",
+                      borderRadius: 999, fontSize: "0.78rem", fontWeight: 900,
+                      background: a.tipo === "pendente" ? "rgba(220,38,38,.14)" : a.tipo === "renovacao" ? "rgba(245,158,11,.18)" : "rgba(107,114,128,.18)",
+                      color: "var(--danger-text)",
+                    }}>⚠️ {a.texto}</span>
+                  ))}
                 </summary>
                 <p style={{ margin: "12px 0 0", color: c.textoSub, fontSize: "0.86rem", lineHeight: 1.55, overflowWrap: "anywhere" }}>
                   {f.email || "sem e-mail"} · cadastro {dataCurta(f.criadoEm)} · {f.status === "ativo" ? (f.categoria === "encerrados" ? "conta ativa · plano/teste encerrado" : "conta ativa") : f.status === "inativo" ? "conta desativada" : f.status}
@@ -747,6 +669,14 @@ export default function AdminFamilias({ c }) {
                   {f.plano?.pagante && <> · Pagante {f.plano.metodo === "pix" ? `Pix até ${dataCurta(f.plano.pixExpiraEm)}` : "cartão"}</>}
                   {!f.plano?.pagante && !f.plano?.trial?.ativo && f.tipo === "familia" && <> · Sem plano pago vigente</>}
                 </p>
+                {f.relatorio && (
+                  <div style={{ marginTop: 12, padding: 12, borderRadius: 12, border: `1.5px solid ${c.borda}`, color: c.textoSub, fontSize: "0.86rem", lineHeight: 1.6 }}>
+                    <strong style={{ color: c.texto }}>Relatório da família</strong><br />
+                    Desde {dataCurta(f.relatorio.desde)} · {f.relatorio.totalCriancas} criança(s), {f.relatorio.criancasAtivas} ativa(s)<br />
+                    Gasto: {f.relatorio.gastoRegistrado == null ? `sem valor gravado no sistema (${f.relatorio.pagamentosPixRegistrados} pagamento(s) Pix registrado(s))` : dinheiro(f.relatorio.gastoRegistrado)}<br />
+                    Uso de IA: {f.relatorio.usoIA.missoesFeitas} missão(ões) feita(s) registrada(s); custo por família não é gravado hoje.
+                  </div>
+                )}
                 {(f.filhos || []).map((filho, i) => (
                   <p key={i} style={{ margin: "8px 0 0", color: c.texto, fontSize: "0.86rem", lineHeight: 1.55 }}>
                     🌱 <strong>{filho.nome}</strong> · {NOMES_SERIE[filho.serie] || filho.serie} · {NOMES_BIM[filho.bimestre] || filho.bimestre}
