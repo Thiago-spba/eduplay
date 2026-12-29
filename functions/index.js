@@ -24,6 +24,12 @@ const { escolherPontoFraco, temaRevisao, relatorioDiagnostico } = require('./pon
 const { periodosDosResumos, periodoAnteriorDe, montarResumo, normalizarFrequencias } = require('./resumo')
 const { decidirPush, montarMensagemPush, montarMensagemRepeticao, decidirAvisoRenovacaoPix, montarMensagemRenovacaoPix, decidirAvisoCarenciaCartao, montarMensagemCarenciaCartao, ajustarForaDoSono, montarApresentacaoPush, tokenMorto, HORARIOS_PUSH, ADIAR_PUSH_HORAS, validarPedidoAdiar } = require('./push')
 const { executarPushTesteAdmin } = require('./pushTeste')
+const {
+  CARDS_MENSAGEM_MANUAL, MODELOS_FINANCEIROS, resumirFamilia, resumirInteressado,
+  filtrarFamilias, contagensFamilias, validarMensagemManual, apresentacaoMensagemManual,
+  podeReceberMensagemManual, chaveLimiteMensagem, validarSolicitacaoFinanceira,
+  registroAuditoria,
+} = require('./adminFamilias')
 const { montarGabarito } = require('./diagnostico')
 const {
   MAX_TOKENS_MENSAGEM_PAIS, MAX_TOKENS_ORIENTACAO_PAIS,
@@ -4461,6 +4467,457 @@ exports.listarInteressadosDemo = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, reg
     return { ok: true, interessados, total: contagem.data().count }
   }
 )
+
+
+// ═══════════════════════════════════════════════════════════════════════
+// Aba Admin "Famílias" — somente admin verificado. A criança e os
+// responsáveis comuns não têm acesso: toda callable chama exigirAdmin
+// e as coleções de auditoria/mensagem/financeiro são negadas ao cliente.
+// ═══════════════════════════════════════════════════════════════════════
+const dataISOAdmin = (v) => v?.toDate ? v.toDate().toISOString() : null
+async function registrarAuditoriaAdmin(request, acao, familiaId, detalhes = {}) {
+  const registro = registroAuditoria({
+    acao,
+    adminEmail: request.auth?.token?.email,
+    familiaId,
+    detalhes,
+  })
+  await db.collection('adminAuditoria').add({
+    ...registro,
+    criadoEm: admin.firestore.FieldValue.serverTimestamp(),
+  })
+  return registro
+}
+async function carregarFamiliasAdmin(limite = 500) {
+  const teto = Math.max(1, Math.min(1000, Math.floor(Number(limite) || 500)))
+  const [respSnap, criancasSnap, interessadosSnap] = await Promise.all([
+    db.collection('responsaveis').limit(teto).get(),
+    db.collection('criancas').limit(Math.min(3000, teto * 3)).get(),
+    db.collection('interessadosDemo').limit(teto).get(),
+  ])
+  const criancasPorPai = new Map()
+  for (const d of criancasSnap.docs) {
+    const dados = { id: d.id, ...d.data() }
+    const lista = criancasPorPai.get(dados.parentId) || []
+    lista.push(dados)
+    criancasPorPai.set(dados.parentId, lista)
+  }
+  const progressoRefs = criancasSnap.docs.map(d => db.collection('progresso').doc(d.id))
+  const progressoSnaps = progressoRefs.length ? await db.getAll(...progressoRefs) : []
+  const progressos = {}
+  progressoSnaps.forEach((snap, i) => {
+    if (snap.exists) progressos[criancasSnap.docs[i].id] = snap.data()
+  })
+  const interessadosPorEmail = new Map()
+  for (const d of interessadosSnap.docs) {
+    const email = String(d.data().email || '').trim().toLowerCase()
+    if (email && !interessadosPorEmail.has(email)) interessadosPorEmail.set(email, d.data())
+  }
+  const agora = new Date()
+  const familias = []
+  const responsaveisBrutos = new Map()
+  const emailsFamilias = new Set()
+  for (const d of respSnap.docs) {
+    const responsavel = d.data()
+    responsaveisBrutos.set(d.id, responsavel)
+    const email = String(responsavel.email || '').trim().toLowerCase()
+    if (email) emailsFamilias.add(email)
+    familias.push(resumirFamilia({
+      uid: d.id,
+      responsavel,
+      criancas: criancasPorPai.get(d.id) || [],
+      progressos,
+      interessado: interessadosPorEmail.get(email) || null,
+      agora,
+    }))
+  }
+  // Crianças órfãs/antigas sem documento do responsável ainda aparecem
+  // agrupadas, sem expor código: o admin precisa enxergar o cadastro.
+  for (const [parentId, criancas] of criancasPorPai.entries()) {
+    if (!parentId || responsaveisBrutos.has(parentId)) continue
+    familias.push(resumirFamilia({ uid: parentId, responsavel: {}, criancas, progressos, agora }))
+  }
+  for (const d of interessadosSnap.docs) {
+    const email = String(d.data().email || '').trim().toLowerCase()
+    if (!emailsFamilias.has(email)) familias.push(resumirInteressado(d.id, d.data()))
+  }
+  familias.sort((a, b) => String(b.criadoEm || '').localeCompare(String(a.criadoEm || '')))
+  return { familias, responsaveisBrutos, criancasPorPai }
+}
+function serializarRegistroAdmin(d) {
+  const dados = d.data()
+  const saida = { id: d.id }
+  for (const [k, v] of Object.entries(dados)) {
+    if (/token|senha|secret|pin/i.test(k)) continue
+    saida[k] = v?.toDate ? v.toDate().toISOString() : v
+  }
+  return saida
+}
+exports.listarFamiliasAdmin = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 60 },
+  async (request) => {
+    exigirAdmin(request)
+    const { familias } = await carregarFamiliasAdmin(request.data?.limite)
+    const filtradas = filtrarFamilias(familias, {
+      filtro: request.data?.filtro,
+      busca: request.data?.busca,
+    })
+    const [auditoriaSnap, financeiroSnap, mensagensSnap] = await Promise.all([
+      db.collection('adminAuditoria').orderBy('criadoEm', 'desc').limit(50).get().catch(() => ({ docs: [] })),
+      db.collection('adminSolicitacoesFinanceiras').orderBy('criadoEm', 'desc').limit(100).get().catch(() => ({ docs: [] })),
+      db.collection('adminMensagens').orderBy('criadoEm', 'desc').limit(50).get().catch(() => ({ docs: [] })),
+    ])
+    return {
+      ok: true,
+      familias: filtradas,
+      total: familias.length,
+      contagens: contagensFamilias(familias),
+      cards: CARDS_MENSAGEM_MANUAL,
+      modelosFinanceiros: MODELOS_FINANCEIROS,
+      auditoria: auditoriaSnap.docs.map(serializarRegistroAdmin),
+      financeiro: financeiroSnap.docs.map(serializarRegistroAdmin),
+      mensagens: mensagensSnap.docs.map(serializarRegistroAdmin),
+    }
+  }
+)
+async function apagarDocsAdmin(refs) {
+  for (let i = 0; i < refs.length; i += 400) {
+    const batch = db.batch()
+    refs.slice(i, i + 400).forEach(ref => batch.delete(ref))
+    await batch.commit()
+  }
+}
+exports.alterarStatusFamiliaAdmin = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [MP_ACCESS_TOKEN], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 120 },
+  async (request) => {
+    exigirAdmin(request)
+    const familiaId = String(request.data?.familiaId || '')
+    const acao = request.data?.acao
+    const motivo = String(request.data?.motivo || '').trim().slice(0, 500)
+    if (!familiaId || familiaId.includes('/') || familiaId.startsWith('demo:')) {
+      throw new HttpsError('invalid-argument', 'Família inválida.')
+    }
+    if (!['ativar', 'desativar', 'excluir'].includes(acao)) {
+      throw new HttpsError('invalid-argument', 'Ação inválida.')
+    }
+    if (acao === 'excluir' && request.data?.confirmacao !== 'EXCLUIR') {
+      throw new HttpsError('failed-precondition', 'Digite EXCLUIR para confirmar a exclusão.')
+    }
+    if (acao !== 'ativar' && motivo.length < 5) {
+      throw new HttpsError('invalid-argument', 'Informe o motivo para registrar na auditoria.')
+    }
+    const respRef = db.collection('responsaveis').doc(familiaId)
+    const [respSnap, criancasSnap] = await Promise.all([
+      respRef.get(),
+      db.collection('criancas').where('parentId', '==', familiaId).get(),
+    ])
+    if (!respSnap.exists && criancasSnap.empty) throw new HttpsError('not-found', 'Família não encontrada.')
+    const responsavel = respSnap.exists ? respSnap.data() : {}
+    if (acao === 'desativar' || acao === 'excluir') {
+      const ids = [responsavel.mpPreapprovalAtualId, responsavel.mpPreapprovalPendenteId].filter(Boolean)
+      for (const id of [...new Set(ids.map(String))]) {
+        const ok = await cancelarPreapprovalMP(id).catch(() => false)
+        if (!ok) {
+          throw new HttpsError('failed-precondition',
+            'Não consegui cancelar a assinatura no Mercado Pago, então nada foi alterado para não gerar cobrança indevida.')
+        }
+      }
+    }
+    if (acao === 'ativar' || acao === 'desativar') {
+      const status = acao === 'ativar' ? 'ativo' : 'inativo'
+      const batch = db.batch()
+      batch.set(respRef, {
+        status,
+        ...(acao === 'ativar'
+          ? { reativadoEm: admin.firestore.FieldValue.serverTimestamp(), desativadoEm: null }
+          : { desativadoEm: admin.firestore.FieldValue.serverTimestamp(), mpPreapprovalAtualId: null, mpPreapprovalPendenteId: null, pushTokens: [] }),
+        atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true })
+      criancasSnap.docs.forEach(d => batch.set(d.ref, {
+        status,
+        atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true }))
+      await batch.commit()
+    } else {
+      // Exclusão LGPD: apaga dados pessoais/pedagógicos e deixa apenas
+      // túmulo anonimizado + auditoria/financeiro pseudonimizado. O
+      // registro permanente do trial por hash continua, por desenho
+      // antifraude já existente, sem e-mail em claro nesta tela.
+      const refs = []
+      for (const crianca of criancasSnap.docs) {
+        refs.push(crianca.ref, db.collection('progresso').doc(crianca.id),
+          db.collection('pinCriancas').doc(crianca.id), db.collection('diagnosticos').doc(crianca.id))
+        const missoes = await db.collection('missoes').doc(crianca.id).collection('geradas').get()
+        missoes.docs.forEach(d => refs.push(d.ref))
+        const sessoes = await db.collection('quizSessions').where('codigoAcesso', '==', crianca.id).get()
+        sessoes.docs.forEach(d => refs.push(d.ref))
+      }
+      const resumos = await db.collection('resumos').doc(familiaId).collection('itens').get()
+      resumos.docs.forEach(d => refs.push(d.ref))
+      if (responsavel.email) {
+        const interessados = await db.collection('interessadosDemo')
+          .where('email', '==', String(responsavel.email).trim().toLowerCase()).get()
+        interessados.docs.forEach(d => refs.push(d.ref))
+      }
+      await apagarDocsAdmin(refs)
+      await respRef.set({
+        status: 'excluido',
+        excluidoEm: admin.firestore.FieldValue.serverTimestamp(),
+        atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+      })
+    }
+    await registrarAuditoriaAdmin(request, `familia_${acao}`, familiaId, { motivo })
+    return { ok: true, acao, familiaId }
+  }
+)
+exports.gerarRascunhosMensagemAdmin = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [ANTHROPIC_KEY], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 60 },
+  async (request) => {
+    exigirAdmin(request)
+    const objetivo = String(request.data?.objetivo || '').trim().slice(0, 500)
+    const publico = String(request.data?.publico || 'famílias do EduPlay').trim().slice(0, 120)
+    if (objetivo.length < 5) throw new HttpsError('invalid-argument', 'Descreva o objetivo da mensagem.')
+    await consumirRateLimit('adminMensagemIA', request.auth.uid, 20)
+    await consumirTetoGlobal('iaGeral', TETO_IA_GERAL_DIA)
+    const client = new Anthropic({ apiKey: ANTHROPIC_KEY.value() })
+    const msg = await client.messages.create({
+      model: 'claude-haiku-4-5-20251001', max_tokens: 700,
+      system: 'Você escreve rascunhos curtos e acolhedores para responsáveis de alunos do EduPlay. Nunca prometa resultado, nota ou aprovação. Não invente números, datas ou benefícios. Responda apenas JSON puro: {"rascunhos":[{"titulo":"...","corpo":"..."}]} com exatamente 3 opções, título até 60 caracteres e corpo até 320 caracteres.',
+      messages: [{ role: 'user', content: `Público: ${publico}\nObjetivo: ${objetivo}` }],
+    })
+    let rascunhos = []
+    try {
+      const textoIA = msg.content[0].text
+      const json = JSON.parse(textoIA.substring(textoIA.indexOf('{'), textoIA.lastIndexOf('}') + 1))
+      rascunhos = (json.rascunhos || []).slice(0, 3).map(r => ({
+        titulo: String(r.titulo || '').trim().slice(0, 90),
+        corpo: String(r.corpo || '').trim().slice(0, 500),
+      })).filter(r => r.titulo && r.corpo)
+    } catch { /* erro tratado abaixo */ }
+    if (!rascunhos.length) throw new HttpsError('internal', 'A IA não devolveu rascunhos utilizáveis. Tente de novo.')
+    await registrarAuditoriaAdmin(request, 'mensagem_ia_rascunhos', 'grupo', { objetivo, publico, quantidade: rascunhos.length })
+    return { ok: true, rascunhos }
+  }
+)
+exports.enviarMensagemManualAdmin = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 120 },
+  async (request) => {
+    exigirAdmin(request)
+    if (request.data?.confirmado !== true) {
+      throw new HttpsError('failed-precondition', 'Confira a prévia e confirme o envio.')
+    }
+    const validacao = validarMensagemManual(request.data || {})
+    if (!validacao.ok) throw new HttpsError('invalid-argument', validacao.erro)
+    const cfgSnap = await db.collection('config').doc('push').get()
+    if (!cfgSnap.exists || cfgSnap.data().ativado !== true) {
+      throw new HttpsError('failed-precondition', 'Os avisos push estão desligados no servidor.')
+    }
+    const { familias, responsaveisBrutos } = await carregarFamiliasAdmin(1000)
+    const idsPedidos = Array.isArray(request.data?.familiaIds)
+      ? [...new Set(request.data.familiaIds.map(String))].slice(0, 200) : []
+    const selecionadas = idsPedidos.length
+      ? familias.filter(f => idsPedidos.includes(f.id))
+      : filtrarFamilias(familias, { filtro: request.data?.filtro || 'todas' }).slice(0, 200)
+    if (!selecionadas.length) throw new HttpsError('invalid-argument', 'Nenhuma família selecionada.')
+    const visual = apresentacaoMensagemManual(validacao.card, validacao.destino)
+    const resultados = []
+    for (const familia of selecionadas) {
+      if (!podeReceberMensagemManual(familia)) {
+        resultados.push({ familiaId: familia.id, status: 'ignorado', motivo: 'sem_push_ou_sem_consentimento' })
+        continue
+      }
+      const limiteRef = db.collection('adminMensagemLimites').doc(chaveLimiteMensagem(familia.id))
+      const reivindicado = await db.runTransaction(async (tx) => {
+        const snap = await tx.get(limiteRef)
+        if (snap.exists) return false
+        tx.set(limiteRef, {
+          familiaId: familia.id,
+          adminEmail: request.auth.token.email,
+          criadoEm: admin.firestore.FieldValue.serverTimestamp(),
+        })
+        return true
+      })
+      if (!reivindicado) {
+        resultados.push({ familiaId: familia.id, status: 'ignorado', motivo: 'limite_diario' })
+        continue
+      }
+      const tokens = [...new Set((responsaveisBrutos.get(familia.id)?.pushTokens || [])
+        .filter(t => typeof t === 'string' && t.length >= 20))].slice(0, 5)
+      try {
+        const envio = await admin.messaging().sendEachForMulticast({
+          tokens,
+          data: {
+            title: validacao.titulo,
+            body: validacao.corpo,
+            tipo: 'manual-admin',
+            card: validacao.card.id,
+            url: visual.url,
+            icon: visual.icon,
+            badge: visual.badge,
+            image: visual.image,
+            tag: `${visual.tag}-${Date.now()}`,
+            acaoTitulo: visual.acaoTitulo,
+          },
+          webpush: { headers: { Urgency: 'normal', TTL: '86400' }, fcmOptions: { link: visual.link } },
+        })
+        const status = envio.successCount > 0 ? 'aceito_firebase' : 'falhou'
+        if (status === 'falhou') await limiteRef.delete().catch(() => {})
+        resultados.push({ familiaId: familia.id, status, aparelhos: envio.successCount, falhas: envio.failureCount })
+      } catch (err) {
+        await limiteRef.delete().catch(() => {})
+        resultados.push({ familiaId: familia.id, status: 'falhou', motivo: String(err.code || err.message || 'erro').slice(0, 120) })
+      }
+    }
+    const registro = {
+      adminEmail: request.auth.token.email,
+      cardId: validacao.card.id,
+      titulo: validacao.titulo,
+      corpo: validacao.corpo,
+      destino: validacao.destino,
+      filtro: request.data?.filtro || null,
+      resultados,
+      criadoEm: admin.firestore.FieldValue.serverTimestamp(),
+    }
+    const ref = await db.collection('adminMensagens').add(registro)
+    await registrarAuditoriaAdmin(request, 'mensagem_manual_enviada', idsPedidos[0] || 'grupo', {
+      mensagemId: ref.id, cardId: validacao.card.id, titulo: validacao.titulo,
+      selecionadas: selecionadas.length,
+      aceitas: resultados.filter(r => r.status === 'aceito_firebase').length,
+    })
+    return { ok: true, mensagemId: ref.id, resultados }
+  }
+)
+exports.registrarSolicitacaoFinanceiraAdmin = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 60 },
+  async (request) => {
+    exigirAdmin(request)
+    const familiaId = String(request.data?.familiaId || '')
+    if (!familiaId || familiaId.includes('/') || familiaId.startsWith('demo:')) {
+      throw new HttpsError('invalid-argument', 'Família inválida.')
+    }
+    const validacao = validarSolicitacaoFinanceira(request.data || {})
+    if (!validacao.ok) throw new HttpsError('invalid-argument', validacao.erro)
+    const respSnap = await db.collection('responsaveis').doc(familiaId).get()
+    if (!respSnap.exists) throw new HttpsError('not-found', 'Família não encontrada.')
+    const agora = new Date()
+    const ref = await db.collection('adminSolicitacoesFinanceiras').add({
+      familiaId,
+      responsavelEmail: respSnap.data().email || '',
+      tipo: validacao.tipo,
+      solicitante: validacao.solicitante,
+      motivo: validacao.motivo,
+      valor: validacao.valor,
+      metodo: validacao.metodo,
+      modeloMensagem: validacao.modeloMensagem,
+      mensagemModelo: MODELOS_FINANCEIROS[validacao.modeloMensagem],
+      status: 'pendente',
+      criadoEm: admin.firestore.FieldValue.serverTimestamp(),
+      prazoEm: admin.firestore.Timestamp.fromDate(new Date(agora.getTime() + 7 * 86400000)),
+      registradoPor: request.auth.token.email,
+    })
+    await registrarAuditoriaAdmin(request, 'financeiro_registrado', familiaId, {
+      solicitacaoId: ref.id, tipo: validacao.tipo, valor: validacao.valor, metodo: validacao.metodo,
+    })
+    return { ok: true, id: ref.id }
+  }
+)
+async function buscarPagamentoMP(id) {
+  const resp = await fetchMP(`https://api.mercadopago.com/v1/payments/${encodeURIComponent(id)}`, { headers: headersMP() })
+  if (resp.status === 404) return null
+  if (!resp.ok) throw new Error(`MP payment ${resp.status}`)
+  return resp.json()
+}
+async function estornarPagamentoMP(id, valor, idempotencia) {
+  const resp = await fetchMP(`https://api.mercadopago.com/v1/payments/${encodeURIComponent(id)}/refunds`, {
+    method: 'POST',
+    headers: { ...headersMP(), 'X-Idempotency-Key': idempotencia },
+    body: JSON.stringify(valor == null ? {} : { amount: valor }),
+  })
+  const corpo = await resp.json().catch(() => ({}))
+  if (!resp.ok) throw new Error(`MP refund ${resp.status}: ${corpo.message || corpo.error || 'recusado'}`)
+  return corpo
+}
+exports.executarSolicitacaoFinanceiraAdmin = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [MP_ACCESS_TOKEN], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 120 },
+  async (request) => {
+    exigirAdmin(request)
+    const id = String(request.data?.id || '')
+    if (!id || id.includes('/')) throw new HttpsError('invalid-argument', 'Solicitação inválida.')
+    if (request.data?.confirmacao !== 'EXECUTAR') {
+      throw new HttpsError('failed-precondition', 'Digite EXECUTAR para confirmar a ação financeira.')
+    }
+    const ref = db.collection('adminSolicitacoesFinanceiras').doc(id)
+    const snap = await ref.get()
+    if (!snap.exists) throw new HttpsError('not-found', 'Solicitação não encontrada.')
+    const solicitacao = snap.data()
+    if (solicitacao.status !== 'pendente') {
+      throw new HttpsError('failed-precondition', 'Esta solicitação já foi processada.')
+    }
+    const respRef = db.collection('responsaveis').doc(solicitacao.familiaId)
+    const respSnap = await respRef.get()
+    if (!respSnap.exists) throw new HttpsError('not-found', 'Família não encontrada.')
+    const responsavel = respSnap.data()
+    await ref.set({
+      status: 'executando',
+      aprovadoPor: request.auth.token.email,
+      aprovadoEm: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true })
+    try {
+      let resultadoMP = null
+      if (solicitacao.tipo === 'cancelamento') {
+        const ids = [responsavel.mpPreapprovalAtualId, responsavel.mpPreapprovalPendenteId].filter(Boolean)
+        if (!ids.length) throw new Error('Nenhuma assinatura de cartão encontrada para cancelar.')
+        for (const preapprovalId of [...new Set(ids.map(String))]) {
+          const ok = await cancelarPreapprovalMP(preapprovalId)
+          if (!ok) throw new Error('Mercado Pago não confirmou o cancelamento.')
+          const atual = await buscarPreapprovalMP(preapprovalId).catch(() => null)
+          if (atual) await aplicarEventoMP({ tipo: 'preapproval', recurso: atual }).catch(() => {})
+        }
+        resultadoMP = { acao: 'assinatura_cancelada' }
+      } else {
+        let pagamentoId = solicitacao.metodo === 'pix'
+          ? responsavel.pixPaymentAtualId || responsavel.pixPaymentId
+          : null
+        if (!pagamentoId && solicitacao.metodo !== 'pix' && responsavel.mpPreapprovalAtualId) {
+          const busca = await fetchMP(
+            `https://api.mercadopago.com/authorized_payments/search?preapproval_id=${encodeURIComponent(responsavel.mpPreapprovalAtualId)}`,
+            { headers: headersMP() })
+          const dadosBusca = busca.ok ? await busca.json().catch(() => ({})) : {}
+          const cobrancas = (dadosBusca.results || [])
+            .filter(c => c?.payment?.id && ['approved'].includes(c.payment.status))
+            .sort((a, b) => String(b.debit_date || '').localeCompare(String(a.debit_date || '')))
+          pagamentoId = cobrancas[0]?.payment?.id || null
+        }
+        if (!pagamentoId) pagamentoId = responsavel.pixPaymentAtualId || responsavel.pixPaymentId
+        if (!pagamentoId) throw new Error('Nenhum pagamento encontrado para estornar.')
+        resultadoMP = await estornarPagamentoMP(pagamentoId, solicitacao.valor, `eduplay-admin-${id}`)
+        const pagamento = await buscarPagamentoMP(pagamentoId).catch(() => null)
+        if (pagamento) await aplicarEventoMP({ tipo: 'pix', recurso: pagamento }).catch(() => {})
+        if (responsavel.mpPreapprovalAtualId) {
+          await cancelarPreapprovalMP(responsavel.mpPreapprovalAtualId).catch(() => false)
+        }
+        resultadoMP = { acao: 'estorno_solicitado_mp', status: resultadoMP.status || null }
+      }
+      await ref.set({
+        status: 'executado',
+        executadoPor: request.auth.token.email,
+        executadoEm: admin.firestore.FieldValue.serverTimestamp(),
+        resultadoMP,
+        erro: null,
+      }, { merge: true })
+      await registrarAuditoriaAdmin(request, `financeiro_${solicitacao.tipo}_executado`, solicitacao.familiaId, {
+        solicitacaoId: id, valor: solicitacao.valor, metodo: solicitacao.metodo,
+      })
+      return { ok: true, id, resultadoMP }
+    } catch (err) {
+      await ref.set({
+        status: 'falhou',
+        executadoPor: request.auth.token.email,
+        executadoEm: admin.firestore.FieldValue.serverTimestamp(),
+        erro: String(err.message || err).slice(0, 500),
+      }, { merge: true })
+      await registrarAuditoriaAdmin(request, `financeiro_${solicitacao.tipo}_falhou`, solicitacao.familiaId, {
+        solicitacaoId: id, erro: String(err.message || err).slice(0, 300),
+      })
+      throw new HttpsError('failed-precondition', String(err.message || 'A ação financeira falhou.'))
+    }
+  }
+)
+
 
 // Painel do responsável chama ao abrir e ao cadastrar criança: garante o
 // trial do responsável gravado e espelhado em todos os filhos.
