@@ -11,8 +11,10 @@ const ler = (p) => fs.readFileSync(path.join(repo, p), "utf8");
 test("quem recebe e por que não: consentimento, aparelho, limite, conta", () => {
   const base = { id: "f1", tipo: "familia", status: "ativo", consentimentoMensagens: true, pushAtivado: true, aparelhosPush: 2 };
   assert.equal(estadoRecebimento(base).recebe, true);
-  assert.match(estadoRecebimento({ ...base, consentimentoDesligadoExplicito: true }).texto, /de propósito/);
-  assert.equal(estadoRecebimento({ ...base, consentimentoDesligadoExplicito: true }).recebe, false);
+  const desligou = estadoRecebimento({ ...base, consentimentoDesligadoExplicito: true, consentimentoMensagens: false, pushAtivado: false });
+  assert.equal(desligou.recebe, true);
+  assert.equal(desligou.soPainel, true);
+  assert.match(desligou.texto, /caixa de mensagens do painel/);
   // Sem aparelho/nunca ligou: recebe na caixa do painel, sem forçar push.
   const soPainel = estadoRecebimento({ ...base, pushAtivado: false, aparelhosPush: 0, consentimentoMensagens: false });
   assert.equal(soPainel.recebe, true);

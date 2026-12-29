@@ -306,8 +306,8 @@ export default function AdminFamilias({ c }) {
         <p style={{ color: c.textoSub, fontSize: "0.88rem", lineHeight: 1.55, margin: 0 }}>
           Quatro passos, na ordem. Quem ativou os avisos recebe
           notificação no celular; quem ainda não ativou recebe na
-          caixa de mensagens do painel, ao entrar. Só quem desligou a
-          chavinha de propósito não recebe nada.
+          caixa de mensagens do painel, ao entrar — inclusive quem
+          desligou a chavinha (sem notificação no celular).
           Limite: 1 manual por família por dia. A IA só cria
           rascunho — quem aprova e envia é você.
         </p>
