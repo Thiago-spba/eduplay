@@ -25,13 +25,13 @@ test("quem recebe e por que não: consentimento, aparelho, conta, sem limite di�
   assert.equal(estadoRecebimento({ tipo: "interessado" }).recebe, false);
 });
 
-test("admin simples: mensagem primeiro, 4 passos, Todos/Uma, aprovação", () => {
+test("admin simples: mensagem primeiro, grupos, tema, prévia, aprovação", () => {
   const admin = ler("src/components/AdminFamilias.jsx");
   assert.ok(admin.indexOf('id="admin-mensagem"') < admin.indexOf('id="admin-familias"'));
   assert.ok(admin.indexOf('id="admin-familias"') < admin.indexOf('id="admin-financeiro"'));
   for (const trecho of [
-    "Quem vai receber?", "Qual card vai junto?", "Qual é o texto?",
-    "Confira a prévia, aprove e envie", "Uma família", "Todas as famílias",
+    "Quem vai receber?", "Tema da mensagem",
+    "Confira a prévia e envie", "Uma família", "Todos", "Em teste", "Pagantes", "Pendentes",
     "Li a prévia e aprovo enviar", "Para enviar:",
     "Enviar mensagem para esta família",
   ]) assert.match(admin, new RegExp(trecho.replace(/[?]/g, "\\?")));
@@ -43,7 +43,7 @@ test("admin simples: mensagem primeiro, 4 passos, Todos/Uma, aprovação", () =>
 test("IA só rascunha: editável, aprovação humana, nunca envia sozinha", () => {
   const admin = ler("src/components/AdminFamilias.jsx");
   assert.match(admin, /Pedir para a IA/);
-  assert.match(admin, /Gerar 3 rascunhos com IA/);
+  assert.match(admin, /Gerar mensagem com IA/);
   assert.match(admin, /A IA nunca envia sozinha/);
   const gerar = admin.slice(admin.indexOf("const gerarIA"), admin.indexOf("const usarRascunho"));
   assert.doesNotMatch(gerar, /enviarMensagemManualAdmin/);
@@ -61,28 +61,27 @@ test("prévia com cara do EduPlay: logo, plantinha, imagem larga inteira", () =>
   assert.match(admin, /Ver no EduPlay/);
 });
 
-test("resultado distingue aceito, parcial, recusado e exibido", () => {
+test("resultado simples, sem código de erro na tela", () => {
   const admin = ler("src/components/AdminFamilias.jsx");
-  assert.match(admin, /parcial_firebase/);
-  assert.match(admin, /diagnostico/);
-  assert.match(admin, /não confirma que apareceu na tela/);
-  assert.match(admin, /tokensMortosRemovidos/);
+  assert.match(admin, /receberam no celular/);
+  assert.match(admin, /ficaram na caixa de mensagens do painel/);
+  assert.doesNotMatch(admin, /diagnostico|tokensMortosRemovidos|registration-token/);
+  assert.doesNotMatch(admin, /Testar em mim/);
+  assert.doesNotMatch(ler("src/pages/AdminPage.jsx"), /TestePushAdmin/);
   const servidor = ler("functions/index.js");
   assert.match(servidor, /prepararRecebimentoPush|limparTokensMortos/);
   assert.match(ler("src/pages/AdminPage.jsx"), /prepararRecebimentoPush/);
   assert.match(ler("src/pages/PaisPage.jsx"), /prepararRecebimentoPush/);
 });
 
-test("sem push/consentimento: bloqueia antes da prévia, motivo no topo, padrão é o admin", () => {
+test("sem push/consentimento: bloqueia antes da prévia, motivo no topo", () => {
   const admin = ler("src/components/AdminFamilias.jsx");
-  assert.match(admin, /Testar em mim/);
-  assert.match(admin, /adminFamiliaId/);
   assert.match(admin, /não pode receber mensagem agora/);
   assert.match(admin, /<fieldset disabled=\{semDestinatario\}/);
   assert.match(admin, /disabled=\{!estado\.recebe/);
   assert.match(admin, /⛔ Não dá para enviar para/);
   // Alerta de bloqueio aparece antes do passo 2 (card/prévia).
-  assert.ok(admin.indexOf("não pode receber mensagem agora") < admin.indexOf("Qual card vai junto?"));
+  assert.ok(admin.indexOf("não pode receber mensagem agora") < admin.indexOf("Tema da mensagem"));
   // Botão desabilitado cinza, não verde clicável.
   assert.match(admin, /disabled \? "#9CA3AF"/);
   assert.match(ler("functions/index.js"), /adminFamiliaId: request\.auth/);

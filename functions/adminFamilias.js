@@ -7,7 +7,7 @@ const { planoValido, cartaoAtivo, cartaoAgendado, pixValido, expiracaoPix, fimTr
 const { serieEfetiva, bimestreEfetivo } = require('./calendario')
 const { montarApresentacaoPush, tokensPushValidos, consentimentoMensagensAtivo, tokenMorto } = require('./push')
 
-const FILTROS_FAMILIAS = ['todas', 'teste', 'pagantes', 'interessados', 'encerrados']
+const FILTROS_FAMILIAS = ['todas', 'teste', 'pagantes', 'pendentes', 'interessados', 'encerrados']
 const CARDS_MENSAGEM_MANUAL = [
   { id: 'boas-vindas', nome: 'Boas-vindas 🌱', tipoPush: 'teste', destino: '/pais?secao=visao' },
   { id: 'ritmo', nome: 'Ritmo da semana', tipoPush: 'lembrete-quarta', destino: '/pais?secao=visao' },
@@ -86,6 +86,8 @@ function estadoPlanoFamilia(criancas, responsavel, agora) {
       encerrado: !!trialInicio && !emTrial && !pagante,
     },
     pixExpiraEm: pix ? iso(expiracaoPix(pix)) : null,
+    pixExpiraEmUltimo: iso(base.map(c => expiracaoPix(c)).filter(Boolean).sort((a, b) => b - a)[0]),
+    assinaturaCanceladaEm: iso(base.map(c => paraData(c.assinaturaCanceladaEm)).filter(Boolean).sort((a, b) => b - a)[0]),
     cartaoStatus: cartao?.assinaturaStatus || agendado?.assinaturaStatus || base[0]?.assinaturaStatus || null,
     primeiraCobrancaEm: iso(agendado?.primeiraCobrancaCartaoEm || agendado?.assinaturaCartaoInicio),
   }
@@ -97,6 +99,32 @@ function categoriaFamilia({ responsavel, plano }) {
   if (plano.pagante) return 'pagantes'
   if (plano.trial.ativo) return 'teste'
   return 'encerrados'
+}
+
+// Destaques para o admin saber quem é quem sem abrir cada família.
+function alertasFamilia({ status, plano, consentimentoDesligado, agora }) {
+  const alertas = []
+  const dia = 86400000
+  if (status === 'inativo') alertas.push({ tipo: 'desistiu', texto: 'Conta desativada' })
+  if (status === 'excluido') alertas.push({ tipo: 'desistiu', texto: 'Conta excluída' })
+  if (['cancelled', 'paused'].includes(plano.cartaoStatus)) {
+    alertas.push({ tipo: 'desistiu', texto: 'Assinatura cancelada/pausada' })
+  }
+  if (status === 'ativo' && !plano.pagante && !plano.trial.ativo && plano.trial.encerrado) {
+    alertas.push({ tipo: 'pendente', texto: 'Pendente: teste acabou, sem plano' })
+  }
+  const pixFim = plano.pixExpiraEm ? new Date(plano.pixExpiraEm) : null
+  if (pixFim && pixFim - agora <= 7 * dia && pixFim > agora) {
+    alertas.push({ tipo: 'renovacao', texto: 'Pix vence em até 7 dias: renovação perto' })
+  }
+  const pixUltimo = plano.pixExpiraEmUltimo ? new Date(plano.pixExpiraEmUltimo) : null
+  if (!plano.pagante && pixUltimo && pixUltimo <= agora) {
+    alertas.push({ tipo: 'renovacao', texto: 'Não renovou: Pix venceu' })
+  }
+  if (consentimentoDesligado) {
+    alertas.push({ tipo: 'alteracao', texto: 'Desligou as mensagens do EduPlay' })
+  }
+  return alertas
 }
 
 function resumirFamilia({ uid, responsavel = {}, criancas = [], progressos = {}, interessado = null, agora = new Date() }) {
@@ -155,6 +183,24 @@ function resumirFamilia({ uid, responsavel = {}, criancas = [], progressos = {},
       ultimaAtividade: desenvolvimento.ultimaAtividade,
     },
     plano,
+    alertas: alertasFamilia({
+      status, plano,
+      consentimentoDesligado: responsavel.consentimentoMensagens === false,
+      agora,
+    }),
+    // Relatório ao clicar no nome. Gasto e custo de IA por família
+    // não são gravados hoje: mostra o registro que existe, sem inventar.
+    relatorio: {
+      desde: iso(responsavel.criadoEm) || filhos.map(f => f.criadoEm).filter(Boolean).sort()[0] || null,
+      totalCriancas: filhos.length,
+      criancasAtivas: filhos.filter(f => f.status === 'ativo').length,
+      pagamentosPixRegistrados: Array.isArray(responsavel.pixHistorico) ? responsavel.pixHistorico.length : 0,
+      gastoRegistrado: null,
+      usoIA: {
+        missoesFeitas: desenvolvimento.missoes,
+        custoRegistrado: null,
+      },
+    },
     interesseDemo: interessado ? resumirInteresse(interessado) : null,
   }
 }
@@ -204,7 +250,9 @@ function filtrarFamilias(familias, { filtro = 'todas', busca = '' } = {}) {
     // Interessado que depois se cadastrou continua no filtro
     // Interessados (interesse anexado), sem duplicar no total.
     const noFiltro = f === 'todas' || item.categoria === f ||
-      (f === 'interessados' && !!item.interesseDemo)
+      (f === 'interessados' && !!item.interesseDemo) ||
+      (f === 'pendentes' && item.tipo === 'familia' && item.status === 'ativo' &&
+        !item.plano?.pagante && !item.plano?.trial?.ativo)
     if (!noFiltro) return false
     if (!termo) return true
     const alvo = [item.responsavel, item.email, item.status, item.categoria, item.plano?.metodo,
@@ -590,6 +638,7 @@ module.exports = {
   resumirInteresse,
   filtrarFamilias,
   contagensFamilias,
+  alertasFamilia,
   validarMensagemManual,
   apresentacaoMensagemManual,
   podeReceberMensagemManual,

@@ -4754,22 +4754,22 @@ exports.gerarRascunhosMensagemAdmin = onCall({ enforceAppCheck: EXIGIR_APP_CHECK
     await consumirTetoGlobal('iaGeral', TETO_IA_GERAL_DIA)
     const client = new Anthropic({ apiKey: ANTHROPIC_KEY.value() })
     const msg = await client.messages.create({
-      model: 'claude-haiku-4-5-20251001', max_tokens: 700,
-      system: 'Você escreve rascunhos curtos e acolhedores para responsáveis de alunos do EduPlay. Nunca prometa resultado, nota ou aprovação. Não invente números, datas ou benefícios. Responda apenas JSON puro: {"rascunhos":[{"titulo":"...","corpo":"..."}]} com exatamente 3 opções, título até 60 caracteres e corpo até 320 caracteres.',
+      model: 'claude-haiku-4-5-20251001', max_tokens: 350,
+      system: 'Você escreve rascunhos curtos e acolhedores para responsáveis de alunos do EduPlay. Nunca prometa resultado, nota ou aprovação. Não invente números, datas ou benefícios. Responda apenas JSON puro: {"rascunhos":[{"titulo":"...","corpo":"..."}]} com exatamente 1 opção bem feita, título até 60 caracteres e corpo até 320 caracteres.',
       messages: [{ role: 'user', content: `Público: ${publico}\nObjetivo: ${objetivo}` }],
     })
     let rascunhos = []
     try {
       const textoIA = msg.content[0].text
       const json = JSON.parse(textoIA.substring(textoIA.indexOf('{'), textoIA.lastIndexOf('}') + 1))
-      rascunhos = (json.rascunhos || []).slice(0, 3).map(r => ({
+      rascunhos = (json.rascunhos || []).slice(0, 1).map(r => ({
         titulo: String(r.titulo || '').trim().slice(0, 90),
         corpo: String(r.corpo || '').trim().slice(0, 500),
       })).filter(r => r.titulo && r.corpo)
     } catch { /* erro tratado abaixo */ }
     if (!rascunhos.length) throw new HttpsError('internal', 'A IA não devolveu rascunhos utilizáveis. Tente de novo.')
     await registrarAuditoriaAdmin(request, 'mensagem_ia_rascunhos', 'grupo', { objetivo, publico, quantidade: rascunhos.length })
-    return { ok: true, rascunhos }
+    return { ok: true, rascunho: rascunhos[0], rascunhos }
   }
 )
 exports.enviarMensagemManualAdmin = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 120 },
