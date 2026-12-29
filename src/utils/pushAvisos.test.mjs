@@ -63,9 +63,9 @@ test("push personalizado: ícone, badge, imagem e clique na seção certa", () =
   const push = ler("functions/push.js");
   assert.match(push, /montarApresentacaoPush/);
   assert.match(push, /secao=relatorio|relatorio/);
-  assert.match(push, /icons\/icon-512\.png/);
+  assert.match(push, /icons\/icon-push-512\.png/);
   assert.match(push, /icons\/badge-96\.png/);
-  assert.match(push, /cards\/pai-resumo\.jpg/);
+  assert.match(push, /push\/resumo-sexta\.jpg|IMAGENS_PUSH/);
   const servidor = ler("functions/index.js");
   assert.match(servidor, /montarApresentacaoPush\(decisao\.tipo\)/);
   const sw = ler("scripts/gerar-push-sw.mjs");

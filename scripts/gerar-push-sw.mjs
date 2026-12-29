@@ -51,9 +51,9 @@ messaging.onBackgroundMessage((payload) => {
   // aceitado o envio.
   return self.registration.showNotification(titulo, {
     body: dados.body || "",
-    icon: dados.icon || "/icons/icon-512.png",
+    icon: dados.icon || "/icons/icon-push-512.png",
     badge: dados.badge || "/icons/badge-96.png",
-    image: dados.image || "/cards/pai-resumo.jpg",
+    image: dados.image || "/push/resumo-sexta.jpg",
     tag: dados.tag || "eduplay-aviso",
     renotify: true,
     requireInteraction: true,
