@@ -3,6 +3,7 @@
 // onMessage na página, não para onBackgroundMessage no service
 // worker; sem mostrar aqui, o servidor diz "enviado" e nada aparece
 // no celular (relato do Thiago em 28/12/2026, testando pelo painel).
+import { destinoPush } from "./pushDestino.js";
 export function opcoesNotificacaoPush(dados = {}) {
   return {
     body: dados.body || "",
@@ -25,7 +26,7 @@ export function opcoesNotificacaoPush(dados = {}) {
             { action: "abrir", title: "Ver no EduPlay" },
             { action: "adiar", title: "Receber depois" },
           ],
-    data: { url: dados.url || "/pais?secao=visao", tipo: dados.tipo || "" },
+    data: { url: destinoPush(dados), tipo: dados.tipo || "" },
   };
 }
 
@@ -37,6 +38,6 @@ export function opcoesNotificacaoSimples(dados = {}) {
     renotify: true,
     requireInteraction: true,
     lang: "pt-BR",
-    data: { url: dados.url || "/pais?secao=visao", tipo: dados.tipo || "" },
+    data: { url: destinoPush(dados), tipo: dados.tipo || "" },
   };
 }

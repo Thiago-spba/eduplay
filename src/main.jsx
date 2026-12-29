@@ -26,6 +26,17 @@ if ("serviceWorker" in navigator) {
   // SW novo assumiu (versão nova publicada): recarrega uma vez para
   // ninguém ficar com tela velha misturada com arquivo novo.
   let jaRecarregou = false;
+  // Clique na notificação push: o service worker de push roda em
+  // escopo próprio e não controla esta janela, então ele foca a aba
+  // e manda o destino por mensagem; quem navega é a própria página.
+  // Sem isto, clicar no aviso não direcionava para lugar nenhum
+  // (relato do Thiago em 28/12/2026).
+  navigator.serviceWorker.addEventListener("message", (event) => {
+    const dados = event.data || {};
+    if (dados.tipoMensagem !== "eduplay-push-clique") return;
+    const url = typeof dados.url === "string" ? dados.url : "";
+    if (/^\/pais(\?|$)/.test(url)) window.location.assign(url);
+  });
   navigator.serviceWorker.addEventListener("controllerchange", () => {
     if (jaRecarregou) return;
     jaRecarregou = true;

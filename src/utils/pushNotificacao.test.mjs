@@ -50,3 +50,36 @@ test("service worker de fundo devolve a promessa e tem reserva simples", () => {
   assert.match(sw, /requireInteraction: true/);
   assert.match(sw, /\.catch\(\(\) => self\.registration\.showNotification\(titulo/);
 });
+
+import { destinoPush } from "./pushDestino.js";
+
+test("clique de cada tipo abre a seção certa do painel", () => {
+  assert.equal(destinoPush({ tipo: "teste" }), "/pais?secao=config");
+  assert.equal(destinoPush({ tipo: "lembrete-quarta" }), "/pais?secao=visao");
+  assert.equal(destinoPush({ tipo: "resumo-sexta" }), "/pais?secao=relatorio");
+  assert.equal(destinoPush({ tipo: "renovacao-pix" }), "/pais?secao=assinar&metodo=cartao");
+  assert.equal(destinoPush({ tipo: "carencia-cartao" }), "/pais?secao=assinar&metodo=cartao");
+  // URL válida do servidor prevalece; externa/estranha nunca.
+  assert.equal(destinoPush({ tipo: "resumo-sexta", url: "/pais?secao=relatorio" }), "/pais?secao=relatorio");
+  assert.equal(destinoPush({ tipo: "resumo-sexta", url: "https://exemplo.com/" }), "/pais?secao=relatorio");
+  assert.equal(destinoPush({}), "/pais?secao=visao");
+  // A notificação de primeiro plano carrega o destino conferido.
+  assert.equal(
+    opcoesNotificacaoPush({ tipo: "carencia-cartao" }).data.url,
+    "/pais?secao=assinar&metodo=cartao",
+  );
+});
+
+test("clique no service worker foca a aba, manda o destino e tem reserva", () => {
+  const sw = ler("scripts/gerar-push-sw.mjs");
+  assert.match(sw, /notificationclick/);
+  assert.match(sw, /includeUncontrolled: true/);
+  assert.match(sw, /await janela\.focus\(\)/);
+  assert.match(sw, /postMessage\(\{ tipoMensagem: "eduplay-push-clique", url: caminho \}\)/);
+  assert.match(sw, /clients\.openWindow\(destino\)/);
+  // navigate() da janela não controlada era o clique morto: fora.
+  assert.doesNotMatch(sw, /janela\.navigate\(/);
+  const main = ler("src/main.jsx");
+  assert.match(main, /eduplay-push-clique/);
+  assert.match(main, /window\.location\.assign\(url\)/);
+});
