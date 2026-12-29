@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { getFunctions, httpsCallable } from "firebase/functions";
+import { familiaCorrespondeBusca } from "../utils/buscaFamilias";
 
 const FILTROS = [
   ["todas", "Todas"], ["teste", "Em teste"], ["pagantes", "Pagantes"],
@@ -65,20 +66,13 @@ export default function AdminFamilias({ c }) {
   };
   useEffect(() => { carregar(); }, []);
 
-  const familias = useMemo(() => {
-    const semAcento = (v) => String(v || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-    const termo = semAcento(busca.trim());
-    return (dados?.familias || []).filter((f) => {
-      const noFiltro = filtro === "todas" || f.categoria === filtro ||
-        (filtro === "interessados" && !!f.interesseDemo);
-      if (!noFiltro) return false;
-      if (!termo) return true;
-      return semAcento([f.responsavel, f.email, f.status, f.categoria,
-        ...(f.filhos || []).flatMap((x) => [x.nome, x.serie, x.bimestre]),
-        f.interesseDemo?.disciplina, f.interesseDemo?.serie, f.interesseDemo?.email]
-        .filter(Boolean).join(" ")).includes(termo);
+  const familias = useMemo(() => (dados?.familias || []).filter((f) => {
+    const noFiltro = filtro === "todas" || f.categoria === filtro ||
+      (filtro === "interessados" && !!f.interesseDemo);
+    return noFiltro && familiaCorrespondeBusca(f, busca, {
+      series: NOMES_SERIE, bimestres: NOMES_BIM, disciplinas: NOMES_DISC,
     });
-  }, [dados, filtro, busca]);
+  }), [dados, filtro, busca]);
   const destinatariosMensagem = useMemo(() => {
     const base = selecionadas.length
       ? (dados?.familias || []).filter((f) => selecionadas.includes(f.id))
@@ -181,8 +175,10 @@ export default function AdminFamilias({ c }) {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-      <style>{`@keyframes eduplayFlutua{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}`}</style>
-      <section style={{ background: c.card, borderRadius: 20, padding: 20, border: `2px solid ${c.borda}` }}>
+      <style>{`@keyframes eduplayFlutua{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
+        .admin-contadores{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(128px,100%),1fr));gap:10px;margin-bottom:10px}
+        @media (max-width:430px){.admin-contadores{grid-template-columns:repeat(2,minmax(0,1fr))}.admin-secao{padding:14px!important}}`}</style>
+      <section className="admin-secao" style={{ background: c.card, borderRadius: 20, padding: 20, border: `2px solid ${c.borda}` }}>
         <p style={{ fontSize: "0.8rem", fontWeight: 900, color: c.textoSub, textTransform: "uppercase", letterSpacing: 1, margin: "0 0 8px" }}>
           👨‍👩‍👧 Famílias e interessados ({dados.total || 0})
         </p>
@@ -192,7 +188,7 @@ export default function AdminFamilias({ c }) {
         </p>
         {dados.contagens && (
           <>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(128px,1fr))", gap: 10, marginBottom: 10 }}>
+            <div className="admin-contadores">
               {[
                 ["interessados", "Interessados do demo", dados.contagens.interessadosDemo],
                 ["teste", "Em teste grátis", dados.contagens.emTeste],
@@ -201,12 +197,12 @@ export default function AdminFamilias({ c }) {
                 ["todas", "Total de cadastros", dados.contagens.totalPessoas],
               ].map(([id, nome, valor]) => (
                 <button key={id} onClick={() => setFiltro(id)} style={{
-                  textAlign: "left", padding: 14, borderRadius: 16, cursor: "pointer",
+                  textAlign: "left", padding: 12, borderRadius: 16, cursor: "pointer", minWidth: 0, overflowWrap: "anywhere",
                   border: `2px solid ${filtro === id ? c.accent : c.borda}`,
                   background: c.card2, color: c.texto, fontFamily: "'Nunito', sans-serif",
                 }}>
                   <span style={{ display: "block", fontSize: "1.65rem", fontWeight: 900, lineHeight: 1.1 }}>{valor}</span>
-                  <span style={{ display: "block", marginTop: 4, color: c.textoSub, fontSize: "0.8rem", fontWeight: 800, lineHeight: 1.35 }}>{nome}</span>
+                  <span style={{ display: "block", marginTop: 4, color: c.textoSub, fontSize: "0.8rem", fontWeight: 800, lineHeight: 1.35, overflowWrap: "anywhere" }}>{nome}</span>
                 </button>
               ))}
             </div>
