@@ -586,6 +586,12 @@ service cloud.firestore {
     // Diagnóstico: gabarito e estado só no servidor; o relatório curto
     // vai espelhado no documento da criança (campo diagnostico).
     match /diagnosticos/{id} { allow read, write: if false; }
+    // Aba Admin Famílias: auditoria, mensagens manuais, limites e
+    // solicitações financeiras só pelo servidor/admin verificado.
+    match /adminAuditoria/{id} { allow read, write: if false; }
+    match /adminMensagens/{id} { allow read, write: if false; }
+    match /adminMensagemLimites/{id} { allow read, write: if false; }
+    match /adminSolicitacoesFinanceiras/{id} { allow read, write: if false; }
 
   }
 }

@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { getFunctions, httpsCallable } from "firebase/functions";
 import { useTema } from "../context/ThemeContext";
 import { interessadosParaCsv } from "../utils/interessadosDemo";
+import AdminFamilias from "../components/AdminFamilias";
 
 const ADMIN_EMAIL = "thiago.rpba@gmail.com";
 
@@ -230,6 +231,7 @@ function ListaInteressadosDemo({ c }) {
 
 export default function AdminPage({ userPai }) {
   const navigate = useNavigate();
+  const [abaAdmin, setAbaAdmin] = useState("familias");
   const { tema, alternarTema } = useTema();
   const e = tema === "escuro";
 
@@ -325,7 +327,7 @@ export default function AdminPage({ userPai }) {
               color: c.accent,
             }}
           >
-            🧑‍🏫 Painel Admin — Revisão
+            🧑‍🏫 Painel Admin
           </span>
         </div>
         <button
@@ -357,8 +359,23 @@ export default function AdminPage({ userPai }) {
           gap: 16,
         }}
       >
-        <FilaRevisao c={c} />
-        <ListaInteressadosDemo c={c} />
+        <nav aria-label="Áreas do administrador" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          {[["familias", "👨‍👩‍👧 Famílias"], ["revisao", "🧑‍🏫 Revisão e interessados"]].map(([id, nome]) => (
+            <button key={id} onClick={() => setAbaAdmin(id)} style={{
+              minHeight: 46, padding: "10px 15px", borderRadius: 999, cursor: "pointer",
+              border: `2px solid ${abaAdmin === id ? c.accent : c.borda}`,
+              background: abaAdmin === id ? c.accent : c.card,
+              color: abaAdmin === id ? "#fff" : c.texto, fontWeight: 900,
+              fontFamily: "'Nunito', sans-serif",
+            }}>{nome}</button>
+          ))}
+        </nav>
+        {abaAdmin === "familias" ? <AdminFamilias c={c} /> : (
+          <>
+            <FilaRevisao c={c} />
+            <ListaInteressadosDemo c={c} />
+          </>
+        )}
 
       </main>
 

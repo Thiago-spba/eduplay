@@ -1,0 +1,308 @@
+// Lógica pura da aba Admin "Famílias".
+// A tela do admin nunca recebe código da criança, token push, PIN ou
+// IDs de pagamento: só o resumo necessário para acompanhar cadastro,
+// teste, plano, frequência e desenvolvimento.
+
+const { planoValido, cartaoAtivo, cartaoAgendado, pixValido, expiracaoPix, fimTrial, diasUteisTrial, paraData } = require('./plano')
+const { serieEfetiva, bimestreEfetivo } = require('./calendario')
+const { montarApresentacaoPush } = require('./push')
+
+const FILTROS_FAMILIAS = ['todas', 'teste', 'pagantes', 'interessados', 'encerrados']
+const CARDS_MENSAGEM_MANUAL = [
+  { id: 'boas-vindas', nome: 'Boas-vindas 🌱', tipoPush: 'teste', destino: '/pais?secao=visao' },
+  { id: 'ritmo', nome: 'Ritmo da semana', tipoPush: 'lembrete-quarta', destino: '/pais?secao=visao' },
+  { id: 'resumo', nome: 'Resumo e desenvolvimento', tipoPush: 'resumo-sexta', destino: '/pais?secao=relatorio' },
+  { id: 'renovacao', nome: 'Continuidade do plano', tipoPush: 'renovacao-pix', destino: '/pais?secao=assinar' },
+  { id: 'cuidado', nome: 'Cuidado e acolhimento', tipoPush: 'carencia-cartao', destino: '/pais?secao=assinar' },
+  { id: 'lembrete', nome: 'Lembrete gentil', tipoPush: 'repeticao', destino: '/pais?secao=visao' },
+]
+const MODELOS_FINANCEIROS = {
+  cancelamento: {
+    titulo: 'Cancelamento confirmado 🌱',
+    corpo: 'Recebemos seu pedido e a assinatura foi cancelada. Você continua com acesso até o fim do período já pago, sem nova cobrança. Obrigado por ter estudado com a gente.',
+  },
+  estorno: {
+    titulo: 'Estorno solicitado 🌱',
+    corpo: 'Seu estorno foi solicitado ao Mercado Pago. O prazo para aparecer depende do banco/meio de pagamento. Sentimos que não tenha funcionado desta vez e agradecemos a confiança.',
+  },
+  estorno_concluido: {
+    titulo: 'Estorno concluído 🌱',
+    corpo: 'O estorno foi concluído pelo Mercado Pago. Se ainda não aparecer, confira o prazo do seu banco. Obrigado por nos avisar e pela confiança.',
+  },
+}
+
+const texto = (v, max = 160) => typeof v === 'string' ? v.trim().slice(0, max) : ''
+const numero = (v) => Number.isFinite(Number(v)) ? Number(v) : 0
+const iso = (v) => {
+  const d = paraData(v)
+  return d && !Number.isNaN(d.getTime()) ? d.toISOString() : null
+}
+const emailNorm = (v) => texto(v, 254).toLowerCase()
+
+function resumoProgresso(progresso = {}) {
+  const percentuais = Array.isArray(progresso.historicoPercentuais)
+    ? progresso.historicoPercentuais.filter(n => Number.isFinite(Number(n))).map(Number)
+    : []
+  const dias = Array.isArray(progresso.diasAtivos)
+    ? [...new Set(progresso.diasAtivos.filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)))].sort()
+    : []
+  const totalDias = Math.max(dias.length, Math.trunc(numero(progresso.totalDiasAtivosHistorico)))
+  return {
+    missoes: Math.max(0, Math.trunc(numero(progresso.missoesFeitas))),
+    media: percentuais.length
+      ? Math.round(percentuais.reduce((a, b) => a + b, 0) / percentuais.length)
+      : null,
+    sessoesAvaliadas: percentuais.length,
+    diasUso: totalDias,
+    diasSeguidos: Math.max(0, Math.trunc(numero(progresso.diasSeguidos))),
+    ultimaAtividade: iso(progresso.ultimoAcesso) || (dias.length ? `${dias[dias.length - 1]}T12:00:00-03:00` : null),
+  }
+}
+
+function estadoPlanoFamilia(criancas, responsavel, agora) {
+  const ativas = criancas.filter(c => c.status !== 'inativo')
+  const base = ativas.length ? ativas : criancas
+  const trialInicio = paraData(responsavel?.trialInicio) ||
+    base.map(c => paraData(c.trialInicioResponsavel) || paraData(c.trialInicio) || paraData(c.criadoEm))
+      .filter(Boolean).sort((a, b) => a - b)[0] || null
+  const trialFim = trialInicio ? fimTrial(trialInicio) : null
+  const emTrial = !!trialInicio && trialInicio <= agora && diasUteisTrial(trialInicio, agora) < 5 &&
+    base.some(c => planoValido(c, agora, { trialInicioResponsavel: trialInicio }))
+  const pix = base.find(c => pixValido(c, agora))
+  const cartao = base.find(c => cartaoAtivo(c, agora))
+  const agendado = base.find(c => cartaoAgendado(c, agora))
+  const metodo = cartao ? 'cartao' : pix ? 'pix' : agendado ? 'cartao_agendado' : null
+  const pagante = !!(cartao || pix)
+  return {
+    pagante,
+    metodo,
+    planoValido: base.some(c => planoValido(c, agora, { trialInicioResponsavel: trialInicio })),
+    trial: {
+      inicio: iso(trialInicio),
+      fim: iso(trialFim),
+      diaAtual: emTrial ? Math.min(5, diasUteisTrial(trialInicio, agora) + 1) : null,
+      totalDiasUteis: 5,
+      ativo: emTrial,
+      encerrado: !!trialInicio && !emTrial && !pagante,
+    },
+    pixExpiraEm: pix ? iso(expiracaoPix(pix)) : null,
+    cartaoStatus: cartao?.assinaturaStatus || agendado?.assinaturaStatus || base[0]?.assinaturaStatus || null,
+    primeiraCobrancaEm: iso(agendado?.primeiraCobrancaCartaoEm || agendado?.assinaturaCartaoInicio),
+  }
+}
+
+function categoriaFamilia({ responsavel, plano }) {
+  if (responsavel?.status === 'excluido') return 'encerrados'
+  if (responsavel?.status === 'inativo') return 'encerrados'
+  if (plano.pagante) return 'pagantes'
+  if (plano.trial.ativo) return 'teste'
+  return 'encerrados'
+}
+
+function resumirFamilia({ uid, responsavel = {}, criancas = [], progressos = {}, interessado = null, agora = new Date() }) {
+  const plano = estadoPlanoFamilia(criancas, responsavel, agora)
+  const filhos = criancas.map(c => ({
+    nome: texto(c.nome, 80) || 'Criança',
+    serie: serieEfetiva(c, agora),
+    bimestre: bimestreEfetivo(c.bimestreManual, agora),
+    status: c.status === 'inativo' ? 'inativo' : 'ativo',
+    criadoEm: iso(c.criadoEm),
+    desenvolvimento: resumoProgresso(progressos[c.id] || {}),
+  }))
+  const desenvolvimento = filhos.reduce((acc, f) => {
+    acc.missoes += f.desenvolvimento.missoes
+    acc.diasUso = Math.max(acc.diasUso, f.desenvolvimento.diasUso)
+    acc.diasSeguidos = Math.max(acc.diasSeguidos, f.desenvolvimento.diasSeguidos)
+    if (f.desenvolvimento.media != null) {
+      acc.somaMedia += f.desenvolvimento.media * Math.max(1, f.desenvolvimento.sessoesAvaliadas)
+      acc.pesoMedia += Math.max(1, f.desenvolvimento.sessoesAvaliadas)
+    }
+    if (!acc.ultimaAtividade || String(f.desenvolvimento.ultimaAtividade) > acc.ultimaAtividade) {
+      acc.ultimaAtividade = f.desenvolvimento.ultimaAtividade
+    }
+    return acc
+  }, { missoes: 0, diasUso: 0, diasSeguidos: 0, somaMedia: 0, pesoMedia: 0, ultimaAtividade: null })
+  const status = responsavel.status === 'excluido' ? 'excluido'
+    : responsavel.status === 'inativo' ? 'inativo' : 'ativo'
+  return {
+    id: uid,
+    tipo: 'familia',
+    responsavel: status === 'excluido' ? 'Conta excluída' : texto(responsavel.nomeResponsavel, 120) || 'Responsável',
+    email: status === 'excluido' ? '' : emailNorm(responsavel.email),
+    status,
+    categoria: categoriaFamilia({ responsavel, plano }),
+    criadoEm: iso(responsavel.criadoEm) || filhos.map(f => f.criadoEm).filter(Boolean).sort()[0] || null,
+    desativadoEm: iso(responsavel.desativadoEm),
+    pushAtivado: Array.isArray(responsavel.pushTokens) && responsavel.pushTokens.some(t => typeof t === 'string' && t.length >= 20),
+    aparelhosPush: Array.isArray(responsavel.pushTokens)
+      ? Math.min(5, new Set(responsavel.pushTokens.filter(t => typeof t === 'string' && t.length >= 20)).size) : 0,
+    consentimentoMensagens: responsavel.consentimentoMensagens !== false && responsavel.emailMarketing !== false,
+    filhos,
+    desenvolvimento: {
+      missoes: desenvolvimento.missoes,
+      media: desenvolvimento.pesoMedia ? Math.round(desenvolvimento.somaMedia / desenvolvimento.pesoMedia) : null,
+      diasUso: desenvolvimento.diasUso,
+      diasSeguidos: desenvolvimento.diasSeguidos,
+      ultimaAtividade: desenvolvimento.ultimaAtividade,
+    },
+    plano,
+    interesseDemo: interessado ? resumirInteresse(interessado) : null,
+  }
+}
+
+function resumirInteresse(dados = {}) {
+  return {
+    email: emailNorm(dados.email),
+    serie: texto(dados.serie, 20),
+    bimestre: texto(dados.bimestre, 20),
+    disciplina: texto(dados.disciplina, 40),
+    origem: texto(dados.origem, 40) || 'demo',
+    status: texto(dados.status, 40),
+    consentimentoNovidades: dados.consentimentoNovidades === true,
+    criadoEm: iso(dados.criadoEm),
+    demoGeradaEm: iso(dados.demoGeradaEm),
+  }
+}
+
+function resumirInteressado(id, dados = {}) {
+  const interesse = resumirInteresse(dados)
+  return {
+    id: `demo:${id}`,
+    tipo: 'interessado',
+    responsavel: 'Interessado da demonstração',
+    email: interesse.email,
+    status: 'interessado',
+    categoria: 'interessados',
+    criadoEm: interesse.criadoEm,
+    pushAtivado: false,
+    aparelhosPush: 0,
+    consentimentoMensagens: interesse.consentimentoNovidades,
+    filhos: [],
+    desenvolvimento: { missoes: 0, media: null, diasUso: 0, diasSeguidos: 0, ultimaAtividade: interesse.demoGeradaEm },
+    plano: { pagante: false, metodo: null, planoValido: false, trial: { inicio: null, fim: null, diaAtual: null, totalDiasUteis: 5, ativo: false, encerrado: false } },
+    interesseDemo: interesse,
+  }
+}
+
+function filtrarFamilias(familias, { filtro = 'todas', busca = '' } = {}) {
+  const f = FILTROS_FAMILIAS.includes(filtro) ? filtro : 'todas'
+  const termo = texto(busca, 120).toLowerCase()
+  return familias.filter(item => {
+    if (f !== 'todas' && item.categoria !== f) return false
+    if (!termo) return true
+    const alvo = [item.responsavel, item.email, item.status, item.plano?.metodo,
+      ...(item.filhos || []).flatMap(x => [x.nome, x.serie, x.bimestre]),
+      item.interesseDemo?.disciplina, item.interesseDemo?.serie]
+      .filter(Boolean).join(' ').toLowerCase()
+    return alvo.includes(termo)
+  })
+}
+
+function contagensFamilias(familias = []) {
+  const lista = Array.isArray(familias) ? familias : []
+  // A lista já vem deduplicada por e-mail: quem fez demo e depois
+  // cadastro é uma família só, com interesseDemo anexado. Por isso o
+  // total de pessoas é o tamanho da lista, sem somar interessados de novo.
+  const interessadosDemo = lista.filter(f => f.tipo === 'interessado' || f.interesseDemo).length
+  const emTeste = lista.filter(f => f.categoria === 'teste').length
+  const pagantes = lista.filter(f => f.categoria === 'pagantes').length
+  const encerrados = lista.filter(f => f.categoria === 'encerrados').length
+  const comTesteIniciado = lista.filter(f => f.tipo === 'familia' && f.plano?.trial?.inicio).length
+  return {
+    interessadosDemo,
+    emTeste,
+    pagantes,
+    encerrados,
+    totalPessoas: lista.length,
+    conversaoTestePagante: {
+      pagantes,
+      denominador: comTesteIniciado,
+      percentual: comTesteIniciado ? Math.round((pagantes / comTesteIniciado) * 1000) / 10 : null,
+    },
+  }
+}
+
+function validarMensagemManual(dados = {}) {
+  const card = CARDS_MENSAGEM_MANUAL.find(c => c.id === dados.cardId) || CARDS_MENSAGEM_MANUAL[0]
+  const titulo = texto(dados.titulo, 90)
+  const corpo = texto(dados.corpo, 500)
+  if (!titulo) return { ok: false, erro: 'Informe o título da mensagem.' }
+  if (corpo.length < 10) return { ok: false, erro: 'Escreva uma mensagem com pelo menos 10 caracteres.' }
+  const destino = ['/pais?secao=visao', '/pais?secao=relatorio', '/pais?secao=assinar', '/pais?secao=config']
+    .includes(dados.destino) ? dados.destino : card.destino
+  return { ok: true, card, titulo, corpo, destino }
+}
+
+function apresentacaoMensagemManual(card, destino) {
+  const visual = montarApresentacaoPush(card.tipoPush, { repeticao: card.id === 'lembrete' })
+  return {
+    ...visual,
+    url: destino,
+    link: `https://eduplay.olloapp.com.br${destino}`,
+    tag: `eduplay-manual-${card.id}`,
+    acaoTitulo: 'Ver no EduPlay',
+  }
+}
+
+function podeReceberMensagemManual(familia) {
+  return familia?.tipo === 'familia' && familia.status === 'ativo' &&
+    familia.pushAtivado === true && familia.consentimentoMensagens !== false
+}
+
+function chaveLimiteMensagem(uid, agora = new Date()) {
+  const dia = agora.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
+  return `${uid}_${dia}`
+}
+
+function validarSolicitacaoFinanceira(dados = {}) {
+  const tipo = ['cancelamento', 'estorno'].includes(dados.tipo) ? dados.tipo : null
+  if (!tipo) return { ok: false, erro: 'Tipo financeiro inválido.' }
+  const solicitante = texto(dados.solicitante, 160)
+  const motivo = texto(dados.motivo, 500)
+  if (!solicitante) return { ok: false, erro: 'Informe quem pediu.' }
+  if (motivo.length < 5) return { ok: false, erro: 'Informe o motivo do pedido.' }
+  const valor = dados.valor == null || dados.valor === '' ? null : Number(dados.valor)
+  if (valor != null && (!Number.isFinite(valor) || valor <= 0 || valor > 10000)) {
+    return { ok: false, erro: 'Valor inválido.' }
+  }
+  return {
+    ok: true,
+    tipo,
+    solicitante,
+    motivo,
+    valor: valor == null ? null : Math.round(valor * 100) / 100,
+    metodo: ['pix', 'cartao', 'automatico'].includes(dados.metodo) ? dados.metodo : 'automatico',
+    modeloMensagem: MODELOS_FINANCEIROS[dados.modeloMensagem] ? dados.modeloMensagem : tipo,
+  }
+}
+
+function registroAuditoria({ acao, adminEmail, familiaId, detalhes = {} }) {
+  const limpos = {}
+  for (const [k, v] of Object.entries(detalhes)) {
+    if (/token|senha|password|codigo|secret|pin/i.test(k)) continue
+    limpos[k] = typeof v === 'string' ? v.slice(0, 500) : v
+  }
+  return {
+    acao: texto(acao, 80),
+    adminEmail: emailNorm(adminEmail),
+    familiaId: texto(familiaId, 160),
+    detalhes: limpos,
+  }
+}
+
+module.exports = {
+  FILTROS_FAMILIAS,
+  CARDS_MENSAGEM_MANUAL,
+  MODELOS_FINANCEIROS,
+  resumirFamilia,
+  resumirInteressado,
+  resumirInteresse,
+  filtrarFamilias,
+  contagensFamilias,
+  validarMensagemManual,
+  apresentacaoMensagemManual,
+  podeReceberMensagemManual,
+  chaveLimiteMensagem,
+  validarSolicitacaoFinanceira,
+  registroAuditoria,
+}
