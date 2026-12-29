@@ -175,6 +175,35 @@ function serieEfetiva(crianca, agora = new Date()) {
   return serieManualValida(crianca?.serieManual) || serieAutomatica(crianca, agora)
 }
 
+// Âncora guardada quando o responsável escolheu manualmente: é ela que
+// diz qual série o automático teria hoje. Sem âncora (escolha antiga, só
+// de bimestre), a série automática sai do próprio cadastro.
+function ancoraSerieAutomatica(crianca, agora = new Date()) {
+  const guardada = serieManualValida(crianca?.serieAutomaticaBase)
+  const anoGuardado = Number(crianca?.serieAutomaticaAno)
+  if (serieManualValida(crianca?.serieManual) && guardada &&
+      Number.isInteger(anoGuardado) && anoGuardado >= 2020) {
+    return { serie: guardada, serieAno: anoGuardado }
+  }
+  return { serie: serieAutomatica(crianca, agora), serieAno: anoLetivoAtual(agora) }
+}
+
+// Campos gravados ao voltar ao automático. A gravação é feita no
+// servidor (callable voltarSerieAutomatico): a escrita direta do
+// cliente com os 6 campos de uma vez falhava em produção
+// (permission-denied nas regras) e o pai ficava preso na escolha manual.
+function dadosVoltarAutomatico(crianca, agora = new Date()) {
+  const ancora = ancoraSerieAutomatica(crianca, agora)
+  return {
+    serie: serieAutomatica({ serie: ancora.serie, serieAno: ancora.serieAno }, agora),
+    serieAno: anoLetivoAtual(agora),
+    serieManual: null,
+    serieAutomaticaBase: null,
+    serieAutomaticaAno: null,
+    bimestreManual: null,
+  }
+}
+
 const ehSextaSP = (agora = new Date()) => diaSemanaISO(partesSP(agora).iso) === 5
 const ehSegundaSP = (agora = new Date()) => diaSemanaISO(partesSP(agora).iso) === 1
 const hojeISO_SP = (agora = new Date()) => partesSP(agora).iso
@@ -202,4 +231,5 @@ module.exports = {
   BIMESTRES_VALIDOS, bimestreAutomaticoISO, bimestreEfetivo,
   FERIAS_ESCOLARES, periodoFeriasISO, ehFeriasEscolaresISO, continuarNasFerias, feriasValemISO,
   anoLetivoISO, anoLetivoAtual, SERIES_VALIDAS, serieManualValida, serieAutomatica, serieEfetiva,
+  ancoraSerieAutomatica, dadosVoltarAutomatico,
 }
