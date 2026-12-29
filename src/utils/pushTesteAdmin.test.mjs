@@ -33,6 +33,9 @@ test("push de teste: botão só admin, tipos e feedback visível", () => {
     assert.match(resumo, new RegExp(`id: "${tipo}"`));
   }
   assert.match(resumo, /httpsCallable\(functions, "enviarPushTeste"\)/);
+  assert.match(resumo, /Renovação do Pix \(simulação\)/);
+  assert.match(resumo, /Carência do cartão \(simulação\)/);
+  assert.match(resumo, /não altera pagamento/);
   assert.match(resumo, /feedbackTeste/);
   assert.match(resumo, /aria-live="polite"/);
 });
@@ -44,4 +47,8 @@ test("push de teste não oferece receber depois nem agenda lembrete", () => {
   const logica = ler("functions/pushTeste.js");
   assert.match(logica, /teste: 'true'/);
   assert.doesNotMatch(logica, /pushLembrar|ultimoPushChave|avisosCarenciaCartaoEnviados/);
+  assert.match(logica, /DIAS_SIMULADOS_PUSH_TESTE/);
+  assert.match(logica, /\[TESTE\]/);
+  assert.match(logica, /simulacao-teste/);
+  assert.doesNotMatch(logica, /não vou forjar|decidirAvisoRenovacaoPix|candidatoCarenciaCartao/);
 });
