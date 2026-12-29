@@ -123,6 +123,7 @@ self.addEventListener("notificationclick", (event) => {
     "resumo-sexta": "/pais?secao=relatorio",
     "renovacao-pix": "/pais?secao=assinar&metodo=cartao",
     "carencia-cartao": "/pais?secao=assinar&metodo=cartao",
+    "manual-admin": "/pais?secao=visao&mensagem=ultima",
   };
   const caminho = /^\\/pais(\\?|$)/.test(dadosClique.url || "")
     ? dadosClique.url

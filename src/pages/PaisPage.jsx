@@ -8948,7 +8948,7 @@ export default function PaisPage({ userPai, timer }) {
             {/* Resumo para os pais: diário, semanal e mensal independentes */}
             <ConfigResumo c={c} uid={userPai?.uid} />
             {/* Avisos push neste aparelho: quarta e sexta, às 20h */}
-            <AvisosPush c={c} uid={userPai?.uid} mostrarTesteAdmin={userPai?.email === "thiago.rpba@gmail.com"} />
+            <AvisosPush c={c} uid={userPai?.uid} />
             {/* Toggle missoes automaticas */}
             <div
               style={{

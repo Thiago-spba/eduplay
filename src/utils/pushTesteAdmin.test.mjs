@@ -24,9 +24,11 @@ test("push de teste: callable admin, trava config/push e só tokens do chamador"
   );
 });
 
-test("push de teste: botão só admin, tipos e feedback visível", () => {
+test("push de teste: botão só no Painel Admin, nunca na Config do responsável", () => {
   const painel = ler("src/pages/PaisPage.jsx");
-  assert.match(painel, /mostrarTesteAdmin=\{userPai\?\.email === "thiago\.rpba@gmail\.com"\}/);
+  assert.doesNotMatch(painel, /mostrarTesteAdmin|Enviar push de teste/);
+  const admin = ler("src/pages/AdminPage.jsx");
+  assert.match(admin, /<TestePushAdmin c=\{c\} \/>/);
   const resumo = ler("src/components/ResumoPais.jsx");
   assert.match(resumo, /Enviar push de teste para mim/);
   for (const tipo of ["teste", "quarta", "sexta", "renovacao_pix", "carencia_cartao", "repeticao"]) {
