@@ -15,9 +15,10 @@ import { app } from "./firebaseApp";
 // A chave PÚBLICA de Web Push não é segredo (vai no site de qualquer
 // jeito). Ela pode vir da variável de publicação OU ficar embutida
 // aqui — assim não depende de editar o workflow de publicação.
-// Preencher com a chave pública gerada no console do Firebase
+// Chave pública gerada por Thiago no console do Firebase em 28/12/2026
 // (Configurações do projeto → Cloud Messaging → Configuração da Web).
-const CHAVE_PUBLICA_EMBUTIDA = "";
+// A chave privada nunca entra no código nem no chat.
+const CHAVE_PUBLICA_EMBUTIDA = "BMMI2wcWM-b7rawwZgAjI47anUZ0i14gqkDYxY7rpxcH6GrcoulvJ7XANrJQj8hZaUm3GDHFiEs2yxe_ry9LE4w";
 const CHAVE_VAPID = import.meta.env.VITE_FIREBASE_VAPID_KEY || CHAVE_PUBLICA_EMBUTIDA;
 
 export function pushConfigurado() {
