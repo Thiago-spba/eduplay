@@ -3466,6 +3466,13 @@ export default function PaisPage({ userPai, timer }) {
   // adquirir um plano. Config também some: sem plano, nada do serviço.
   const contaPendente = trialCarregado && (diasTrial ?? 0) === 0 &&
     !filhos.some((f) => { const p = planoAtivoCliente(f); return p.ativo || p.cartaoAgendado; });
+  // Cancelar/reembolsar só existe para quem tem plano pago ativo ou
+  // cartão agendado. Conta pendente e trial sem plano não veem a
+  // opção: não há plano para cancelar nem pagamento para devolver.
+  const familiaTemPlanoParaCancelar = filhos.some((f) => {
+    const p = planoAtivoCliente(f);
+    return p.ativo || p.cartaoAgendado;
+  });
   useEffect(() => {
     if (contaPendente && ["missoes", "relatorio", "orientacao", "config"].includes(secao)) {
       setSecao("assinar");
@@ -8557,7 +8564,7 @@ export default function PaisPage({ userPai, timer }) {
           </div>
         )}
 
-        {secao === "assinar" && <PedidoFinanceiroResponsavel c={c} />}
+        {secao === "assinar" && <PedidoFinanceiroResponsavel c={c} podePedir={familiaTemPlanoParaCancelar} />}
 
         {secao === "config" && !contaPendente && (
           <div

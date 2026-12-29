@@ -471,13 +471,100 @@ function validarSolicitacaoFinanceira(dados = {}) {
   }
 }
 
+// Questionário obrigatório antes de cancelar/reembolsar: alternativas
+// fechadas (whitelist) + motivo digitado com as próprias palavras.
+// Os ids são estáveis; os rótulos entram no motivo legível gravado,
+// para o admin entender mesmo se os textos mudarem no futuro.
+const OPCOES_QUESTIONARIO_CANCELAMENTO = {
+  motivoPrincipal: {
+    preco: 'Preço / não cabe no orçamento agora',
+    nao_usou: 'Meu filho quase não usou',
+    nao_evoluiu: 'Não percebi evolução nos estudos',
+    dificuldade_uso: 'Dificuldade para usar o EduPlay',
+    conteudo: 'O conteúdo não ajudou como eu esperava',
+    problema_tecnico: 'Problema técnico (acesso, erro, cobrança)',
+    rotina: 'Mudou a rotina da família/escola',
+    outro: 'Outro motivo',
+  },
+  oQueNaoFuncionou: {
+    missoes: 'As missões/atividades',
+    explicacoes: 'As explicações e correções',
+    relatorios: 'Os relatórios/acompanhamento',
+    acesso_tecnico: 'Acesso ou funcionamento no aparelho',
+    preco_valor: 'O preço pelo que entrega',
+    rotina: 'Encaixar na rotina',
+    nada_especifico: 'Nada específico',
+    outro: 'Outra coisa',
+  },
+  tentouEquipe: {
+    sim_nao_resolveu: 'Sim, falei e não resolveu',
+    sim_sem_resposta: 'Sim, falei e fiquei sem resposta',
+    nao: 'Não tentei falar com a equipe',
+    nao_sabia: 'Não sabia como falar com a equipe',
+  },
+  oQueFariaContinuar: {
+    preco_menor: 'Um preço menor',
+    pausa: 'Poder pausar por um tempo',
+    ajuda_uso: 'Ajuda para usar melhor',
+    melhorar_conteudo: 'Melhorar o conteúdo/atividades',
+    resolver_problema: 'Resolver o problema que tive',
+    nada: 'Nada faria continuar agora',
+    outro: 'Outra coisa',
+  },
+}
+
 function validarPedidoFinanceiroResponsavel(dados = {}) {
   const tipoBruto = dados.tipo === 'reembolso' ? 'estorno' : dados.tipo
   const tipo = ['cancelamento', 'estorno'].includes(tipoBruto) ? tipoBruto : null
   if (!tipo) return { ok: false, erro: 'Escolha cancelar o plano ou pedir reembolso.' }
-  const motivo = texto(dados.motivo, 500)
-  if (motivo.length < 5) return { ok: false, erro: 'Conte em poucas palavras o motivo do pedido.' }
-  return { ok: true, tipo, motivo, garantia30Dias: tipo === 'estorno' && dados.garantia30Dias === true }
+  const q = dados.questionario && typeof dados.questionario === 'object' && !Array.isArray(dados.questionario)
+    ? dados.questionario : null
+  if (!q) {
+    return { ok: false, erro: 'Responda o questionário antes de enviar o pedido. Se a tela estiver antiga, atualize a página e tente de novo.' }
+  }
+  const escolha = (campo, pergunta) => {
+    const valor = typeof q[campo] === 'string' ? q[campo] : ''
+    return OPCOES_QUESTIONARIO_CANCELAMENTO[campo][valor]
+      ? { valor, rotulo: OPCOES_QUESTIONARIO_CANCELAMENTO[campo][valor] }
+      : { erro: `Responda: ${pergunta}` }
+  }
+  const motivoPrincipal = escolha('motivoPrincipal', 'qual é o motivo principal?')
+  if (motivoPrincipal.erro) return { ok: false, erro: motivoPrincipal.erro }
+  // O motivo digitado é o centro do questionário: sem ele, não envia.
+  const motivoDigitado = texto(q.motivoDigitado ?? dados.motivo, 1000)
+  if (motivoDigitado.length < 20) {
+    return { ok: false, erro: 'Conte com suas palavras o motivo do pedido (pelo menos 20 caracteres).' }
+  }
+  const oQueNaoFuncionou = escolha('oQueNaoFuncionou', 'o que não funcionou para vocês?')
+  if (oQueNaoFuncionou.erro) return { ok: false, erro: oQueNaoFuncionou.erro }
+  const tentouEquipe = escolha('tentouEquipe', 'você já tentou falar com a equipe EduPlay?')
+  if (tentouEquipe.erro) return { ok: false, erro: tentouEquipe.erro }
+  const oQueFariaContinuar = escolha('oQueFariaContinuar', 'o que faria você continuar?')
+  if (oQueFariaContinuar.erro) return { ok: false, erro: oQueFariaContinuar.erro }
+  const oQueFariaContinuarTexto = texto(q.oQueFariaContinuarTexto, 500)
+  if (q.confirmacaoEntendimento !== true) {
+    return { ok: false, erro: 'Confirme que você entendeu o que acontece depois do pedido.' }
+  }
+  const questionario = {
+    motivoPrincipal: motivoPrincipal.valor,
+    motivoDigitado,
+    oQueNaoFuncionou: oQueNaoFuncionou.valor,
+    tentouEquipe: tentouEquipe.valor,
+    oQueFariaContinuar: oQueFariaContinuar.valor,
+    oQueFariaContinuarTexto,
+    confirmacaoEntendimento: true,
+  }
+  const motivo = [
+    `Motivo principal: ${motivoPrincipal.rotulo}.`,
+    `Com as palavras do responsável: "${motivoDigitado}"`,
+    `O que não funcionou: ${oQueNaoFuncionou.rotulo}.`,
+    `Tentou falar com a equipe: ${tentouEquipe.rotulo}.`,
+    `O que faria continuar: ${oQueFariaContinuar.rotulo}${oQueFariaContinuarTexto ? ` — "${oQueFariaContinuarTexto}"` : ''}.`,
+  ].join(' ').slice(0, 2000)
+  return {
+    ok: true, tipo, motivo, questionario,
+    garantia30Dias: tipo === 'estorno' && dados.garantia30Dias === true,
+  }
 }
 
 function registroAuditoria({ acao, adminEmail, familiaId, detalhes = {} }) {
@@ -514,5 +601,6 @@ module.exports = {
   MOTIVOS_MENSAGEM_MANUAL,
   validarSolicitacaoFinanceira,
   validarPedidoFinanceiroResponsavel,
+  OPCOES_QUESTIONARIO_CANCELAMENTO,
   registroAuditoria,
 }
