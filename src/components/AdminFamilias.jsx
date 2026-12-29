@@ -26,6 +26,71 @@ const IMAGENS = {
   lembrete: "/push/repeticao.jpg",
 };
 
+// Rótulos das respostas do questionário de cancelamento/reembolso
+// (ids gravados pelo servidor em functions/adminFamilias.js).
+const ROTULOS_QUESTIONARIO = {
+  motivoPrincipal: {
+    preco: "Preço / não cabe no orçamento agora",
+    nao_usou: "Meu filho quase não usou",
+    nao_evoluiu: "Não percebi evolução nos estudos",
+    dificuldade_uso: "Dificuldade para usar o EduPlay",
+    conteudo: "O conteúdo não ajudou como eu esperava",
+    problema_tecnico: "Problema técnico (acesso, erro, cobrança)",
+    rotina: "Mudou a rotina da família/escola",
+    outro: "Outro motivo",
+  },
+  oQueNaoFuncionou: {
+    missoes: "As missões/atividades",
+    explicacoes: "As explicações e correções",
+    relatorios: "Os relatórios/acompanhamento",
+    acesso_tecnico: "Acesso ou funcionamento no aparelho",
+    preco_valor: "O preço pelo que entrega",
+    rotina: "Encaixar na rotina",
+    nada_especifico: "Nada específico",
+    outro: "Outra coisa",
+  },
+  tentouEquipe: {
+    sim_nao_resolveu: "Sim, falei e não resolveu",
+    sim_sem_resposta: "Sim, falei e fiquei sem resposta",
+    nao: "Não tentei falar com a equipe",
+    nao_sabia: "Não sabia como falar com a equipe",
+  },
+  oQueFariaContinuar: {
+    preco_menor: "Um preço menor",
+    pausa: "Poder pausar por um tempo",
+    ajuda_uso: "Ajuda para usar melhor",
+    melhorar_conteudo: "Melhorar o conteúdo/atividades",
+    resolver_problema: "Resolver o problema que tive",
+    nada: "Nada faria continuar agora",
+    outro: "Outra coisa",
+  },
+};
+const rotuloQuestionario = (campo, valor) =>
+  ROTULOS_QUESTIONARIO[campo]?.[valor] || valor || "—";
+
+function RespostasQuestionario({ questionario, c }) {
+  if (!questionario || typeof questionario !== "object") return null;
+  const linha = { margin: "4px 0", color: c.textoSub, fontSize: "0.84rem", lineHeight: 1.55, overflowWrap: "anywhere" };
+  return (
+    <div style={{ margin: "10px 0", padding: 12, border: `1.5px solid ${c.borda}`, borderRadius: 12 }}>
+      <p style={{ margin: "0 0 6px", color: c.texto, fontWeight: 900, fontSize: "0.86rem" }}>
+        Questionário respondido antes do pedido
+      </p>
+      <p style={linha}><strong>Motivo principal:</strong> {rotuloQuestionario("motivoPrincipal", questionario.motivoPrincipal)}</p>
+      <p style={linha}><strong>Com as palavras do responsável:</strong> “{questionario.motivoDigitado || "—"}”</p>
+      <p style={linha}><strong>O que não funcionou:</strong> {rotuloQuestionario("oQueNaoFuncionou", questionario.oQueNaoFuncionou)}</p>
+      <p style={linha}><strong>Tentou falar com a equipe:</strong> {rotuloQuestionario("tentouEquipe", questionario.tentouEquipe)}</p>
+      <p style={linha}>
+        <strong>O que faria continuar:</strong> {rotuloQuestionario("oQueFariaContinuar", questionario.oQueFariaContinuar)}
+        {questionario.oQueFariaContinuarTexto ? <> — “{questionario.oQueFariaContinuarTexto}”</> : null}
+      </p>
+      <p style={linha}>
+        <strong>Confirmou que entendeu as consequências:</strong> {questionario.confirmacaoEntendimento ? "sim" : "não registrado"}
+      </p>
+    </div>
+  );
+}
+
 const dataCurta = (iso) => iso
   ? new Date(iso).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })
   : "—";
@@ -732,10 +797,11 @@ export default function AdminFamilias({ c }) {
               </p>
               <p style={{ margin: "5px 0", color: c.textoSub, fontSize: "0.84rem", lineHeight: 1.55, overflowWrap: "anywhere" }}>
                 {item.responsavelNome || item.solicitante || "Responsável"} · {item.responsavelEmail} · pediu em {dataCurta(item.criadoEm)} · prazo {dataCurta(item.prazoEm)}
-                <br />Motivo: {item.motivo}{item.garantia30Dias ? <><br />Alega garantia de 30 dias — conferir condições.</> : null}{item.motivoRecusa ? <><br />Recusa: {item.motivoRecusa}</> : null}
+                <br />Motivo: {item.questionario ? "ver o questionário abaixo" : item.motivo}{item.garantia30Dias ? <><br />Alega garantia de 30 dias — conferir condições.</> : null}{item.motivoRecusa ? <><br />Recusa: {item.motivoRecusa}</> : null}
                 {item.executadoPor && <><br />Executado por {item.executadoPor} em {dataCurta(item.executadoEm)}</>}
                 {item.erro && <><br />Erro: {item.erro}</>}
               </p>
+              <RespostasQuestionario questionario={item.questionario} c={c} />
               {["pendente", "falhou"].includes(item.status) && (
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                   <Botao c={c} perigo disabled={!!ocupado} onClick={() => executarFinanceiro(item)}>Aprovar e executar</Botao>

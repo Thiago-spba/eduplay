@@ -4,6 +4,7 @@ const {
   resumirFamilia, resumirInteressado, filtrarFamilias, validarMensagemManual,
   podeReceberMensagemManual, validarSolicitacaoFinanceira, validarPedidoFinanceiroResponsavel,
   registroAuditoria, CARDS_MENSAGEM_MANUAL, contagensFamilias,
+  OPCOES_QUESTIONARIO_CANCELAMENTO,
 } = require('./adminFamilias')
 
 const AGORA = new Date('2026-12-28T15:00:00-03:00') // segunda
@@ -71,10 +72,93 @@ test('contagens sem duplicar demo que virou cadastro e conversão com denominado
   assert.deepEqual(c.conversaoTestePagante, { pagantes: 0, denominador: 1, percentual: 0 })
 })
 
+const QUESTIONARIO_VALIDO = {
+  motivoPrincipal: 'nao_evoluiu',
+  motivoDigitado: 'Meu filho fez as missões, mas não percebi melhora nas notas da escola.',
+  oQueNaoFuncionou: 'missoes',
+  tentouEquipe: 'nao',
+  oQueFariaContinuar: 'melhorar_conteudo',
+  oQueFariaContinuarTexto: 'Atividades mais ligadas ao que cai na prova dele.',
+  confirmacaoEntendimento: true,
+}
+
 test('pedido financeiro nasce do responsável, sem admin preencher solicitante/valor', () => {
-  assert.deepEqual(validarPedidoFinanceiroResponsavel({ tipo: 'reembolso', motivo: 'Não notei evolução', garantia30Dias: true }),
-    { ok: true, tipo: 'estorno', motivo: 'Não notei evolução', garantia30Dias: true })
+  const r = validarPedidoFinanceiroResponsavel({
+    tipo: 'reembolso', motivo: QUESTIONARIO_VALIDO.motivoDigitado,
+    garantia30Dias: true, questionario: QUESTIONARIO_VALIDO,
+  })
+  assert.equal(r.ok, true)
+  assert.equal(r.tipo, 'estorno')
+  assert.equal(r.garantia30Dias, true)
+  assert.deepEqual(r.questionario, QUESTIONARIO_VALIDO)
+  assert.match(r.motivo, /Motivo principal: Não percebi evolução/)
+  assert.match(r.motivo, /Com as palavras do responsável: "Meu filho fez as missões/)
+  assert.match(r.motivo, /O que faria continuar: Melhorar o conteúdo/)
   assert.equal(validarPedidoFinanceiroResponsavel({ tipo: 'cancelamento', motivo: '' }).ok, false)
+})
+
+test('questionário é obrigatório: sem ele, sem digitar ou sem confirmar não envia', () => {
+  // Formato antigo (só tipo+motivo) não passa mais.
+  assert.equal(validarPedidoFinanceiroResponsavel(
+    { tipo: 'cancelamento', motivo: 'Não quero mais continuar com o plano' }).ok, false)
+  // Motivo digitado curto demais.
+  assert.equal(validarPedidoFinanceiroResponsavel({
+    tipo: 'cancelamento',
+    questionario: { ...QUESTIONARIO_VALIDO, motivoDigitado: 'caro demais' },
+  }).ok, false)
+  // Alternativa fora da whitelist.
+  assert.equal(validarPedidoFinanceiroResponsavel({
+    tipo: 'cancelamento',
+    questionario: { ...QUESTIONARIO_VALIDO, motivoPrincipal: 'inventado' },
+  }).ok, false)
+  assert.equal(validarPedidoFinanceiroResponsavel({
+    tipo: 'cancelamento',
+    questionario: { ...QUESTIONARIO_VALIDO, tentouEquipe: '' },
+  }).ok, false)
+  // Sem confirmação de entendimento.
+  assert.equal(validarPedidoFinanceiroResponsavel({
+    tipo: 'cancelamento',
+    questionario: { ...QUESTIONARIO_VALIDO, confirmacaoEntendimento: false },
+  }).ok, false)
+  // Garantia só vale no reembolso, mesmo com questionário válido.
+  const cancelamento = validarPedidoFinanceiroResponsavel({
+    tipo: 'cancelamento', garantia30Dias: true, questionario: QUESTIONARIO_VALIDO,
+  })
+  assert.equal(cancelamento.ok, true)
+  assert.equal(cancelamento.garantia30Dias, false)
+  // Texto digitado é limitado, não quebra o registro.
+  const longo = validarPedidoFinanceiroResponsavel({
+    tipo: 'cancelamento',
+    questionario: { ...QUESTIONARIO_VALIDO, motivoDigitado: 'a'.repeat(5000), oQueFariaContinuarTexto: 'b'.repeat(5000) },
+  })
+  assert.equal(longo.ok, true)
+  assert.equal(longo.questionario.motivoDigitado.length, 1000)
+  assert.equal(longo.questionario.oQueFariaContinuarTexto.length, 500)
+})
+
+test('tela do responsável, gate por plano e admin usam os mesmos ids do questionário', () => {
+  const fs = require('node:fs')
+  const path = require('node:path')
+  const ler = (rel) => fs.readFileSync(path.join(__dirname, '..', rel), 'utf8')
+  const tela = ler('src/components/PedidoFinanceiroResponsavel.jsx')
+  const pais = ler('src/pages/PaisPage.jsx')
+  const admin = ler('src/components/AdminFamilias.jsx')
+  const servidor = ler('functions/index.js')
+  for (const opcoes of Object.values(OPCOES_QUESTIONARIO_CANCELAMENTO)) {
+    for (const id of Object.keys(opcoes)) {
+      assert.ok(tela.includes(`"${id}"`), `tela sem a alternativa ${id}`)
+      assert.ok(admin.includes(`${id}:`), `admin sem o rótulo ${id}`)
+    }
+  }
+  // Opção só para plano pago ativo ou cartão agendado; Meus pedidos fica.
+  assert.match(pais, /familiaTemPlanoParaCancelar/)
+  assert.match(pais, /podePedir=\{familiaTemPlanoParaCancelar\}/)
+  assert.match(tela, /if \(!podePedir && !pedidos\.length\) return null/)
+  assert.match(tela, /Meus pedidos/)
+  assert.match(tela, /Etapa \{etapa\} de 3/)
+  // Servidor grava o questionário no pedido para o admin ler.
+  assert.match(servidor, /questionario: validacao\.questionario/)
+  assert.match(admin, /Questionário respondido antes do pedido/)
 })
 
 test('interessado anexado aparece no filtro e busca por criança ignora acento', () => {

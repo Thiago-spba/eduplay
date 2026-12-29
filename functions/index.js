@@ -4900,6 +4900,7 @@ exports.solicitarCancelamentoReembolso = onCall({ enforceAppCheck: EXIGIR_APP_CH
       solicitante,
       tipo: validacao.tipo,
       motivo: validacao.motivo,
+      questionario: validacao.questionario,
       garantia30Dias: validacao.garantia30Dias,
       // Valor real é conferido no Mercado Pago na execução; o
       // responsável não digita valor e o admin não inventa.
