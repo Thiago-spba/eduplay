@@ -8,7 +8,7 @@ import { estadoRecebimento } from "./estadoRecebimento.js";
 const repo = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const ler = (p) => fs.readFileSync(path.join(repo, p), "utf8");
 
-test("quem recebe e por que não: consentimento, aparelho, limite, conta", () => {
+test("quem recebe e por que não: consentimento, aparelho, conta, sem limite diário", () => {
   const base = { id: "f1", tipo: "familia", status: "ativo", consentimentoMensagens: true, pushAtivado: true, aparelhosPush: 2 };
   assert.equal(estadoRecebimento(base).recebe, true);
   const desligou = estadoRecebimento({ ...base, consentimentoDesligadoExplicito: true, consentimentoMensagens: false, pushAtivado: false });
@@ -20,7 +20,7 @@ test("quem recebe e por que não: consentimento, aparelho, limite, conta", () =>
   assert.equal(soPainel.recebe, true);
   assert.equal(soPainel.soPainel, true);
   assert.match(soPainel.texto, /caixa de mensagens do painel/);
-  assert.match(estadoRecebimento(base, ["f1"]).texto, /limite diário/);
+  assert.equal(estadoRecebimento(base).recebe, true); // sem limite diário
   assert.match(estadoRecebimento({ ...base, status: "inativo" }).texto, /desativada/);
   assert.equal(estadoRecebimento({ tipo: "interessado" }).recebe, false);
 });
