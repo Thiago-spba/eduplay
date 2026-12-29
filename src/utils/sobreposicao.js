@@ -17,3 +17,40 @@ export function retangulosSobrepoem(a, b, folga = 2) {
 export function algumSobreposto(retanguloControle, retangulos) {
   return (retangulos || []).some((r) => retangulosSobrepoem(retanguloControle, r));
 }
+
+// Área (px²) em que dois retângulos se sobrepõem; 0 se só encostam.
+export function areaSobreposicao(a, b) {
+  if (!a || !b) return 0;
+  const largura = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+  const altura = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+  return largura > 0 && altura > 0 ? largura * altura : 0;
+}
+
+// Escolhe a posição vertical do Aa: botão/link/campo embaixo é
+// proibido (inclusive na largura expandida A−/A+, quando houver
+// posição assim); entre as posições permitidas, vence a que cobre
+// menos área de texto — em tela densa/fonte máxima ele não some,
+// mas também não fica sobre o título que a pessoa está lendo se
+// houver um trecho mais livre. Empate: posição mais baixa.
+export function escolherPosicaoControle({
+  candidatos = [], interativos = [], textos = [], retangulo,
+} = {}) {
+  if (typeof retangulo !== "function") return null;
+  const avaliar = (largura) => candidatos
+    .map((baixo) => {
+      const ret = retangulo(baixo, largura);
+      return {
+        baixo,
+        cobreInterativo: algumSobreposto(ret, interativos),
+        areaTexto: (textos || []).reduce(
+          (total, texto) => total + areaSobreposicao(ret, texto), 0,
+        ),
+      };
+    })
+    .filter((item) => !item.cobreInterativo)
+    .sort((a, b) => a.areaTexto - b.areaTexto || a.baixo - b.baixo);
+  // Primeiro tenta já reservando a largura expandida; se a tela for
+  // densa demais para isso, garante ao menos o Aa recolhido livre
+  // de interativos e com a menor cobertura de texto possível.
+  return avaliar(92)[0]?.baixo ?? avaliar(47)[0]?.baixo ?? null;
+}

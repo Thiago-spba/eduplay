@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { algumSobreposto } from "../utils/sobreposicao";
+import { escolherPosicaoControle } from "../utils/sobreposicao";
 
 // Tamanho de letra ajustável (A- / A+), guardado no aparelho.
 // A base padrão é 18px: as telas usam rem, então tudo cresce junto.
@@ -16,17 +16,18 @@ import { algumSobreposto } from "../utils/sobreposicao";
 // card fixo nas Configurações — só o flutuante, no estudante e no
 // responsável, em todo momento; ele é montado uma vez na raiz).
 //
-// Visibilidade (reteste em produção: ele voltava translúcido sobre
-// o canto dos botões de ação — "Li, começar!", "Próxima", "Concluir",
-// "Enviar para meu responsável"):
+// Visibilidade (retestes em produção: ele voltava translúcido sobre
+// botões de ação e, em fonte grande, cortado na borda esquerda
+// cobrindo títulos como "SÉRIE", "Como funciona?" e "SUGESTÕES"):
 // - Ao rolar (ou começar o gesto), some POR COMPLETO na hora, sem
 //   transição: invisível, fora da tela à esquerda, sem ocupar o canto.
-// - Só volta quando a rolagem para. Procura um canto livre na
-//   lateral esquerda (de baixo para cima): primeiro sem botão nem
-//   texto embaixo; se a tela for densa demais (painel do
-//   responsável), aceita texto embaixo — botão/link/campo, nunca.
-//   Vale para a criança e para o responsável: sumir de vez no
-//   painel foi o relato de 28/12/2026.
+// - Só volta quando a rolagem para, inteiro dentro da tela (margem
+//   esquerda fixa + área segura, largura máxima da viewport).
+//   Procura posição na lateral esquerda cobrindo a menor área de
+//   texto possível; botão/link/campo embaixo, nunca — inclusive
+//   reservando a largura expandida A−/A+ quando a tela permite.
+//   Em tela densa ele não some de vez (relato de 28/12/2026), mas
+//   também não fica sobre o título se houver trecho mais livre.
 // - A conferência se repete de tempos em tempos, porque o conteúdo
 //   muda sem rolar (troca de etapa da missão, troca de tela).
 //
@@ -41,10 +42,11 @@ export const FONTE_MIN = 16;
 export const FONTE_MAX = 22;
 const CHAVE = "eduplay_fonte_px";
 const TEMPO_ABERTO_MS = 6000;
-// Cantos candidatos na lateral esquerda (distância do rodapé, px).
-// 88 fica acima da barra inferior da criança; os demais sobem pela
-// lateral até achar um trecho livre em tela densa.
-const CANTOS = [88, 150, 212, 274];
+// Posições candidatas na lateral esquerda (distância do rodapé,
+// px). 88 fica acima da barra inferior da criança; os passos curtos
+// sobem pela lateral para achar o trecho com menos texto embaixo,
+// mesmo em fonte máxima. A lista é cortada pela altura da tela.
+const CANTOS = [88, 119, 150, 181, 212, 243, 274, 305, 336, 367, 398, 429, 460, 491, 522, 553, 584];
 
 export function fonteSalva() {
   try {
@@ -81,13 +83,11 @@ export default function ControleFonte() {
     document.documentElement.style.fontSize = `${salvo}px`;
   }, []);
 
-  // Retângulo que o controle recolhido ("Aa") ocuparia num canto.
-  // A conferência é na largura recolhida: expandido é escolha de
-  // quem tocou, dura segundos e some ao rolar — exigir a largura
-  // expandida livre fazia ele nunca aparecer no painel.
-  const retanguloDoControle = useCallback((baixo) => {
-    const esquerda = 10;
-    const largura = 47;
+  // Retângulo que o controle ocuparia numa posição. A margem
+  // esquerda é a mesma do estilo (12px + área segura): inteiro
+  // dentro da tela, nunca cortado na borda.
+  const retanguloDoControle = useCallback((baixo, largura = 47) => {
+    const esquerda = 12;
     const altura = 47;
     return {
       left: esquerda,
@@ -112,11 +112,8 @@ export default function ControleFonte() {
         const r = alvo.getBoundingClientRect();
         if (r.width > 0 && r.height > 0) interativos.push(r);
       });
-    // Trechos de texto perto da lateral esquerda, para a primeira
-    // tentativa de canto sem cobrir texto (FAQ/cards). Se nenhum
-    // canto ficar livre de texto — painel denso —, vale o canto
-    // livre de botão: o "Aa" recolhido é pequeno, semitransparente
-    // e some ao rolar; inacessível ele não pode ficar.
+    // Trechos de texto perto da lateral esquerda (até a largura
+    // expandida): a posição escolhida é a que cobre menos texto.
     const textos = [];
     if (document.body) {
       const topoFaixa = window.innerHeight - CANTOS[CANTOS.length - 1] - 47;
@@ -129,7 +126,7 @@ export default function ControleFonte() {
         if (!pai || (containerRef.current && containerRef.current.contains(pai))) continue;
         range.selectNodeContents(no);
         for (const r of range.getClientRects()) {
-          if (r.width > 0 && r.height > 0 && r.left < 70 && r.bottom > topoFaixa) {
+          if (r.width > 0 && r.height > 0 && r.left < 120 && r.bottom > topoFaixa) {
             textos.push(r);
           }
         }
@@ -138,14 +135,12 @@ export default function ControleFonte() {
     const cantos = CANTOS.filter(
       (baixo) => window.innerHeight - baixo - 47 > 64,
     );
-    const livre = (baixo, comTexto) => {
-      const retangulo = retanguloDoControle(baixo);
-      if (algumSobreposto(retangulo, interativos)) return false;
-      return !comTexto || !algumSobreposto(retangulo, textos);
-    };
-    const canto =
-      cantos.find((baixo) => livre(baixo, true)) ??
-      cantos.find((baixo) => livre(baixo, false));
+    const canto = escolherPosicaoControle({
+      candidatos: cantos,
+      interativos,
+      textos,
+      retangulo: retanguloDoControle,
+    });
     if (canto == null) {
       setVisivel(false);
       return;
@@ -246,7 +241,8 @@ export default function ControleFonte() {
       aria-hidden={!visivel}
       style={{
         position: "fixed",
-        left: "calc(10px + env(safe-area-inset-left))",
+        left: "max(12px, env(safe-area-inset-left))",
+        maxWidth: "calc(100vw - 24px)",
         bottom: `calc(${baixoPx}px + env(safe-area-inset-bottom))`,
         zIndex: 9000,
         display: "flex",
@@ -261,7 +257,7 @@ export default function ControleFonte() {
         overflow: "hidden",
         // Recolhido: discreto. Escondido: some por completo, fora
         // da tela à esquerda, sem ocupar o canto nem ficar translúcido.
-        opacity: visivel ? (aberto ? 1 : 0.45) : 0,
+        opacity: visivel ? (aberto ? 1 : 0.92) : 0,
         visibility: visivel ? "visible" : "hidden",
         transform: visivel ? "none" : "translateX(calc(-100% - 20px))",
         // O contêiner nunca intercepta toque — só o botão dentro dele
