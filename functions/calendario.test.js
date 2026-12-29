@@ -83,13 +83,16 @@ test('descanso nas ferias: bloqueado, volta no primeiro dia de aula as 6h', () =
 
 test('virada automatica de bimestre/ano e escolha manual prevalecendo', () => {
   assert.equal(bimestreAutomaticoISO('2026-12-18'), '4bimestre')
-  assert.equal(bimestreAutomaticoISO('2026-12-31'), '1bimestre') // ferias: ano seguinte
+  assert.equal(bimestreAutomaticoISO('2026-12-28'), '4bimestre')
+  assert.equal(bimestreAutomaticoISO('2026-12-31'), '4bimestre') // dezembro ainda e ano corrente
   assert.equal(bimestreAutomaticoISO('2027-01-01'), '1bimestre')
   assert.equal(bimestreAutomaticoISO('2027-02-11'), '1bimestre')
   assert.equal(bimestreAutomaticoISO('2027-04-30'), '1bimestre')
   assert.equal(bimestreAutomaticoISO('2027-05-01'), '2bimestre')
   // Manual vale em qualquer data/serie; invalido cai no automatico.
   assert.equal(bimestreEfetivo('1bimestre', sp('2026-12-28', 10)), '1bimestre')
+  assert.equal(bimestreEfetivo(null, sp('2026-12-28', 10)), '4bimestre')
+  assert.equal(bimestreEfetivo(null, sp('2027-08-10', 10)), '3bimestre') // cadastro em agosto
   assert.equal(bimestreEfetivo('4bimestre', sp('2027-02-11', 10)), '4bimestre')
   assert.equal(bimestreEfetivo(null, sp('2026-12-18', 10)), '4bimestre')
   assert.equal(bimestreEfetivo('9bimestre', sp('2027-01-15', 10)), '1bimestre')
@@ -97,22 +100,32 @@ test('virada automatica de bimestre/ano e escolha manual prevalecendo', () => {
 
 const { anoLetivoISO, serieEfetiva } = require('./calendario')
 
-test('virada de ano da serie: 6o/2026 vira 7o/2027 sozinho, manual respeitado', () => {
+test('virada de ano da serie: automatico em 01/01, manual prevalece', () => {
   const emDez = sp('2026-12-28', 10)
   assert.equal(anoLetivoISO('2026-12-18'), 2026)
-  assert.equal(anoLetivoISO('2026-12-28'), 2027) // ferias de fim de ano
-  assert.equal(anoLetivoISO('2027-02-11'), 2027)
+  assert.equal(anoLetivoISO('2026-12-28'), 2026) // ferias nao antecipam o ano
+  assert.equal(anoLetivoISO('2026-12-31'), 2026)
+  assert.equal(anoLetivoISO('2027-01-01'), 2027)
+  // 6o em 2026 ate 31/12; 7o/1o bim a partir de 01/01/2027.
+  assert.equal(serieEfetiva({ serie: '6ano', serieAno: 2026 }, emDez), '6ano')
+  assert.equal(serieEfetiva({ serie: '6ano', serieAno: 2026 }, new Date('2027-01-01T02:59:00Z')), '6ano')
+  assert.equal(serieEfetiva({ serie: '6ano', serieAno: 2026 }, sp('2027-01-01', 0)), '7ano')
+  assert.equal(bimestreAutomaticoISO('2027-01-01'), '1bimestre')
+  // Registro antigo promovido ja em dezembro nao oscila.
+  assert.equal(serieEfetiva({ serie: '7ano', serieAno: 2027 }, emDez), '6ano')
+  assert.equal(serieEfetiva({ serie: '7ano', serieAno: 2027 }, sp('2027-01-01', 10)), '7ano')
   // Cadastro antigo sem serieAno: infere do ano de criacao.
-  assert.equal(serieEfetiva({ serie: '6ano', criadoEm: new Date('2026-06-01T12:00:00Z') }, emDez), '7ano')
-  assert.equal(serieEfetiva({ serie: '6ano', serieAno: 2026 }, emDez), '7ano')
-  assert.equal(serieEfetiva({ serie: '6ano', serieAno: 2026 }, sp('2026-12-10', 10)), '6ano')
-  // Escolha manual para o ano vigente nao e sobrescrita (repetiu de ano).
-  assert.equal(serieEfetiva({ serie: '6ano', serieAno: 2027 }, sp('2027-03-01', 10)), '6ano')
-  assert.equal(serieEfetiva({ serie: '7ano', serieAno: 2027 }, emDez), '7ano')
+  assert.equal(serieEfetiva({ serie: '6ano', criadoEm: new Date('2026-06-01T12:00:00Z') }, emDez), '6ano')
+  assert.equal(serieEfetiva({ serie: '6ano', criadoEm: new Date('2026-06-01T12:00:00Z') }, sp('2027-01-01', 10)), '7ano')
+  // Manual 6o em janeiro prevalece; voltar ao automatico (sem manual) vira 7o.
+  const manual = { serie: '6ano', serieAno: 2027, serieManual: '6ano', serieAutomaticaBase: '7ano', serieAutomaticaAno: 2027 }
+  assert.equal(serieEfetiva(manual, sp('2027-01-15', 10)), '6ano')
+  assert.equal(serieEfetiva({ ...manual, serieManual: null, serie: '7ano' }, sp('2027-01-15', 10)), '7ano')
+  // Cadastro no meio do ano: serie informada respeitada, bimestre automatico.
+  assert.equal(serieEfetiva({ serie: '8ano', serieAno: 2027, serieManual: null }, sp('2027-08-10', 10)), '8ano')
+  assert.equal(bimestreEfetivo(null, sp('2027-08-10', 10)), '3bimestre')
   // Teto no 9o ano.
-  assert.equal(serieEfetiva({ serie: '9ano', serieAno: 2026 }, emDez), '9ano')
-  // Bimestre nas ferias de fim de ano ja e o 1o do ano seguinte.
-  assert.equal(bimestreAutomaticoISO('2026-12-28'), '1bimestre')
+  assert.equal(serieEfetiva({ serie: '9ano', serieAno: 2026 }, sp('2027-01-01', 10)), '9ano')
 })
 
 const { continuarNasFerias, feriasValemISO } = require('./calendario')

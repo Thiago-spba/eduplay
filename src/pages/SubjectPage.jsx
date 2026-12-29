@@ -26,6 +26,7 @@ import VideoAula from "../components/VideoAula";
 import { buscaVideos, linkBuscaVideos } from "../utils/videos";
 import { gerarMissaoIA } from "../services/ia";
 import { garantirSessaoCrianca } from "../services/auth";
+import { serieEfetiva } from "../utils/datas";
 
 function useCores(tema) {
   const e = tema === "escuro";
@@ -1284,7 +1285,7 @@ export default function SubjectPage() {
   // Vídeos do tema: busca curta pelo conceito estudado, com disciplina e
   // série; o servidor filtra/ordena os resultados pela série da criança.
   const serieVideos =
-    moduloSelecionado?.serie || criancaModo?.serie || localStorage.getItem("eduplay_serie") || "6ano";
+    moduloSelecionado?.serie || (criancaModo ? serieEfetiva(criancaModo) : null) || localStorage.getItem("eduplay_serie") || "6ano";
   const videosAssunto = buscaVideos({
     topicos: moduloSelecionado?.topicos,
     tema: moduloSelecionado?.tema,

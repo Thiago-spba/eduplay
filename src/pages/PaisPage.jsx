@@ -11,7 +11,7 @@ import { ConfigResumo, CaixaResumos, AvisosPush } from "../components/ResumoPais
 import GabaritoDiagnostico from "../components/GabaritoDiagnostico";
 import { functions } from "../services/firebaseFunctions";
 import { pinValido } from "../utils/pinParental";
-import { ehDiaLetivoISO, ehFeriasEscolaresISO, fmtDataSP, serieEfetiva, anoLetivoAtual } from "../utils/datas";
+import { ehDiaLetivoISO, ehFeriasEscolaresISO, fmtDataSP, serieEfetiva, serieAutomatica, serieManualValida, ancoraSerieAutomatica, anoLetivoAtual } from "../utils/datas";
 import { precoFamilia, precoTexto, rotuloFilhos, rotuloAdicionarFilhos, tabelaPrecosTexto, textoPorDia } from "../utils/precos";
 import { validarArquivoFoto, mensagemErroFoto, fotoParaDataUrl, LIMITE_DATA_URL_PREMIO } from "../utils/fotoUpload";
 import { textoChaveEntrada, textoPlano, textoAssinaturaAgendada } from "../utils/textoAcesso";
@@ -1294,7 +1294,7 @@ function RelatorioTab({ c, e, filho, getMissoesConcluidas, getProgresso, missoes
         </div>
         <div style="text-align:right">
           <div style="font-size:1.1rem;font-weight:800">${escaparHtml(nomeFilho)}</div>
-          <div style="font-size:0.8rem;color:#666">${filho?.serie ? escaparHtml(filho.serie.replace("ano", "º ano")) : ""}</div>
+          <div style="font-size:0.8rem;color:#666">${filho ? escaparHtml(serieEfetiva(filho).replace("ano", "º ano")) : ""}</div>
           <div class="periodo">${periodoTexto}</div>
         </div>
       </div>
@@ -3479,6 +3479,7 @@ export default function PaisPage({ userPai, timer }) {
     // sem escolha, automático pela data. bimestreManual null = automático.
     bimestre: bimestreAtualSP(),
     bimestreManual: null,
+    serieManual: null,
     tempoEstudo: 45,
   });
   const [gerando, setGerando] = useState(null);
@@ -3532,7 +3533,7 @@ export default function PaisPage({ userPai, timer }) {
       const fn = httpsCallable(functions, "gerarMensagemMotivacional");
       const res = await fn({
         nomeFilho: crianca.nome,
-        serie: SERIES.find((s) => s.id === crianca.serie)?.label || "6º ano",
+        serie: SERIES.find((s) => s.id === serieEfetiva(crianca))?.label || "6º ano",
         totalMissoes: prog?.missoesFeitas || 0,
         ultimoPercentual: percentual,
         diasAtivos: totalDiasAtivosProgresso(prog),
@@ -3633,23 +3634,21 @@ export default function PaisPage({ userPai, timer }) {
             );
           } catch (_) {}
         }
-        if (resp.serie) {
-          setConfig((prev) => ({ ...prev, serie: resp.serie }));
-          localStorage.setItem("eduplay_config_serie", resp.serie);
-        }
         if (resp.premioImagemUrl) setPremioImagemUrl(resp.premioImagemUrl);
         setConfig((prev) => ({
           ...prev,
           // A série da criança manda (é a que a geração usa); a escolha
           // no painel grava nela. Bimestre idem: manual ou automático.
-          // Série promove sozinha na virada do ano letivo (6º/2026 ->
-          // 7º/2027); escolha manual do ano vigente não é sobrescrita.
+          // Automático vira em 01/01 (6º/2026 -> 7º/2027); escolha
+          // manual do responsável prevalece até ele voltar ao automático.
           serie: serieEfetiva(crianca),
+          serieManual: serieManualValida(crianca.serieManual),
           bimestre: bimestreEfetivo(crianca.bimestreManual),
           bimestreManual: crianca.bimestreManual || null,
         }));
-        const seriePromovida = serieEfetiva(crianca);
-        if (crianca.id && (seriePromovida !== crianca.serie || !crianca.serieAno)) {
+        const seriePromovida = serieAutomatica(crianca);
+        if (crianca.id && !serieManualValida(crianca.serieManual) &&
+            (seriePromovida !== crianca.serie || crianca.serieAno !== anoLetivoAtual())) {
           try {
             const { db } = await import("../services/firebaseDb");
             const { doc, setDoc } = await import("firebase/firestore");
@@ -3892,6 +3891,9 @@ export default function PaisPage({ userPai, timer }) {
           nome: item.nome,
           avatar: "🧑‍🚀",
           serie: item.serie,
+          serieAno: anoLetivoAtual(),
+          serieManual: null,
+          bimestreManual: null,
           consentimentoECA: true,
           status: "ativo",
         };
@@ -3907,7 +3909,7 @@ export default function PaisPage({ userPai, timer }) {
       setFilhos((prev) => [...prev, ...novos]);
       setFilho(novos[0]);
       setCodigosGerados(novos);
-      setConfig((prev) => ({ ...prev, serie: novos[0].serie }));
+      setConfig((prev) => ({ ...prev, serie: novos[0].serie, serieManual: null, bimestre: bimestreAtualSP(), bimestreManual: null }));
       setEtapa("codigo");
     } catch (err) {
       setErroFilho("Erro ao salvar. Tente novamente.");
@@ -4176,7 +4178,7 @@ export default function PaisPage({ userPai, timer }) {
       missoesBimestrePorDisc[disc].push(m);
     });
   const concluidasHoje = todasMissoesPainel.filter((m) => dataConclusaoSP(m) === hojeSPPainel).length;
-  const serieAtual = filho?.serie || config.serie;
+  const serieAtual = filho ? serieEfetiva(filho) : config.serie;
   const ultimaSessao = sessoesQuiz?.[0] || null;
   const ultimasSessoes = sessoesQuiz?.slice(0, 3) || [];
   const discUltima = ultimaSessao
@@ -4986,7 +4988,7 @@ export default function PaisPage({ userPai, timer }) {
               >
                 {f.nome?.split(" ")[0] || "Filho"}
                 <span style={{ display: "block", fontSize: "0.7rem", fontWeight: 700 }}>
-                  {SERIES.find((x) => x.id === f.serie)?.label || f.serie || ""}
+                  {SERIES.find((x) => x.id === serieEfetiva(f))?.label || ""}
                   {f.status === "inativo" ? " · inativo" : ""}
                 </span>
               </button>
@@ -6100,7 +6102,7 @@ export default function PaisPage({ userPai, timer }) {
                       margin: 0,
                     }}
                   >
-                    {SERIES.find((s) => s.id === filho?.serie)?.label}
+                    {SERIES.find((s) => s.id === (filho ? serieEfetiva(filho) : config.serie))?.label}
                   </p>
                 </div>
               </div>
@@ -7323,33 +7325,38 @@ export default function PaisPage({ userPai, timer }) {
                   <button
                     key={s.id}
                     onClick={async () => {
-                      const anterior = config.serie;
-                      setConfig({ ...config, serie: s.id });
+                      const anterior = { serie: config.serie, serieManual: config.serieManual };
+                      const filhoAnterior = filho;
+                      const ancora = filho ? ancoraSerieAutomatica(filho) : { serie: config.serie, serieAno: anoLetivoAtual() };
+                      const dados = {
+                        serie: s.id,
+                        serieAno: anoLetivoAtual(),
+                        serieManual: s.id,
+                        serieAutomaticaBase: ancora.serie,
+                        serieAutomaticaAno: ancora.serieAno,
+                      };
+                      setConfig({ ...config, serie: s.id, serieManual: s.id });
                       localStorage.setItem("eduplay_config_serie", s.id);
+                      if (filho?.id) {
+                        setFilho((f) => (f ? { ...f, ...dados } : f));
+                        setFilhos((prev) => prev.map((f) => (f.id === filho.id ? { ...f, ...dados } : f)));
+                      }
                       try {
                         const { db } = await import("../services/firebaseDb");
-                        const { doc, setDoc } =
-                          await import("firebase/firestore");
-                        // Grava na criança: é a série que a geração
-                        // (manual e automática) realmente usa.
+                        const { doc, setDoc } = await import("firebase/firestore");
+                        // Escolha manual gravada na criança: prevalece
+                        // sobre o automático até voltar ao automático.
                         if (filho?.id) {
-                          await setDoc(
-                            doc(db, "criancas", filho.id),
-                            { serie: s.id, serieAno: anoLetivoAtual() },
-                            { merge: true },
-                          );
-                          setFilho((f) => (f ? { ...f, serie: s.id, serieAno: anoLetivoAtual() } : f));
-                          setFilhos((prev) => prev.map((f) => (f.id === filho.id ? { ...f, serie: s.id } : f)));
+                          await setDoc(doc(db, "criancas", filho.id), dados, { merge: true });
                         }
-                        await setDoc(
-                          doc(db, "responsaveis", userPai.uid),
-                          { serie: s.id },
-                          { merge: true },
-                        );
                         setMsgConfig("");
                       } catch (_) {
-                        setConfig((prev) => ({ ...prev, serie: anterior }));
-                        localStorage.setItem("eduplay_config_serie", anterior);
+                        setConfig((prev) => ({ ...prev, ...anterior }));
+                        localStorage.setItem("eduplay_config_serie", anterior.serie);
+                        if (filhoAnterior) {
+                          setFilho(filhoAnterior);
+                          setFilhos((prev) => prev.map((f) => (f.id === filhoAnterior.id ? filhoAnterior : f)));
+                        }
                         setMsgConfig("Não consegui salvar a série. Confira a conexão e tente de novo.");
                       }
                     }}
@@ -7428,31 +7435,51 @@ export default function PaisPage({ userPai, timer }) {
                   </button>
                 ))}
               </div>
-              <p style={{ fontSize: "0.72rem", color: c.textoSub, margin: "8px 0 0", lineHeight: 1.5 }}>
-                {config.bimestreManual
-                  ? <>🗓️ Valendo a sua escolha: {BIMESTRES.find((b) => b.id === config.bimestreManual)?.label}.{" "}
+              <p style={{ fontSize: "0.78rem", color: c.textoSub, margin: "10px 0 0", lineHeight: 1.55 }}>
+                {(config.serieManual || config.bimestreManual)
+                  ? <>🗓️ <strong>Escolha do responsável</strong> valendo: {SERIES.find((x) => x.id === config.serie)?.label} · {BIMESTRES.find((b) => b.id === config.bimestre)?.label}. Ela não muda sozinha enquanto estiver ativa.{" "}
                       <button
                         onClick={async () => {
-                          const anterior = { bimestre: config.bimestre, bimestreManual: config.bimestreManual };
-                          setConfig({ ...config, bimestre: bimestreAtualSP(), bimestreManual: null });
+                          const anterior = { ...config };
+                          const filhoAnterior = filho;
+                          const ancora = filho ? ancoraSerieAutomatica(filho) : { serie: config.serie, serieAno: anoLetivoAtual() };
+                          const serieAuto = serieAutomatica({ serie: ancora.serie, serieAno: ancora.serieAno });
+                          const dados = {
+                            serie: serieAuto,
+                            serieAno: anoLetivoAtual(),
+                            serieManual: null,
+                            serieAutomaticaBase: null,
+                            serieAutomaticaAno: null,
+                            bimestreManual: null,
+                          };
+                          setConfig({ ...config, serie: serieAuto, serieManual: null, bimestre: bimestreAtualSP(), bimestreManual: null });
+                          localStorage.setItem("eduplay_config_serie", serieAuto);
+                          if (filho?.id) {
+                            setFilho((f) => (f ? { ...f, ...dados } : f));
+                            setFilhos((prev) => prev.map((f) => (f.id === filho.id ? { ...f, ...dados } : f)));
+                          }
                           try {
                             const { db } = await import("../services/firebaseDb");
                             const { doc, setDoc } = await import("firebase/firestore");
                             if (filho?.id) {
-                              await setDoc(doc(db, "criancas", filho.id), { bimestreManual: null }, { merge: true });
-                              setFilho((f) => (f ? { ...f, bimestreManual: null } : f));
+                              await setDoc(doc(db, "criancas", filho.id), dados, { merge: true });
                             }
                             setMsgConfig("");
                           } catch (_) {
-                            setConfig((prev) => ({ ...prev, ...anterior }));
+                            setConfig(anterior);
+                            localStorage.setItem("eduplay_config_serie", anterior.serie);
+                            if (filhoAnterior) {
+                              setFilho(filhoAnterior);
+                              setFilhos((prev) => prev.map((f) => (f.id === filhoAnterior.id ? filhoAnterior : f)));
+                            }
                             setMsgConfig("Não consegui voltar ao automático. Confira a conexão e tente de novo.");
                           }
                         }}
-                        style={{ background: "none", border: "none", padding: 0, color: c.azul, fontWeight: 800, fontSize: "0.72rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", textDecoration: "underline" }}
+                        style={{ background: "none", border: "none", padding: 0, color: c.azul, fontWeight: 800, fontSize: "0.78rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", textDecoration: "underline" }}
                       >
                         Voltar ao automático
                       </button></>
-                  : "🗓️ Automático pelo calendário escolar — muda sozinho a cada bimestre. Toque num bimestre para escolher (ex.: passou de ano e já é o 1º)."}
+                  : <>🗓️ <strong>Automático</strong> valendo: {SERIES.find((x) => x.id === config.serie)?.label} · {BIMESTRES.find((b) => b.id === config.bimestre)?.label}. A série vira em 1º de janeiro e o bimestre muda pelo calendário. Toque numa série ou num bimestre para o responsável escolher.</>}
               </p>
             </div>
             <div

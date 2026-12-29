@@ -103,7 +103,7 @@ test("AgentePage: erro de rede não vira link inválido e tem tentar de novo", (
 
 test("CodigoPage: entrada manual grava a série da criança", () => {
   const s = ler("pages/CodigoPage.jsx");
-  assert.ok(s.includes('localStorage.setItem("eduplay_serie", crianca.serie || "6ano")'));
+  assert.ok(s.includes('localStorage.setItem("eduplay_serie", serieEfetiva(crianca))'));
 });
 
 test("DemoPage: quiz malformado é recusado antes de montar a tela", () => {

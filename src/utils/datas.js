@@ -92,23 +92,19 @@ export const ehDiaLetivoISO = (iso, opcoes = {}) => {
 };
 
 
-// Ano letivo da data: nas férias de fim de ano (dez-fev) já é o ano
-// seguinte — quem passou de ano já aparece na série nova e no 1º bimestre.
+// Ano da série/bimestre: é o ano do calendário em São Paulo. A virada
+// acontece em 01/01, não no começo das férias de dezembro: em 28/12/2026
+// ainda vale 6º ano/4º bimestre; em 01/01/2027 passa a 7º/1º.
 export function anoLetivoISO(iso) {
-  const p = periodoFeriasISO(iso)
-  if (p && p.inicio.slice(0, 4) !== p.fim.slice(0, 4)) return Number(p.fim.slice(0, 4))
   return Number(String(iso || '').slice(0, 4))
 }
 export const anoLetivoAtual = (agora = new Date()) => anoLetivoISO(fmtDataSP(agora))
 
-// Série que vale hoje: promove sozinha na virada do ano letivo
-// (6º em 2026 -> 7º em 2027). serieAno diz a que ano a série gravada
-// se refere; escolha manual do responsável grava serieAno do ano
-// vigente, então não é sobrescrita naquele ano. Sem serieAno
-// (cadastro antigo), infere do ano de criação.
-export function serieEfetiva(crianca, agora = new Date()) {
-  const base = Number(String(crianca?.serie || '').replace('ano', ''))
-  if (![6, 7, 8, 9].includes(base)) return '6ano'
+export const SERIES_VALIDAS = ['6ano', '7ano', '8ano', '9ano']
+export const serieManualValida = (serie) =>
+  SERIES_VALIDAS.includes(serie) ? serie : null
+
+function anoBaseSerie(crianca, agora) {
   let anoBase = Number(crianca?.serieAno)
   if (!Number.isInteger(anoBase) || anoBase < 2020) {
     const bruto = crianca?.criadoEm
@@ -117,8 +113,37 @@ export function serieEfetiva(crianca, agora = new Date()) {
       : bruto ? new Date(bruto) : null
     anoBase = criado && !isNaN(criado) ? anoLetivoISO(fmtDataSP(criado)) : anoLetivoAtual(agora)
   }
-  const diff = Math.max(0, anoLetivoAtual(agora) - anoBase)
-  return `${Math.min(9, base + diff)}ano`
+  return anoBase
+}
+
+// Série automática, sem olhar a escolha manual. serieAno diz a que ano
+// a série gravada se refere. Registros antigos promovidos já em dezembro
+// (ex.: 7ano/2027 ainda em 2026) são corrigidos para trás até 31/12 e
+// promovem de novo em 01/01, sem oscilar entre telas.
+export function serieAutomatica(crianca, agora = new Date()) {
+  const base = Number(String(crianca?.serie || '').replace('ano', ''))
+  if (![6, 7, 8, 9].includes(base)) return '6ano'
+  const diff = anoLetivoAtual(agora) - anoBaseSerie(crianca, agora)
+  return `${Math.min(9, Math.max(6, base + diff))}ano`
+}
+
+// Série que vale hoje: escolha manual do responsável (serieManual)
+// prevalece enquanto estiver ativa; sem ela, vale o automático.
+export function serieEfetiva(crianca, agora = new Date()) {
+  return serieManualValida(crianca?.serieManual) || serieAutomatica(crianca, agora)
+}
+
+// Âncora para voltar ao automático depois de uma escolha manual: a
+// série automática de hoje, referida ao ano corrente. Se já havia uma
+// escolha manual, preserva a âncora original guardada.
+export function ancoraSerieAutomatica(crianca, agora = new Date()) {
+  const guardada = serieManualValida(crianca?.serieAutomaticaBase)
+  const anoGuardado = Number(crianca?.serieAutomaticaAno)
+  if (serieManualValida(crianca?.serieManual) && guardada &&
+      Number.isInteger(anoGuardado) && anoGuardado >= 2020) {
+    return { serie: guardada, serieAno: anoGuardado }
+  }
+  return { serie: serieAutomatica(crianca, agora), serieAno: anoLetivoAtual(agora) }
 }
 
 function partesSP(agora = new Date()) {

@@ -8,7 +8,7 @@ import {
 } from "../services/db";
 import { useTema } from "../context/ThemeContext";
 import DescansoCrianca from "../components/DescansoCrianca";
-import { estadoDescanso } from "../utils/datas";
+import { estadoDescanso, serieEfetiva } from "../utils/datas";
 import PlanoExpiradoCrianca from "../components/PlanoExpiradoCrianca";
 
 // ── Tela de conta desativada (exibida para a criança quando responsável desativou) ──
@@ -420,7 +420,7 @@ export default function AgentePage() {
         setNomeFilho(nome);
         localStorage.setItem("eduplay_player_name", nome);
         localStorage.setItem("eduplay_codigo_acesso", codigo);
-        localStorage.setItem("eduplay_serie", crianca.serie || "6ano");
+        localStorage.setItem("eduplay_serie", serieEfetiva(crianca));
         const trial = await verificarTrial(codigo);
         if (!trial.ativo) {
           setEtapa("trial_expirado");

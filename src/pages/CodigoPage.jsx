@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTema } from "../context/ThemeContext";
 import { getCrianca } from "../services/db";
+import { serieEfetiva } from "../utils/datas";
 import { garantirSessaoCrianca } from "../services/auth";
 
 function PlantaCodigo() {
@@ -226,7 +227,7 @@ export default function CodigoPage({ onRegister, onVoltar, mostrarDemo = true })
       localStorage.setItem("eduplay_codigo_acesso", cod);
       // Igual ao link da criança (AgentePage): sem gravar a série, o
       // aparelho ficava com série antiga/de outra criança.
-      localStorage.setItem("eduplay_serie", crianca.serie || "6ano");
+      localStorage.setItem("eduplay_serie", serieEfetiva(crianca));
       // onRegister (saveName do App) atualiza o estado playerName; só
       // gravar no localStorage não troca a tela, porque o App já está
       // montado com playerName vazio e continuaria mostrando o código.

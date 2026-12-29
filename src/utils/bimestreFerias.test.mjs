@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert";
 import { readFileSync } from "node:fs";
-import { ehFeriasEscolaresISO, ehDiaLetivoISO, estadoDescanso } from "./datas.js";
+import { ehFeriasEscolaresISO, ehDiaLetivoISO, estadoDescanso, serieEfetiva, ancoraSerieAutomatica, anoLetivoAtual } from "./datas.js";
 
 const ler = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
 
@@ -19,13 +19,15 @@ test("ferias escolares no cliente espelham o servidor", () => {
 
 test("escolha manual de serie/bimestre vale e e gravada na crianca", () => {
   const pais = ler("../pages/PaisPage.jsx");
-  assert.match(pais, /\{ serie: s\.id, serieAno: anoLetivoAtual\(\) \}/);
+  assert.match(pais, /serieManual: s\.id/);
+  assert.match(pais, /Escolha do responsável/);
+  assert.match(pais, /<strong>Automático<\/strong> valendo/);
   assert.match(pais, /serie: serieEfetiva\(crianca\)/);
   assert.match(pais, /\{ bimestreManual: b\.id \}/);
-  assert.match(pais, /\{ bimestreManual: null \}/);
+  assert.match(pais, /bimestreManual: null/);
   assert.match(pais, /bimestre: bimestreEfetivo\(crianca\.bimestreManual\)/);
   assert.match(pais, /const serie = config\.serie;/);
-  assert.match(pais, /Valendo a sua escolha/);
+  assert.match(pais, /Escolha do responsável/);
   assert.match(pais, /Voltar ao automático/);
   const db = ler("../services/db.js");
   assert.match(db, /export function bimestreEfetivo/);
@@ -42,4 +44,15 @@ test("ferias: sem geracao automatica, sem push, atraso nao conta ferias", () => 
   const pais = ler("../pages/PaisPage.jsx");
   assert.match(pais, /ehDiaLetivoISO\(cursor, \{ continuarNasFerias \}\)/);
   assert.match(pais, /Férias escolares/);
+});
+
+test("cliente: virada em 01/01, manual prevalece e ancora volta ao automatico", () => {
+  const sp = (iso, hora) => new Date(`${iso}T${String(hora + 3).padStart(2, "0")}:00:00Z`);
+  assert.equal(anoLetivoAtual(sp("2026-12-28", 10)), 2026);
+  assert.equal(serieEfetiva({ serie: "6ano", serieAno: 2026 }, new Date("2027-01-01T02:59:00Z")), "6ano");
+  assert.equal(serieEfetiva({ serie: "6ano", serieAno: 2026 }, sp("2027-01-01", 0)), "7ano");
+  assert.equal(serieEfetiva({ serie: "7ano", serieAno: 2027 }, sp("2026-12-28", 10)), "6ano");
+  const manual = { serie: "6ano", serieAno: 2027, serieManual: "6ano", serieAutomaticaBase: "7ano", serieAutomaticaAno: 2027 };
+  assert.equal(serieEfetiva(manual, sp("2027-01-15", 10)), "6ano");
+  assert.deepEqual(ancoraSerieAutomatica(manual, sp("2027-01-15", 10)), { serie: "7ano", serieAno: 2027 });
 });
