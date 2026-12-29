@@ -36,10 +36,10 @@ function Botao({ children, onClick, disabled, primario, perigo, c, style }) {
     <button disabled={disabled} onClick={onClick} style={{
       minHeight: 48, padding: "11px 14px", borderRadius: 12,
       border: primario || perigo ? "none" : `2px solid ${c.borda}`,
-      background: perigo ? "#DC2626" : primario ? c.accent : "transparent",
-      color: primario || perigo ? "#fff" : c.texto,
+      background: disabled ? "#9CA3AF" : perigo ? "#DC2626" : primario ? c.accent : "transparent",
+      color: disabled ? "#374151" : primario || perigo ? "#fff" : c.texto,
       fontWeight: 900, fontSize: "0.88rem", cursor: disabled ? "not-allowed" : "pointer",
-      opacity: disabled ? 0.55 : 1, fontFamily: "'Nunito', sans-serif",
+      opacity: disabled ? 0.75 : 1, fontFamily: "'Nunito', sans-serif",
       ...style,
     }}>{children}</button>
   );
@@ -96,6 +96,11 @@ export default function AdminFamilias({ c }) {
     }
   };
   useEffect(() => { carregar(); }, []);
+  // Padrão: a família do próprio admin (teste em si mesmo), nunca a
+  // primeira da lista — selecionar quem não recebe induzia ao erro.
+  useEffect(() => {
+    if (dados?.adminFamiliaId && !familiaId) setFamiliaId(dados.adminFamiliaId);
+  }, [dados]);
 
   const todasFamilias = useMemo(
     () => (dados?.familias || []).filter((f) => f.tipo === "familia"),
@@ -135,6 +140,9 @@ export default function AdminFamilias({ c }) {
   if (corpo.trim().length < 10) faltasParaEnviar.push("escreva a mensagem com pelo menos 10 letras no passo 3");
   if (!aprovado) faltasParaEnviar.push("marque “Li a prévia e aprovo enviar” no passo 4");
   const podeEnviar = faltasParaEnviar.length === 0 && ocupado !== "mensagem";
+  const familiaPropria = todasFamilias.find((f) => f.id === dados?.adminFamiliaId) || null;
+  const bloqueadoUma = modoEnvio === "uma" && familiaEscolhida && !avaliadas[0]?.recebe;
+  const semDestinatario = escolhidasMensagem.length > 0 && destinatarios.length === 0;
 
   const alterarStatus = async (familia, acao) => {
     let motivo = "";
@@ -320,6 +328,23 @@ export default function AdminFamilias({ c }) {
                 }}>{nome}</button>
             ))}
           </div>
+          {familiaPropria && (
+            <Botao c={c} primario onClick={() => { setModoEnvio("uma"); setFamiliaId(familiaPropria.id); setAprovado(false); }}
+              style={{ width: "100%", marginTop: 12, minHeight: 56, fontSize: "1rem" }}>
+              🧪 Testar em mim ({familiaPropria.responsavel})
+            </Botao>
+          )}
+          {bloqueadoUma && (
+            <p role="alert" style={{
+              margin: "12px 0 0", padding: "14px 16px", borderRadius: 12,
+              border: "2px solid #DC2626", background: "rgba(220,38,38,.08)",
+              color: "var(--danger-text)", fontWeight: 900, lineHeight: 1.55,
+            }}>
+              ⛔ {familiaEscolhida.responsavel} não pode receber mensagem agora.
+              <br />{avaliadas[0]?.texto}
+              <br />Os passos seguintes ficam bloqueados. Escolha outra família ou toque em “Testar em mim”.
+            </p>
+          )}
           {modoEnvio === "uma" && (
             <label style={{ ...rotulo, marginTop: 12 }}>
               Escolha a família
@@ -330,9 +355,9 @@ export default function AdminFamilias({ c }) {
                 {todasFamilias.map((f) => {
                   const estado = estadoRecebimento(f, limitesHoje);
                   return (
-                    <option key={f.id} value={f.id}>
+                    <option key={f.id} value={f.id} disabled={!estado.recebe && f.id !== familiaId}>
                       {f.responsavel}{(f.filhos || []).length ? ` · ${(f.filhos || []).map((x) => x.nome).join(", ")}` : ""}
-                      {estado.recebe ? " · recebe ✅" : " · não recebe ⚠️"}
+                      {estado.recebe ? " · recebe ✅" : ` · não recebe ⚠️ (${estado.texto.replace(/^Não recebe[^:]*: /, "").replace(/\.$/, "")})`}
                     </option>
                   );
                 })}
@@ -377,6 +402,8 @@ export default function AdminFamilias({ c }) {
           </div>
         </Passo>
 
+        <fieldset disabled={semDestinatario} aria-disabled={semDestinatario}
+          style={{ border: "none", margin: 0, padding: 0, minWidth: 0, opacity: semDestinatario ? 0.45 : 1 }}>
         <Passo numero={2} titulo="Qual card vai junto?" c={c}>
           <div className="admin-cards">
             {(dados.cards || []).map((card) => (
@@ -524,7 +551,9 @@ export default function AdminFamilias({ c }) {
             style={{ width: "100%", minHeight: 56, marginTop: 12, fontSize: "1rem" }}>
             {ocupado === "mensagem"
               ? "Enviando..."
-              : modoEnvio === "uma" && familiaEscolhida
+              : bloqueadoUma
+                ? `⛔ Não dá para enviar para ${familiaEscolhida.responsavel}`
+                : modoEnvio === "uma" && familiaEscolhida
                 ? `✉️ Enviar para ${familiaEscolhida.responsavel}`
                 : `✉️ Enviar para ${destinatarios.length} família(s)`}
           </Botao>
@@ -564,6 +593,7 @@ export default function AdminFamilias({ c }) {
             </div>
           )}
         </Passo>
+        </fieldset>
       </section>
 
       {/* ── 2. Famílias ────────────────────────────────────── */}
@@ -667,8 +697,8 @@ export default function AdminFamilias({ c }) {
                 )}
                 {f.tipo === "familia" && f.status !== "excluido" && (
                   <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 14 }}>
-                    <Botao c={c} primario onClick={() => mensagemParaFamilia(f)}>
-                      ✉️ Enviar mensagem para esta família
+                    <Botao c={c} primario={estado.recebe} onClick={() => mensagemParaFamilia(f)}>
+                      {estado.recebe ? "✉️ Enviar mensagem para esta família" : "⚠️ Esta família não recebe — ver motivo"}
                     </Botao>
                     {f.status !== "ativo" && <Botao c={c} disabled={!!ocupado} onClick={() => alterarStatus(f, "ativar")}>Ativar</Botao>}
                     {f.status === "ativo" && <Botao c={c} disabled={!!ocupado} onClick={() => alterarStatus(f, "desativar")}>Desativar</Botao>}

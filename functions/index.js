@@ -4647,6 +4647,8 @@ exports.listarFamiliasAdmin = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region
       // Quem já usou o limite de 1 manual hoje?
       pushServidorAtivado: cfgPushSnap?.exists === true && cfgPushSnap.data().ativado === true,
       limitesMensagemHoje: limitesSnap.docs.map(d => d.data().familiaId).filter(Boolean),
+      // Família do próprio admin: padrão óbvio para testar em si mesmo.
+      adminFamiliaId: request.auth?.uid || null,
     }
   }
 )
