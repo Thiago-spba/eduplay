@@ -10,6 +10,7 @@ import AvatarCrianca, { AVATARES_SVG } from "../components/AvatarCrianca";
 import { ConfigResumo, CaixaResumos, AvisosPush } from "../components/ResumoPais";
 import GabaritoDiagnostico from "../components/GabaritoDiagnostico";
 import PedidoFinanceiroResponsavel from "../components/PedidoFinanceiroResponsavel";
+import CardStatusConta from "../components/CardStatusConta";
 import { functions } from "../services/firebaseFunctions";
 import { pinValido } from "../utils/pinParental";
 import { ehDiaLetivoISO, ehFeriasEscolaresISO, fmtDataSP, serieEfetiva, serieAutomatica, serieManualValida, ancoraSerieAutomatica, anoLetivoAtual } from "../utils/datas";
@@ -5060,6 +5061,16 @@ export default function PaisPage({ userPai, timer }) {
             Filho adicionado ou reativado entra no plano atual sem cobrança proporcional agora. No cartão, o valor ajusta na próxima cobrança; no Pix, na renovação. Filho inativo não entra no preço.
           </p>
         </div>
+
+        {/* Status da conta: teste grátis ativo / conta ativa / conta pendente */}
+        <CardStatusConta
+          c={c}
+          escuro={e}
+          planoAtivo={filhos.some((f) => planoAtivoCliente(f).ativo)}
+          diasTrial={diasTrial}
+          precoTexto={`R$ ${precoFamilia(qtdFilhosAtivos)}/mês para ${rotuloFilhos(qtdFilhosAtivos)}`}
+          aoAssinar={() => setSecao("assinar")}
+        />
 
         {/* Banner trial dia 4 — 1 dia restante */}
         {diasTrial === 1 && (
