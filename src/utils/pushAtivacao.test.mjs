@@ -114,3 +114,23 @@ test("ligar grava consentimento+token juntos; desligar limpa sem apagar conta", 
   assert.match(painel, /não consegue liberar isso por você|não consegue mudar essa permissão/);
   assert.match(painel, /estado === "erro-carga"/);
 });
+
+test("primeira ativação espera SW ativo e recupera registro travado (TypeError 29/12)", () => {
+  const servico = ler("src/services/push.js");
+  assert.match(servico, /esperarAtivo/);
+  assert.match(servico, /updateViaCache: "none"/);
+  assert.match(servico, /getRegistration\(ESCOPO_PUSH\)/);
+  assert.match(servico, /unregister\(\)/);
+  // Detalhe do erro na tela, não só "TypeError".
+  assert.match(mensagemErroPush(new TypeError("Failed to register a ServiceWorker for scope x")),
+    /detalhe: Failed to register a ServiceWorker/);
+});
+
+test("card flutuante profissional centralizado, sem bloquear uso", () => {
+  const painel = ler("src/components/ResumoPais.jsx");
+  const css = ler("src/index.css");
+  assert.match(painel, /eduplay-card-notificacoes/);
+  assert.match(painel, /Fique por dentro do EduPlay/);
+  assert.match(css, /\.eduplay-card-notificacoes \{[^}]*left: 50%/s);
+  assert.match(css, /prefers-reduced-motion/);
+});

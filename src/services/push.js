@@ -58,13 +58,68 @@ async function messaging() {
 // do registro padrão do SDK nem disputar com o SW do PWA (escopo /).
 // update() garante que um SW vazio/antigo guardado no aparelho seja
 // substituído pelo arquivo atual antes de pedir o token.
-async function registroPush() {
+const ESCOPO_PUSH = "/firebase-cloud-messaging-push-scope";
+
+// Espera o service worker ficar ATIVO. Na primeira ativação num
+// aparelho (caso Gabriel/Luzinete, 29/12/2026), register() devolve o
+// registro ainda "installing"; pedir o token nessa hora faz o Chrome
+// recusar a inscrição com TypeError ("no active Service Worker").
+// No aparelho do dono já estava ativo de antes, por isso lá passava.
+function esperarAtivo(registro, timeoutMs = 15000) {
+  if (registro.active) return Promise.resolve(registro);
+  return new Promise((resolve, reject) => {
+    const inicio = Date.now();
+    const conferir = () => {
+      if (registro.active) { resolve(registro); return; }
+      const trabalhador = registro.installing || registro.waiting;
+      if (!trabalhador) {
+        // Registro sem trabalhador nenhum: travado/redundante.
+        reject(new TypeError("Failed to register a ServiceWorker: registro sem trabalhador ativo"));
+        return;
+      }
+      if (trabalhador.state === "redundant") {
+        reject(new TypeError("Failed to register a ServiceWorker: trabalhador redundante"));
+        return;
+      }
+      if (Date.now() - inicio > timeoutMs) {
+        reject(new TypeError("Failed to register a ServiceWorker: tempo esgotado esperando ativar"));
+        return;
+      }
+      trabalhador.addEventListener("statechange", conferir, { once: true });
+      setTimeout(conferir, 500);
+    };
+    conferir();
+  });
+}
+
+async function registrarPushUmaVez() {
   const registro = await navigator.serviceWorker.register(
     "/firebase-messaging-sw.js",
-    { scope: "/firebase-cloud-messaging-push-scope" },
+    // updateViaCache none: nunca reaproveita cópia HTTP velha do SW
+    // (aparelho com arquivo antigo guardado falhava para sempre).
+    { scope: ESCOPO_PUSH, updateViaCache: "none" },
   );
-  await registro.update().catch(() => {});
-  return registro;
+  const ativo = await esperarAtivo(registro);
+  ativo.update().catch(() => {});
+  return ativo;
+}
+
+async function registroPush() {
+  try {
+    return await registrarPushUmaVez();
+  } catch (primeiroErro) {
+    // Registro travado/redundante no aparelho: remove só o registro
+    // do escopo de push (não mexe no PWA) e registra do zero, uma vez.
+    try {
+      const existente = await navigator.serviceWorker.getRegistration(ESCOPO_PUSH);
+      if (existente) await existente.unregister();
+    } catch (_) { /* segue para a nova tentativa */ }
+    try {
+      return await registrarPushUmaVez();
+    } catch (_) {
+      throw primeiroErro;
+    }
+  }
 }
 
 async function tokenAtual(m) {

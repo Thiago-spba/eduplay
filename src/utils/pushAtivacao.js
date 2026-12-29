@@ -68,7 +68,12 @@ export function mensagemErroPush(erro) {
   const codigo = codigoErroPush(erro);
   const texto = String(erro?.message || erro || "");
   const tudo = `${codigo} ${texto}`.toLowerCase();
-  const sufixo = ` (código do erro: ${codigo})`;
+  // Detalhe curto do erro original: só o código (ex.: TypeError) não
+  // diz a causa; o detalhe fecha o diagnóstico no próximo print.
+  const detalhe = texto.replace(/\s+/g, " ").trim().slice(0, 140);
+  const sufixo = detalhe && detalhe !== codigo
+    ? ` (código do erro: ${codigo}; detalhe: ${detalhe})`
+    : ` (código do erro: ${codigo})`;
   // "permission denied" com espaço é o AbortError do Chrome quando a
   // notificação está liberada no site, mas bloqueada no Chrome/Android.
   // É diferente do permission-denied do Firestore (guardar na conta).

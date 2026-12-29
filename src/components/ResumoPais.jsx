@@ -253,33 +253,24 @@ export function CardFlutuanteNotificacoes({ c, uid }) {
     } finally { setOcupado(false); }
   };
   return (
-    <div role="complementary" aria-label="Ativar notificações do EduPlay" style={{
-      position: "fixed", left: 12, right: 12, bottom: 12, zIndex: 60,
-      maxWidth: 520, margin: "0 auto", boxSizing: "border-box",
-      background: c.card, border: `2px solid ${c.accent}`, borderRadius: 18,
-      padding: "16px", boxShadow: "0 12px 32px rgba(0,0,0,.28)",
-      fontFamily: "'Nunito', sans-serif",
-    }}>
-      <p style={{ margin: 0, color: c.texto, fontWeight: 900, fontSize: "1rem", lineHeight: 1.45 }}>
-        🔔 Fique por dentro do EduPlay 🌱
-      </p>
-      <p style={{ margin: "6px 0 0", color: c.textoSub, fontSize: "0.88rem", lineHeight: 1.55 }}>
+    <div role="complementary" aria-label="Ativar notificações do EduPlay" className="eduplay-card-notificacoes">
+      <span className="selo">🌱 EduPlay · Avisos</span>
+      <div className="icone" aria-hidden="true">🔔</div>
+      <h2>Fique por dentro do EduPlay</h2>
+      <p>
         Ative as notificações para receber os avisos da semana, o resumo
         de sexta e as mensagens da equipe neste aparelho. Sem propaganda.
         Você pode desligar quando quiser em Config.
       </p>
-      {erro && <p role="alert" style={{ margin: "10px 0 0", color: "#EF4444", fontWeight: 700, fontSize: "0.84rem", lineHeight: 1.5 }}>{erro}</p>}
-      <div style={{ display: "flex", gap: 8, marginTop: 14, flexWrap: "wrap" }}>
-        <button onClick={ativar} disabled={ocupado} style={{
-          flex: "1 1 160px", minHeight: 52, borderRadius: 12, border: "none",
-          background: c.accent, color: "#fff", fontWeight: 900, fontSize: "0.95rem",
-          cursor: ocupado ? "wait" : "pointer", fontFamily: "'Nunito', sans-serif",
-        }}>{ocupado ? "Ativando..." : "🔔 Ativar notificações"}</button>
-        <button onClick={fecharNestaVisita} disabled={ocupado} style={{
-          flex: "1 1 120px", minHeight: 52, borderRadius: 12,
-          border: `2px solid ${c.borda}`, background: "transparent", color: c.texto,
-          fontWeight: 900, fontSize: "0.95rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif",
-        }}>Agora não</button>
+      {erro && <p role="alert" className="erro">{erro}</p>}
+      <div className="acoes">
+        <button onClick={ativar} disabled={ocupado} className="ativar"
+          style={{ cursor: ocupado ? "wait" : "pointer", opacity: ocupado ? 0.75 : 1 }}>
+          {ocupado ? "Ativando..." : "🔔 Ativar notificações"}
+        </button>
+        <button onClick={fecharNestaVisita} disabled={ocupado} className="depois">
+          Agora não
+        </button>
       </div>
     </div>
   );
