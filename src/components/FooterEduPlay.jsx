@@ -1,8 +1,20 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { formatarVersaoPublicada } from "../utils/versaoPublicada";
 import { useTema } from "../context/ThemeContext";
 
 export default function FooterEduPlay() {
   const [aberto, setAberto] = useState(false);
+  const [versaoPublicada, setVersaoPublicada] = useState(null);
+  // Marcador gerado na publicação (/version.json): identificação
+  // discreta para conferir o que está no ar, sem dado sensível.
+  useEffect(() => {
+    let vivo = true;
+    fetch("/version.json", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((dados) => { if (vivo) setVersaoPublicada(formatarVersaoPublicada(dados)); })
+      .catch(() => {});
+    return () => { vivo = false; };
+  }, []);
   const { tema } = useTema();
   const e = tema === "escuro";
   const Y = new Date().getFullYear();
@@ -70,6 +82,11 @@ export default function FooterEduPlay() {
             contato@olloapp.com.br
           </a>
         </nav>
+        {versaoPublicada && (
+          <p style={{ margin: 0, paddingBottom: 2, textAlign: "center", fontSize: 11, color: cor.label }}>
+            {versaoPublicada}
+          </p>
+        )}
 
         {/* ── Toggle Expandir/Recolher — área de toque ampla e rótulo visível ── */}
         <button

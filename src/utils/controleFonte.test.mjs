@@ -49,7 +49,7 @@ test("ao rolar some por completo; só volta sem botão embaixo", () => {
   const fonte = ler("components/ControleFonte.jsx");
   // Escondido: invisível, fora da tela à esquerda, sem transição
   // (nada de voltar translúcido sobre o canto do botão de ação).
-  assert.ok(fonte.includes('opacity: visivel ? (aberto ? 1 : 0.45) : 0'));
+  assert.ok(fonte.includes('opacity: visivel ? (aberto ? 1 : 0.92) : 0'));
   assert.ok(fonte.includes('visibility: visivel ? "visible" : "hidden"'));
   assert.ok(fonte.includes('"translateX(calc(-100% - 20px))"'));
   assert.ok(fonte.includes('transition: visivel ?'));
@@ -59,17 +59,12 @@ test("ao rolar some por completo; só volta sem botão embaixo", () => {
     assert.ok(fonte.includes(`addEventListener(${evento}, esconder`), evento);
   }
   assert.ok(fonte.includes("capture: true"));
-  // Volta só depois que a rolagem para, num canto livre da lateral:
-  // primeiro sem botão nem texto; em tela densa, sem botão (texto
-  // embaixo não pode deixar o controle inacessível — relato de
-  // 28/12/2026: não aparecia para o responsável).
+  // Volta só depois que a rolagem para, inteiro na tela e na posição
+  // que cobre menos texto; botão/link/campo embaixo, nunca.
   assert.ok(fonte.includes("setTimeout(conferirVisibilidade, 700)"));
-  assert.ok(fonte.includes("algumSobreposto(retangulo, interativos)"));
-  assert.ok(fonte.includes("const CANTOS = [88, 150, 212, 274]"));
-  assert.ok(fonte.includes("cantos.find((baixo) => livre(baixo, true))"));
-  assert.ok(fonte.includes("cantos.find((baixo) => livre(baixo, false))"));
-  // Conferência na largura recolhida, não na expandida.
-  assert.ok(!fonte.includes("Math.max(el.offsetWidth, 94)"));
+  assert.ok(fonte.includes("escolherPosicaoControle({"));
+  assert.ok(fonte.includes('left: "max(12px, env(safe-area-inset-left))"'));
+  assert.ok(fonte.includes('maxWidth: "calc(100vw - 24px)"'));
   assert.ok(fonte.includes(
     "'button, a, input, select, textarea, [role=\"button\"], summary'",
   ));

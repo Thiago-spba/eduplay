@@ -22,6 +22,7 @@ import { validarEmailPagamento } from "../utils/emailPagamento";
 import { filhosAtivosDe, qtdFilhosAtivosDe, podeAdicionarFilho } from "../utils/familia";
 import { mensagemPaiParaPai } from "../utils/compartilhar";
 import { compartilharComCard } from "../utils/compartilharCard";
+import { rotuloPeriodoEvolucao, textoComparacaoEvolucao } from "../utils/textoEvolucao";
 import { contarMissoes, listaMissoes } from "../utils/contagemMissoes";
 import { metricasRelatorio, diasAtivosDerivados, totalDiasAtivos, sequenciaDeDias, evolucaoAprendizado } from "../utils/metricas";
 import { obterMarcaAparelho, marcarTesteUsadoNoAparelho } from "../utils/marcaAparelho";
@@ -1042,16 +1043,8 @@ function EvolucaoCard({ c, e, filho, missoesTodas, sessoes, sequencia }) {
   });
   if (segmento.length > 1) segmentos.push(segmento);
   const comp = dados.comparacao;
-  const rotuloVisao = visao === "semana" ? "semana" : visao === "mes" ? "mês" : "bimestre";
-  const textoEvolucao = !comp || comp.diferencaMedia === null
-    ? "Ainda não há sessões avaliadas nos dois períodos para comparar a média."
-    : comp.amostraPequena
-      ? `Ainda é cedo para concluir tendência: foram ${comp.missoesAtual} missões neste ${rotuloVisao} e ${comp.missoesAnterior} no anterior (o mínimo para comparar é 5 em cada um).`
-      : comp.diferencaMedia > 0
-        ? `A média das sessões subiu ${comp.diferencaMedia} pontos em relação ao ${rotuloVisao} anterior (${comp.missoesAtual} missões agora, ${comp.missoesAnterior} antes).`
-        : comp.diferencaMedia < 0
-          ? `A média das sessões ficou ${Math.abs(comp.diferencaMedia)} pontos abaixo do ${rotuloVisao} anterior (${comp.missoesAtual} missões agora, ${comp.missoesAnterior} antes). Vale olhar junto o que foi mais difícil, sem cobrança.`
-          : `A média das sessões ficou igual à do ${rotuloVisao} anterior (${comp.missoesAtual} missões agora, ${comp.missoesAnterior} antes).`;
+  const rotuloVisao = rotuloPeriodoEvolucao(visao);
+  const textoEvolucao = textoComparacaoEvolucao(comp, visao);
   const mediaGeral = dados.totalSessoes
     ? Math.floor(dados.pontos.reduce((a, p) => a + (p.media === null ? 0 : p.media * p.sessoes), 0) / dados.totalSessoes)
     : null;
@@ -3422,6 +3415,13 @@ export default function PaisPage({ userPai, timer }) {
   const [codigoCopiado, setCodigoCopiado] = useState(false);
   const [linkCopiado, setLinkCopiado] = useState(false);
   const [msgAcesso, setMsgAcesso] = useState("");
+  // Prévia do compartilhamento pai→pai: o clique sempre mostra algo
+  // (conferência em produção 28/12/2026: botão sem retorno visível
+  // quando o navegador bloqueava a janela do WhatsApp aberta depois
+  // de uma espera assíncrona). Nada é enviado sem novo toque.
+  const [previaCompartilhar, setPreviaCompartilhar] = useState("");
+  const [msgCompartilhar, setMsgCompartilhar] = useState("");
+  const [compartilhando, setCompartilhando] = useState(false);
   const [acessoRenovado, setAcessoRenovado] = useState(false);
   const [avatarFilho, setAvatarFilho] = useState("🧑‍🚀");
   const [mostrarAvatares, setMostrarAvatares] = useState(false);
@@ -4105,19 +4105,50 @@ export default function PaisPage({ userPai, timer }) {
     );
   };
   // Pai indicando para outro pai: mensagem própria (compartilhar.js),
-  // com o link do site — nunca o link/código da criança.
-  const compartilharOrgulhoWhatsApp = async () => {
+  // com o link do site — nunca o link/código da criança. O clique
+  // abre a prévia na tela (retorno visível sempre); enviar é um
+  // segundo toque, no compartilhamento do aparelho, no link do
+  // WhatsApp ou copiando — nenhum caminho é silencioso.
+  const compartilharOrgulhoWhatsApp = () => {
     const msg = mensagemPaiParaPai({
       nomeFilho: filho?.nome,
       diasSeguidos: sequenciaAtual(progresso, filho),
       totalMissoes: contarMissoes(missoesTodas.length ? missoesTodas : missoesPorDisc).concluidas,
     });
-    // Card de imagem + texto quando o aparelho suporta; senão, link do
-    // WhatsApp só com texto (a prévia do link mostra o og-card).
-    const resultado = await compartilharComCard({ publico: "pai-pai", texto: msg });
-    if (resultado === "indisponivel") {
-      window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, "_blank");
+    setMsgCompartilhar("");
+    setPreviaCompartilhar(msg);
+    requestAnimationFrame(() => {
+      document.getElementById("previa-compartilhar-progresso")
+        ?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+  };
+  const compartilharPreviaAgora = async () => {
+    if (!previaCompartilhar || compartilhando) return;
+    setCompartilhando(true);
+    setMsgCompartilhar("Preparando o compartilhamento…");
+    try {
+      const resultado = await compartilharComCard({ publico: "pai-pai", texto: previaCompartilhar });
+      if (resultado === "imagem" || resultado === "texto") {
+        setMsgCompartilhar("Compartilhamento aberto. Escolha o aplicativo para enviar.");
+      } else if (resultado === "cancelado") {
+        setMsgCompartilhar("Compartilhamento cancelado. A mensagem continua aqui para você tentar de outro jeito.");
+      } else {
+        const ok = await copiarTexto(previaCompartilhar);
+        setMsgCompartilhar(ok
+          ? "Este aparelho não abriu o compartilhamento, então copiei a mensagem. Cole no WhatsApp ou toque em “Abrir WhatsApp”."
+          : "Este aparelho não abriu o compartilhamento. Toque em “Abrir WhatsApp” ou copie a mensagem da prévia.");
+      }
+    } catch {
+      setMsgCompartilhar("Não consegui abrir o compartilhamento agora. Toque em “Abrir WhatsApp” ou copie a mensagem da prévia.");
+    } finally {
+      setCompartilhando(false);
     }
+  };
+  const copiarPreviaCompartilhar = async () => {
+    const ok = await copiarTexto(previaCompartilhar);
+    setMsgCompartilhar(ok
+      ? "Mensagem copiada! Cole onde quiser enviar."
+      : "Não consegui copiar automaticamente. Segure o dedo sobre a mensagem da prévia e copie manualmente.");
   };
 
   const handleLogout = async () => {
@@ -6240,9 +6271,11 @@ export default function PaisPage({ userPai, timer }) {
                 expandir detalhes (conferência 28/12: ninguém achava). */}
             {totalConcluidas > 0 && (
               <button
+                type="button"
+                aria-expanded={Boolean(previaCompartilhar)}
                 onClick={compartilharOrgulhoWhatsApp}
                 style={{
-                  width: "100%", padding: "13px 16px", borderRadius: 14,
+                  width: "100%", minHeight: 48, padding: "13px 16px", borderRadius: 14,
                   border: "none", background: "linear-gradient(135deg, #0E7A5F, #075E54)",
                   color: "#fff", fontWeight: 800, fontSize: "0.88rem", cursor: "pointer",
                   fontFamily: "'Nunito', sans-serif", display: "flex",
@@ -6252,6 +6285,42 @@ export default function PaisPage({ userPai, timer }) {
               >
                 📲 Compartilhar progresso com outro responsável
               </button>
+            )}
+            {previaCompartilhar && (
+              <div id="previa-compartilhar-progresso" style={{
+                background: c.card, border: `1.5px solid ${c.borda}`, borderRadius: 16,
+                padding: "14px", display: "flex", flexDirection: "column", gap: 10,
+              }}>
+                <p style={{ margin: 0, fontWeight: 900, color: c.texto, fontSize: "0.9rem" }}>
+                  Prévia da mensagem
+                </p>
+                <p style={{ margin: 0, whiteSpace: "pre-wrap", overflowWrap: "anywhere", color: c.texto, fontSize: "0.85rem", lineHeight: 1.55, background: c.card2, border: `1px solid ${c.borda}`, borderRadius: 12, padding: "10px 12px" }}>
+                  {previaCompartilhar}
+                </p>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                  <button type="button" disabled={compartilhando} onClick={compartilharPreviaAgora}
+                    style={{ flex: "1 1 150px", minHeight: 48, padding: "11px 12px", borderRadius: 12, border: "none", background: c.accent, color: e ? "#06231D" : "#fff", fontWeight: 900, cursor: compartilhando ? "wait" : "pointer", fontFamily: "'Nunito', sans-serif" }}>
+                    {compartilhando ? "Preparando…" : "Compartilhar agora"}
+                  </button>
+                  <a href={`https://wa.me/?text=${encodeURIComponent(previaCompartilhar)}`} target="_blank" rel="noopener noreferrer"
+                    style={{ flex: "1 1 150px", minHeight: 48, padding: "11px 12px", borderRadius: 12, border: `1.5px solid ${c.borda}`, color: c.texto, fontWeight: 900, fontFamily: "'Nunito', sans-serif", display: "flex", alignItems: "center", justifyContent: "center", textDecoration: "none", boxSizing: "border-box" }}>
+                    Abrir WhatsApp
+                  </a>
+                  <button type="button" onClick={copiarPreviaCompartilhar}
+                    style={{ flex: "1 1 150px", minHeight: 48, padding: "11px 12px", borderRadius: 12, border: `1.5px solid ${c.borda}`, background: "transparent", color: c.texto, fontWeight: 900, cursor: "pointer", fontFamily: "'Nunito', sans-serif" }}>
+                    Copiar mensagem
+                  </button>
+                  <button type="button" onClick={() => { setPreviaCompartilhar(""); setMsgCompartilhar(""); }}
+                    style={{ flex: "1 1 110px", minHeight: 48, padding: "11px 12px", borderRadius: 12, border: "none", background: "transparent", color: c.textoSub, fontWeight: 800, cursor: "pointer", fontFamily: "'Nunito', sans-serif" }}>
+                    Fechar
+                  </button>
+                </div>
+                {msgCompartilhar && (
+                  <p role="status" aria-live="polite" style={{ margin: 0, color: c.texto, fontSize: "0.84rem", fontWeight: 700, lineHeight: 1.5 }}>
+                    {msgCompartilhar}
+                  </p>
+                )}
+              </div>
             )}
 
             {verDetalhesFilho && (

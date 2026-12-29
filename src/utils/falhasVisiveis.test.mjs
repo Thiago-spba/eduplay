@@ -67,5 +67,5 @@ test("botao Aa: recolhe em 6s e some ao rolar qualquer container", () => {
   assert.ok(fonte.includes('document.addEventListener("scroll", esconder, { passive: true, capture: true })'));
   // Some por completo ao rolar e so volta sem botao embaixo dele.
   assert.ok(fonte.includes('visibility: visivel ? "visible" : "hidden"'));
-  assert.ok(fonte.includes("algumSobreposto(retangulo, interativos)"));
+  assert.ok(fonte.includes("escolherPosicaoControle({"));
 });
