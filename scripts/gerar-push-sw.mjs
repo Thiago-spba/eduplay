@@ -18,17 +18,15 @@ const cfg = {
   authDomain: process.env.VITE_FIREBASE_AUTH_DOMAIN,
   projectId: process.env.VITE_FIREBASE_PROJECT_ID,
   storageBucket: process.env.VITE_FIREBASE_STORAGE_BUCKET,
-  messagingSenderId: process.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
+  messagingSenderId: process.env.VITE_FIREBASE_MESSAGING_SENDER_ID || String(process.env.VITE_FIREBASE_APP_ID || "").match(/^1:(\d+):/)?.[1],
   appId: process.env.VITE_FIREBASE_APP_ID,
 };
 
 if (!cfg.apiKey || !cfg.projectId || !cfg.messagingSenderId || !cfg.appId) {
-  fs.writeFileSync(
-    destino,
-    "// Avisos push ainda não configurados neste ambiente.\n",
-  );
-  console.log("[push-sw] sem configuração do Firebase; service worker vazio");
-  process.exit(0);
+  // Publicar SW vazio faz o botão existir e falhar no celular sem
+  // explicação (28/12/2026). Melhor o build parar aqui.
+  console.error("[push-sw] ERRO: faltam VITE_FIREBASE_API_KEY/PROJECT_ID/APP_ID (sender deriva do appId). Nada foi gerado.");
+  process.exit(1);
 }
 
 const conteudo = `// Gerado no build por scripts/gerar-push-sw.mjs — não editar à mão.
