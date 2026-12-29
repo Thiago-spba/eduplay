@@ -8,6 +8,7 @@ const DESTINOS_PUSH = {
   "resumo-sexta": "/pais?secao=relatorio",
   "renovacao-pix": "/pais?secao=assinar&metodo=cartao",
   "carencia-cartao": "/pais?secao=assinar&metodo=cartao",
+  "manual-admin": "/pais?secao=visao&mensagem=ultima",
 };
 
 export function destinoPush(dados = {}) {

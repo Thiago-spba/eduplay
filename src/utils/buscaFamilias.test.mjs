@@ -34,7 +34,7 @@ test("ressalvas responsivo, Meus pedidos vazio e garantia de 30 dias", () => {
   assert.match(pedido, /<option value="estorno">Pedir reembolso<\/option>/);
   assert.match(pedido, /garantia é de 30 dias/);
   assert.match(pedido, /até 7 dias depois do fim desses 30 dias/);
-  assert.match(css, /@media \(max-width: 430px\)[\s\S]*#root \{ padding-left: 64px; \}/);
+  assert.doesNotMatch(css, /#root \{ padding-left: 64px; \}/); // faixa lateral removida 29/12
 });
 
 test("cards sanfona recolhidos e seleção visível todos/uma com resultado", () => {

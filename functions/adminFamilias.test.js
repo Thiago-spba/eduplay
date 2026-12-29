@@ -194,7 +194,7 @@ test('manual parcial não é sucesso: código por aparelho e token morto removid
       assert.match(payload.data.image, /^https:\/\/eduplay\.olloapp\.com\.br\/push\/.+\.jpg$/)
       assert.match(payload.data.icon, /icon-push-512\.png$/)
       assert.match(payload.data.badge, /badge-96\.png$/)
-      assert.equal(payload.webpush.fcmOptions.link, 'https://eduplay.olloapp.com.br/pais?secao=visao')
+      assert.equal(payload.webpush.fcmOptions.link, 'https://eduplay.olloapp.com.br/pais?secao=visao&mensagem=ultima')
       return {
         successCount: 1, failureCount: 1,
         responses: [

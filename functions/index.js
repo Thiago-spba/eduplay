@@ -4837,7 +4837,7 @@ exports.enviarMensagemManualAdmin = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, 
       guardarMensagemPainel: async (familia, mensagem) => {
         // Caixa de mensagens do painel: persiste mesmo sem push
         // (inclusive chavinha desligada), para ver ao entrar.
-        await db.collection('responsaveis').doc(familia.id)
+        const refMensagem = await db.collection('responsaveis').doc(familia.id)
           .collection('mensagens').add({
             titulo: mensagem.titulo, corpo: mensagem.corpo,
             cardId: mensagem.cardId, destino: mensagem.destino,
@@ -4845,7 +4845,7 @@ exports.enviarMensagemManualAdmin = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, 
             lidaEm: null,
             criadoEm: admin.firestore.FieldValue.serverTimestamp(),
           })
-        return true
+        return refMensagem.id
       },
       enviar: (payload) => admin.messaging().sendEachForMulticast(payload),
     })

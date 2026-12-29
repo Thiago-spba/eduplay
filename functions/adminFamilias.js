@@ -254,7 +254,7 @@ function apresentacaoMensagemManual(card, destino) {
   const visual = montarApresentacaoPush(card.tipoPush, { repeticao: card.id === 'lembrete' })
   return {
     ...visual,
-    url: destino,
+    url: '/pais?secao=visao&mensagem=ultima',
     link: `https://eduplay.olloapp.com.br${destino}`,
     tag: `eduplay-manual-${card.id}`,
     acaoTitulo: 'Ver no EduPlay',
@@ -366,12 +366,19 @@ async function processarEnvioMensagemManual({
     // do painel da família (com selo de nova), tenha push ou não.
     // Não força notificação: sem permissão, só aparece ao entrar.
     let guardadoPainel = false
+    let mensagemPainelId = null
     if (guardarMensagemPainel) {
-      guardadoPainel = await guardarMensagemPainel(familia, {
+      const guardada = await guardarMensagemPainel(familia, {
         titulo: validacao.titulo, corpo: validacao.corpo,
         cardId: validacao.card.id, destino: visual.url, imagem: visual.image,
-      }).then(() => true).catch(() => false)
+      }).catch(() => false)
+      guardadoPainel = !!guardada
+      mensagemPainelId = typeof guardada === 'string' ? guardada : null
     }
+    // Toque na notificação abre a caixa já com este card aberto.
+    const urlClique = mensagemPainelId
+      ? `/pais?secao=visao&mensagem=${encodeURIComponent(mensagemPainelId)}`
+      : visual.url
     if (!tokens.length) {
       if (!guardadoPainel) await liberarLimite(familia)
       resultados.push({
@@ -388,11 +395,11 @@ async function processarEnvioMensagemManual({
         tokens,
         data: {
           title: validacao.titulo, body: validacao.corpo, tipo: 'manual-admin',
-          card: validacao.card.id, url: visual.url, icon: visual.icon,
+          card: validacao.card.id, url: urlClique, icon: visual.icon,
           badge: visual.badge, image: visual.image,
           tag: `${visual.tag}-${agora}`, acaoTitulo: visual.acaoTitulo,
         },
-        webpush: { headers: { Urgency: 'high', TTL: '86400' }, fcmOptions: { link: visual.link } },
+        webpush: { headers: { Urgency: 'high', TTL: '86400' }, fcmOptions: { link: `https://eduplay.olloapp.com.br${urlClique}` } },
       })
       const diagnosticoBruto = diagnosticarEnvioFCM(envio, tokens)
       const aceitos = diagnosticoBruto.filter(d => d.aceito).length

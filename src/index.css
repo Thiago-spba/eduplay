@@ -151,11 +151,9 @@ input {
 ::-webkit-scrollbar { width: 6px; }
 ::-webkit-scrollbar-track { background: var(--bg-principal); }
 ::-webkit-scrollbar-thumb { background: var(--verde-claro); border-radius: 3px; }
-/* Tela estreita: reserva a faixa do botão flutuante Aa para ele não
-   cobrir textos/cards. O conteúdo começa depois do controle. */
-@media (max-width: 430px) {
-  #root { padding-left: 64px; }
-}
+/* Sem faixa lateral reservada: o botão Aa já procura canto livre e
+   some ao rolar; reservar 64px deixava um retângulo vazio na lateral
+   em toda tela estreita (relato do Thiago em 29/12/2026). */
 
 /* ── CARD FLUTUANTE DE NOTIFICAÇÕES ────────────────────────────
    Centralizado, profissional, identidade EduPlay. Não bloqueia o

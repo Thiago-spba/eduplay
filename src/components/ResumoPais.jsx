@@ -163,7 +163,23 @@ export function CaixaMensagens({ c, uid }) {
     if (!uid) return;
     let vivo = true;
     getDocs(query(collection(db, "responsaveis", uid, "mensagens"), orderBy("criadoEm", "desc"), limit(20)))
-      .then((snap) => { if (vivo) setItens(snap.docs.map((d) => ({ id: d.id, ...d.data() }))); })
+      .then((snap) => {
+        if (!vivo) return;
+        const lista = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        setItens(lista);
+        // Veio do toque na notificação (?mensagem=id|ultima): abre
+        // direto o card da mensagem e rola até ele.
+        const pedida = new URLSearchParams(window.location.search).get("mensagem");
+        if (pedida && lista.length) {
+          const alvo = pedida === "ultima" ? lista[0] : lista.find((m) => m.id === pedida) || lista[0];
+          setAberta(alvo.id);
+          if (!alvo.lidaEm) {
+            setItens((l) => l.map((x) => x.id === alvo.id ? { ...x, lidaEm: new Date() } : x));
+            updateDoc(doc(db, "responsaveis", uid, "mensagens", alvo.id), { lidaEm: serverTimestamp() }).catch(() => {});
+          }
+          setTimeout(() => document.getElementById("caixa-mensagens-eduplay")?.scrollIntoView({ behavior: "smooth", block: "start" }), 350);
+        }
+      })
       .catch(() => { if (vivo) setItens([]); });
     return () => { vivo = false; };
   }, [uid]);
@@ -179,7 +195,7 @@ export function CaixaMensagens({ c, uid }) {
     }
   };
   return (
-    <div style={{ background: c.card, border: `1.5px solid ${c.borda}`, borderRadius: 16, padding: "14px 16px", boxSizing: "border-box", marginBottom: 16 }}>
+    <div id="caixa-mensagens-eduplay" style={{ background: c.card, border: `1.5px solid ${c.borda}`, borderRadius: 16, padding: "14px 16px", boxSizing: "border-box", marginBottom: 16, scrollMarginTop: 80 }}>
       <p style={{ margin: "0 0 6px", fontSize: "0.75rem", fontWeight: 800, color: c.textoSub, textTransform: "uppercase", letterSpacing: 1 }}>
         ✉️ Mensagens do EduPlay{novas ? ` · ${novas} nova(s)` : ""}
       </p>
@@ -407,14 +423,11 @@ const TIPOS_PUSH_TESTE = [
  * EduPlay não contorna: a tela explica, em linguagem simples, onde
  * liberar.
  */
-export function AvisosPush({ c, uid, mostrarTesteAdmin = false }) {
+export function AvisosPush({ c, uid }) {
   const [estado, setEstado] = useState("carregando");
   const [ocupado, setOcupado] = useState("");
   const [erro, setErro] = useState("");
   const [recarregar, setRecarregar] = useState(0);
-  const [tipoTeste, setTipoTeste] = useState("teste");
-  const [enviandoTeste, setEnviandoTeste] = useState(false);
-  const [feedbackTeste, setFeedbackTeste] = useState(null);
 
   useEffect(() => {
     let vivo = true;
@@ -486,38 +499,6 @@ export function AvisosPush({ c, uid, mostrarTesteAdmin = false }) {
     if (!podeAlternar) return;
     if (ligado) desligar();
     else ligar(false);
-  };
-
-  const enviarTesteAdmin = async () => {
-    if (enviandoTeste) return;
-    setEnviandoTeste(true);
-    setFeedbackTeste(null);
-    try {
-      const [{ httpsCallable }, { functions }] = await Promise.all([
-        import("firebase/functions"),
-        import("../services/firebaseFunctions"),
-      ]);
-      const r = await httpsCallable(functions, "enviarPushTeste")({ tipo: tipoTeste });
-      const enviados = Number(r.data?.enviados) || 0;
-      const diagnostico = Array.isArray(r.data?.diagnostico) ? r.data.diagnostico : [];
-      const detalhe = diagnostico.map((d) => d.aceito
-        ? `Aparelho ${d.aparelho}: aceito pelo Firebase.`
-        : `Aparelho ${d.aparelho}: falhou (${d.codigo || "sem detalhe"}).`).join(" ");
-      setFeedbackTeste({
-        tipo: "sucesso",
-        texto: (enviados === 1
-          ? "✅ Push de teste aceito para 1 aparelho. Veja se a notificação apareceu na tela. "
-          : `✅ Push de teste aceito para ${enviados} aparelhos. Veja se a notificação apareceu na tela. `)
-          + detalhe,
-      });
-    } catch (e) {
-      setFeedbackTeste({
-        tipo: "erro",
-        texto: e?.message || "Não consegui enviar o push de teste agora. Confira a conexão e tente de novo.",
-      });
-    } finally {
-      setEnviandoTeste(false);
-    }
   };
 
   const instrucaoBloqueio = "Para liberar: toque no cadeado ou no ícone ao lado do endereço do site, abra Permissões → Notificações, escolha Permitir e volte aqui. O EduPlay não consegue mudar essa permissão do aparelho por você.";
@@ -604,7 +585,57 @@ export function AvisosPush({ c, uid, mostrarTesteAdmin = false }) {
           Receber também neste aparelho
         </button>
       )}
-      {mostrarTesteAdmin && (
+      {erro && (
+        <p role="alert" style={{ fontSize: "0.8rem", color: "#EF4444", fontWeight: 700, margin: "10px 0 0", lineHeight: 1.5 }}>{erro}</p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Teste de push/imagem: SÓ no Painel Admin (decisão do Thiago em
+ * 29/12/2026). Não aparece na Config do responsável.
+ */
+export function TestePushAdmin({ c }) {
+  const [tipoTeste, setTipoTeste] = useState("teste");
+  const [enviandoTeste, setEnviandoTeste] = useState(false);
+  const [feedbackTeste, setFeedbackTeste] = useState(null);
+  const enviarTesteAdmin = async () => {
+    if (enviandoTeste) return;
+    setEnviandoTeste(true);
+    setFeedbackTeste(null);
+    try {
+      const [{ httpsCallable }, { functions }] = await Promise.all([
+        import("firebase/functions"),
+        import("../services/firebaseFunctions"),
+      ]);
+      const r = await httpsCallable(functions, "enviarPushTeste")({ tipo: tipoTeste });
+      const enviados = Number(r.data?.enviados) || 0;
+      const diagnostico = Array.isArray(r.data?.diagnostico) ? r.data.diagnostico : [];
+      const detalhe = diagnostico.map((d) => d.aceito
+        ? `Aparelho ${d.aparelho}: aceito pelo Firebase.`
+        : `Aparelho ${d.aparelho}: falhou (${d.codigo || "sem detalhe"}).`).join(" ");
+      setFeedbackTeste({
+        tipo: "sucesso",
+        texto: (enviados === 1
+          ? "✅ Push de teste aceito para 1 aparelho. Veja se a notificação apareceu na tela. "
+          : `✅ Push de teste aceito para ${enviados} aparelhos. Veja se a notificação apareceu na tela. `)
+          + detalhe,
+      });
+    } catch (e) {
+      setFeedbackTeste({
+        tipo: "erro",
+        texto: e?.message || "Não consegui enviar o push de teste agora. Confira a conexão e tente de novo.",
+      });
+    } finally {
+      setEnviandoTeste(false);
+    }
+  };
+  return (
+    <div style={{ background: c.card, border: `1.5px solid ${c.borda}`, borderRadius: 16, padding: "18px" }}>
+      <p style={{ fontSize: "0.72rem", fontWeight: 800, color: c.textoSub, textTransform: "uppercase", letterSpacing: 1, margin: "0 0 6px" }}>
+        🧪 Teste de avisos (só admin)
+      </p>
         <div style={{ marginTop: 14, paddingTop: 14, borderTop: `1px solid ${c.borda}` }}>
           <p style={{ fontSize: "0.76rem", color: c.textoSub, margin: "0 0 8px", lineHeight: 1.5 }}>
             Admin: dispare um aviso só para os seus aparelhos para conferir como ele aparece. A chavinha precisa estar ligada e este aparelho registrado. Renovação do Pix e carência do cartão são simulações marcadas como teste, com dias simulados. Não agenda lembrete, não altera pagamento nem marca aviso real como enviado.
@@ -639,10 +670,6 @@ export function AvisosPush({ c, uid, mostrarTesteAdmin = false }) {
             </p>
           )}
         </div>
-      )}
-      {erro && (
-        <p role="alert" style={{ fontSize: "0.8rem", color: "#EF4444", fontWeight: 700, margin: "10px 0 0", lineHeight: 1.5 }}>{erro}</p>
-      )}
     </div>
   );
 }
