@@ -139,6 +139,10 @@ function resumirFamilia({ uid, responsavel = {}, criancas = [], progressos = {},
     pushAtivado: tokensPushValidos(responsavel).length > 0,
     aparelhosPush: tokensPushValidos(responsavel).length,
     consentimentoMensagens: consentimentoMensagensAtivo(responsavel),
+    // Desligou de propósito é diferente de nunca ligou: quem desligou
+    // não recebe nem na caixa do painel; quem nunca ligou recebe a
+    // mensagem guardada no painel, sem notificação forçada.
+    consentimentoDesligadoExplicito: responsavel.consentimentoMensagens === false,
     consentimentoMensagensEm: iso(responsavel.consentimentoMensagensEm),
     mensagensAtivas: consentimentoMensagensAtivo(responsavel) &&
       tokensPushValidos(responsavel).length > 0,
@@ -182,6 +186,7 @@ function resumirInteressado(id, dados = {}) {
     pushAtivado: false,
     aparelhosPush: 0,
     consentimentoMensagens: interesse.consentimentoNovidades,
+    consentimentoDesligadoExplicito: false,
     consentimentoMensagensEm: null,
     mensagensAtivas: false,
     filhos: [],
@@ -262,8 +267,8 @@ function podeReceberMensagemManual(familia) {
 }
 
 const MOTIVOS_MENSAGEM_MANUAL = {
-  sem_push: 'Não recebeu: chavinha ligada, mas nenhum aparelho registrado para receber.',
-  sem_consentimento: 'Não recebeu: chavinha “Aceitar mensagens do EduPlay” desligada.',
+  sem_push: 'Guardada na caixa de mensagens do painel: nenhum aparelho registrado para notificar. A família vê ao entrar no painel.',
+  sem_consentimento: 'Não recebeu: chavinha “Aceitar mensagens do EduPlay” desligada de propósito; nem a caixa do painel recebe.',
   conta_inativa: 'Não recebeu: conta desativada ou excluída.',
   interessado_demo: 'Não recebeu: interessado do demo ainda não tem cadastro/push.',
   limite_diario: 'Não recebeu: limite de 1 mensagem manual hoje já usado.',
@@ -272,9 +277,14 @@ const MOTIVOS_MENSAGEM_MANUAL = {
 function motivoNaoRecebeMensagem(familia) {
   if (familia?.tipo !== 'familia') return 'interessado_demo'
   if (familia.status !== 'ativo') return 'conta_inativa'
-  if (familia.consentimentoMensagens === false) return 'sem_consentimento'
-  if (!familia.pushAtivado) return 'sem_push'
+  // Só quem desligou a chavinha de propósito fica de fora de tudo.
+  // Quem nunca ligou/não tem aparelho recebe na caixa do painel.
+  if (familia.consentimentoDesligadoExplicito === true) return 'sem_consentimento'
   return null
+}
+function recebePushMensagem(familia) {
+  return familia?.tipo === 'familia' && familia.status === 'ativo' &&
+    familia.pushAtivado === true && familia.consentimentoMensagens === true
 }
 function orientacaoErroFCM(codigo) {
   const c = String(codigo || '')
@@ -327,6 +337,7 @@ async function processarEnvioMensagemManual({
   reivindicarLimite, liberarLimite, enviar, agora = Date.now(),
   confirmarConsentimentoAtual = null,
   limparTokensMortos = null,
+  guardarMensagemPainel = null,
 }) {
   const resultados = []
   for (const familia of familias) {
@@ -340,22 +351,39 @@ async function processarEnvioMensagemManual({
       resultados.push({ ...base, status: 'ignorado', motivo: 'limite_diario', motivoTexto: MOTIVOS_MENSAGEM_MANUAL.limite_diario })
       continue
     }
-    let tokens = tokensPushValidos({ pushTokens: tokensPorFamilia.get(familia.id) || [] })
+    let tokens = recebePushMensagem(familia)
+      ? tokensPushValidos({ pushTokens: tokensPorFamilia.get(familia.id) || [] }) : []
     // A família pode desligar a chavinha entre a listagem e o envio:
     // confere de novo antes de mandar e devolve o limite se barrou.
-    if (confirmarConsentimentoAtual) {
+    // Sem aparelho não barra mais: a mensagem fica na caixa do painel.
+    if (tokens.length && confirmarConsentimentoAtual) {
       const atual = await confirmarConsentimentoAtual(familia, tokens)
-      if (!atual?.ok) {
+      if (!atual?.ok && atual?.motivo === 'sem_consentimento') {
         await liberarLimite(familia)
-        const motivoAtual = atual?.motivo === 'sem_push' ? 'sem_push' : 'sem_consentimento'
-        resultados.push({ ...base, status: 'ignorado', motivo: motivoAtual, motivoTexto: MOTIVOS_MENSAGEM_MANUAL[motivoAtual] })
+        resultados.push({ ...base, status: 'ignorado', motivo: 'sem_consentimento', motivoTexto: MOTIVOS_MENSAGEM_MANUAL.sem_consentimento })
         continue
       }
-      tokens = tokensPushValidos({ pushTokens: atual.tokens || tokens })
+      tokens = atual?.ok ? tokensPushValidos({ pushTokens: atual.tokens || tokens }) : []
+    }
+    // Persistência: toda mensagem manual aceita fica guardada na caixa
+    // do painel da família (com selo de nova), tenha push ou não.
+    // Não força notificação: sem permissão, só aparece ao entrar.
+    let guardadoPainel = false
+    if (guardarMensagemPainel) {
+      guardadoPainel = await guardarMensagemPainel(familia, {
+        titulo: validacao.titulo, corpo: validacao.corpo,
+        cardId: validacao.card.id, destino: visual.url, imagem: visual.image,
+      }).then(() => true).catch(() => false)
     }
     if (!tokens.length) {
-      await liberarLimite(familia)
-      resultados.push({ ...base, status: 'ignorado', motivo: 'sem_push', motivoTexto: MOTIVOS_MENSAGEM_MANUAL.sem_push })
+      if (!guardadoPainel) await liberarLimite(familia)
+      resultados.push({
+        ...base,
+        status: guardadoPainel ? 'guardado_painel' : 'falhou',
+        motivo: 'sem_push', guardadoPainel,
+        motivoTexto: guardadoPainel ? MOTIVOS_MENSAGEM_MANUAL.sem_push
+          : 'Não recebeu: nenhum aparelho registrado e não consegui guardar na caixa do painel. Tente de novo.',
+      })
       continue
     }
     try {
@@ -385,10 +413,10 @@ async function processarEnvioMensagemManual({
       // aparece como parcial, com código e orientação por aparelho.
       const status = aceitos === 0 ? 'falhou'
         : falhas > 0 ? 'parcial_firebase' : 'aceito_firebase'
-      if (status === 'falhou') await liberarLimite(familia)
+      if (status === 'falhou' && !guardadoPainel) await liberarLimite(familia)
       const codigos = [...new Set(diagnostico.filter(d => !d.aceito).map(d => d.codigo))]
       resultados.push({
-        ...base, status,
+        ...base, status, guardadoPainel,
         aparelhos: aceitos,
         aparelhosTentados: tokens.length,
         falhas,
@@ -397,7 +425,7 @@ async function processarEnvioMensagemManual({
         exibidoConfirmado: false,
         ...(status === 'falhou' ? {
           motivo: 'falhou',
-          motivoTexto: `Não recebeu: o Firebase recusou todos os ${tokens.length} aparelho(s) (${codigos.join(', ')}). Veja a orientação por aparelho abaixo.`,
+          motivoTexto: `A notificação não chegou: o Firebase recusou todos os ${tokens.length} aparelho(s) (${codigos.join(', ')}).${guardadoPainel ? ' A mensagem ficou guardada na caixa do painel da família.' : ''} Veja a orientação por aparelho abaixo.`,
         } : status === 'parcial_firebase' ? {
           motivo: 'parcial',
           motivoTexto: `Parcial: o Firebase aceitou ${aceitos} de ${tokens.length} aparelho(s) e recusou ${falhas} (${codigos.join(', ')}). Aceito pelo Firebase não confirma que apareceu na tela.`,
@@ -406,10 +434,10 @@ async function processarEnvioMensagemManual({
         }),
       })
     } catch (err) {
-      await liberarLimite(familia)
+      if (!guardadoPainel) await liberarLimite(familia)
       const codigo = String(err.code || 'erro-envio').slice(0, 120)
       resultados.push({
-        ...base, status: 'falhou', motivo: codigo,
+        ...base, status: 'falhou', motivo: codigo, guardadoPainel,
         aparelhos: 0, aparelhosTentados: tokens.length, falhas: tokens.length,
         diagnostico: tokens.map((_, i) => ({
           aparelho: i + 1, aceito: false, codigo,
@@ -486,6 +514,7 @@ module.exports = {
   validarMensagemManual,
   apresentacaoMensagemManual,
   podeReceberMensagemManual,
+  recebePushMensagem,
   motivoNaoRecebeMensagem,
   processarEnvioMensagemManual,
   orientacaoErroFCM,

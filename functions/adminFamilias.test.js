@@ -95,7 +95,7 @@ test('envio manual completo: todos/individual, push, limite e resultado por dest
   const visual = apresentacaoMensagemManual(validacao.card, validacao.destino)
   const familias = [
     { id: 'ok', responsavel: 'Maria', tipo: 'familia', status: 'ativo', pushAtivado: true, consentimentoMensagens: true },
-    { id: 'sem', responsavel: 'João', tipo: 'familia', status: 'ativo', pushAtivado: false, consentimentoMensagens: true },
+    { id: 'sem', responsavel: 'João', tipo: 'familia', status: 'ativo', pushAtivado: false, consentimentoMensagens: false },
     { id: 'limite', responsavel: 'Ana', tipo: 'familia', status: 'ativo', pushAtivado: true, consentimentoMensagens: true },
     { id: 'demo', responsavel: 'Lead', tipo: 'interessado', status: 'interessado', pushAtivado: false, consentimentoMensagens: true },
   ]
@@ -105,6 +105,7 @@ test('envio manual completo: todos/individual, push, limite e resultado por dest
     tokensPorFamilia: new Map([['ok', ['t'.repeat(30)]], ['limite', ['u'.repeat(30)]]]),
     reivindicarLimite: async (f) => f.id !== 'limite',
     liberarLimite: async () => {},
+    guardarMensagemPainel: async () => true,
     enviar: async (payload) => { enviados.push(payload); return { successCount: 1, failureCount: 0, responses: payload.tokens.map(() => ({ success: true })) } },
   })
   assert.equal(enviados.length, 1)
@@ -112,11 +113,12 @@ test('envio manual completo: todos/individual, push, limite e resultado por dest
   assert.match(enviados[0].data.image, /lembrete-quarta|push/)
   assert.deepEqual(resultados.map(r => [r.responsavel, r.status, r.motivo || null]), [
     ['Maria', 'aceito_firebase', null],
-    ['João', 'ignorado', 'sem_push'],
+    ['João', 'guardado_painel', 'sem_push'],
     ['Ana', 'ignorado', 'limite_diario'],
     ['Lead', 'ignorado', 'interessado_demo'],
   ])
-  assert.match(resultados[1].motivoTexto, /nenhum aparelho registrado/)
+  assert.match(resultados[1].motivoTexto, /caixa de mensagens do painel/)
+  assert.equal(resultados[0].guardadoPainel, true)
 })
 
 
@@ -238,4 +240,27 @@ test('manual todos recusados: falhou com códigos, limite devolvido', async () =
   assert.match(resultados[0].motivoTexto, /recusou todos os 2 aparelho\(s\)/)
   assert.match(resultados[0].motivoTexto, /registration-token-not-registered/)
   assert.equal(liberou, 1)
+})
+
+
+test('manual: desligou de propósito não recebe nem na caixa; nunca ligou guarda no painel', async () => {
+  const { processarEnvioMensagemManual, validarMensagemManual, apresentacaoMensagemManual } = require('./adminFamilias')
+  const validacao = validarMensagemManual({ cardId: 'boas-vindas', titulo: 'Olá', corpo: 'Mensagem acolhedora para a família.' })
+  const visual = apresentacaoMensagemManual(validacao.card, validacao.destino)
+  const guardadas = []
+  const resultados = await processarEnvioMensagemManual({
+    familias: [
+      { id: 'off', responsavel: 'Off', tipo: 'familia', status: 'ativo', pushAtivado: false, consentimentoMensagens: false, consentimentoDesligadoExplicito: true },
+      { id: 'nunca', responsavel: 'Nunca', tipo: 'familia', status: 'ativo', pushAtivado: false, consentimentoMensagens: false, consentimentoDesligadoExplicito: false },
+    ],
+    tokensPorFamilia: new Map(), validacao, visual,
+    reivindicarLimite: async () => true,
+    liberarLimite: async () => {},
+    guardarMensagemPainel: async (f, m) => { guardadas.push([f.id, m.titulo]); return true },
+    enviar: async () => { throw new Error('não devia enviar push') },
+  })
+  assert.deepEqual(resultados.map(r => [r.responsavel, r.status]), [
+    ['Off', 'ignorado'], ['Nunca', 'guardado_painel'],
+  ])
+  assert.deepEqual(guardadas, [['nunca', 'Olá']])
 })

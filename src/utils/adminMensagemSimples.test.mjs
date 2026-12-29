@@ -11,8 +11,13 @@ const ler = (p) => fs.readFileSync(path.join(repo, p), "utf8");
 test("quem recebe e por que não: consentimento, aparelho, limite, conta", () => {
   const base = { id: "f1", tipo: "familia", status: "ativo", consentimentoMensagens: true, pushAtivado: true, aparelhosPush: 2 };
   assert.equal(estadoRecebimento(base).recebe, true);
-  assert.match(estadoRecebimento({ ...base, consentimentoMensagens: false }).texto, /chavinha.*desligada/);
-  assert.match(estadoRecebimento({ ...base, pushAtivado: false, aparelhosPush: 0 }).texto, /nenhum aparelho registrado/);
+  assert.match(estadoRecebimento({ ...base, consentimentoDesligadoExplicito: true }).texto, /de propósito/);
+  assert.equal(estadoRecebimento({ ...base, consentimentoDesligadoExplicito: true }).recebe, false);
+  // Sem aparelho/nunca ligou: recebe na caixa do painel, sem forçar push.
+  const soPainel = estadoRecebimento({ ...base, pushAtivado: false, aparelhosPush: 0, consentimentoMensagens: false });
+  assert.equal(soPainel.recebe, true);
+  assert.equal(soPainel.soPainel, true);
+  assert.match(soPainel.texto, /caixa de mensagens do painel/);
   assert.match(estadoRecebimento(base, ["f1"]).texto, /limite diário/);
   assert.match(estadoRecebimento({ ...base, status: "inativo" }).texto, /desativada/);
   assert.equal(estadoRecebimento({ tipo: "interessado" }).recebe, false);
@@ -79,4 +84,20 @@ test("sem push/consentimento: bloqueia antes da prévia, motivo no topo, padrão
   // Botão desabilitado cinza, não verde clicável.
   assert.match(admin, /disabled \? "#9CA3AF"/);
   assert.match(ler("functions/index.js"), /adminFamiliaId: request\.auth/);
+});
+
+test("caixa de mensagens e card flutuante no painel do responsável", () => {
+  const tela = ler("src/components/ResumoPais.jsx");
+  assert.match(tela, /CaixaMensagens/);
+  assert.match(tela, /NOVA/);
+  assert.match(tela, /lidaEm: serverTimestamp\(\)/);
+  assert.match(tela, /CardFlutuanteNotificacoes/);
+  assert.match(tela, /Fique por dentro do EduPlay/);
+  assert.match(tela, /Agora não/);
+  // "Agora não" fecha só nesta visita; volta na próxima.
+  assert.match(tela, /sessionStorage\.setItem\("eduplay-card-notificacoes-fechado"/);
+  // Depois de permitir/registrar, não aparece mais neste aparelho.
+  assert.match(tela, /atual\.estado !== "ligado"/);
+  const rules = ler("firestore.rules");
+  assert.match(rules, /responsaveis\/\{uid\}\/mensagens\/\{mensagemId\}/);
 });

@@ -56,24 +56,46 @@ export function tokensComNovo(existentes, novo, limite = 5) {
   return [...semNovo.slice(-(limite - 1)), novo];
 }
 
+export function codigoErroPush(erro) {
+  const codigo = String(erro?.code || erro?.name || "").trim();
+  if (codigo) return codigo.slice(0, 80);
+  const texto = String(erro?.message || erro || "").trim();
+  const m = texto.match(/^([A-Za-z][A-Za-z0-9_]*(?:Error|Exception))\b/);
+  return m ? m[1] : "sem-codigo";
+}
+
 export function mensagemErroPush(erro) {
-  const codigo = String(erro?.code || erro?.name || "");
+  const codigo = codigoErroPush(erro);
   const texto = String(erro?.message || erro || "");
   const tudo = `${codigo} ${texto}`.toLowerCase();
-  if (tudo.includes("permission-denied") || tudo.includes("insufficient permissions")) {
-    return "O aparelho liberou as notificações, mas o EduPlay não conseguiu guardar este aparelho na sua conta. Saia e entre de novo no painel; se continuar, avise o suporte com esta mensagem.";
+  const sufixo = ` (código do erro: ${codigo})`;
+  // "permission denied" com espaço é o AbortError do Chrome quando a
+  // notificação está liberada no site, mas bloqueada no Chrome/Android.
+  // É diferente do permission-denied do Firestore (guardar na conta).
+  if (tudo.includes("permission denied") || tudo.includes("registration failed")) {
+    return "O aparelho recusou o registro das notificações. Confira se as notificações do Chrome estão liberadas nas configurações do Android (Aplicativos → Chrome → Notificações) e as do EduPlay no cadeado ao lado do endereço do site; depois toque para ligar de novo." + sufixo;
   }
-  if (tudo.includes("failed-service-worker") || tudo.includes("service worker") || tudo.includes("registration")) {
-    return "O Chrome não conseguiu registrar o serviço de avisos do EduPlay. Feche a aba, abra o EduPlay de novo no Chrome e ligue a chavinha de novo; se continuar, limpe os dados do site nas configurações do Chrome.";
+  if (tudo.includes("permission-denied") || tudo.includes("insufficient permissions")) {
+    return "O aparelho liberou as notificações, mas o EduPlay não conseguiu guardar este aparelho na sua conta. Saia e entre de novo no painel; se continuar, avise o suporte com esta mensagem." + sufixo;
+  }
+  if (tudo.includes("conta não encontrada") || tudo.includes("conta nao encontrada")) {
+    return "Não encontrei o cadastro da sua conta para guardar este aparelho. Saia e entre de novo no painel; se continuar, avise o suporte com esta mensagem." + sufixo;
+  }
+  if (tudo.includes("failed-service-worker") || tudo.includes("serviceworker") ||
+      tudo.includes("service worker") || tudo.includes("registration")) {
+    return "O Chrome não conseguiu registrar o serviço de avisos do EduPlay neste aparelho. Confira se o Chrome está atualizado e se não está em janela anônima; se continuar, limpe os dados do site nas configurações do Chrome e ligue a chavinha de novo." + sufixo;
   }
   if (tudo.includes("invalid-vapid") || tudo.includes("vapid") || tudo.includes("applicationserverkey") || tudo.includes("invalidstate")) {
-    return "A chave de avisos deste aparelho ficou desatualizada. Desative e ative as notificações do site nas configurações do Chrome e tente de novo.";
+    return "A chave de avisos deste aparelho ficou desatualizada. Desative e ative as notificações do site nas configurações do Chrome e tente de novo." + sufixo;
+  }
+  if (tudo.includes("aborterror")) {
+    return "O registro das notificações foi interrompido pelo aparelho. Confira as permissões de notificação do Chrome e do EduPlay e toque para ligar de novo." + sufixo;
+  }
+  if (tudo.includes("failed to fetch") || tudo.includes("network") || tudo.includes("unavailable") || tudo.includes("offline")) {
+    return "A conexão falhou durante a ativação. Confira a internet e tente ligar a chavinha de novo." + sufixo;
   }
   if (tudo.includes("messaging/") || tudo.includes("fcm") || tudo.includes("token")) {
-    return "O serviço de notificações não entregou o registro deste aparelho. Confira a internet, feche e abra o Chrome e tente ligar a chavinha de novo.";
+    return "O serviço de notificações não entregou o registro deste aparelho. Confira a internet e tente ligar a chavinha de novo; se repetir, avise o suporte com o código abaixo." + sufixo;
   }
-  if (tudo.includes("network") || tudo.includes("unavailable") || tudo.includes("offline")) {
-    return "A conexão falhou durante a ativação. Confira a internet e tente ligar a chavinha de novo.";
-  }
-  return "Não consegui ligar as mensagens neste aparelho. Feche a aba, abra o EduPlay no Chrome e tente de novo.";
+  return "Não consegui ligar as mensagens neste aparelho. Tente de novo; se repetir, avise o suporte com o código abaixo para a gente saber o motivo exato." + sufixo;
 }

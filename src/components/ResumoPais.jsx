@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { doc, getDoc, setDoc, collection, query, orderBy, limit, getDocs } from "firebase/firestore";
+import { doc, getDoc, setDoc, updateDoc, serverTimestamp, collection, query, orderBy, limit, getDocs } from "firebase/firestore";
 import { db } from "../services/firebaseDb";
 import { proximosResumos } from "../utils/datas";
 import { normalizarFrequencias, algumaFrequenciaLigada } from "../utils/resumoFrequencias";
@@ -150,6 +150,141 @@ export function dataDoResumo(r) {
   return dataCurta(r?.criadoEm);
 }
 
+
+/**
+ * Caixa de mensagens do painel: mensagens da equipe ficam guardadas
+ * aqui mesmo sem notificação no celular. Nova tem selo; tocar abre e
+ * marca como lida. Sem mensagem, a caixa não ocupa espaço.
+ */
+export function CaixaMensagens({ c, uid }) {
+  const [itens, setItens] = useState([]);
+  const [aberta, setAberta] = useState("");
+  useEffect(() => {
+    if (!uid) return;
+    let vivo = true;
+    getDocs(query(collection(db, "responsaveis", uid, "mensagens"), orderBy("criadoEm", "desc"), limit(20)))
+      .then((snap) => { if (vivo) setItens(snap.docs.map((d) => ({ id: d.id, ...d.data() }))); })
+      .catch(() => { if (vivo) setItens([]); });
+    return () => { vivo = false; };
+  }, [uid]);
+  if (!itens.length) return null;
+  const novas = itens.filter((m) => !m.lidaEm).length;
+  const alternar = async (m) => {
+    const vaiAbrir = aberta !== m.id;
+    setAberta(vaiAbrir ? m.id : "");
+    if (vaiAbrir && !m.lidaEm) {
+      setItens((lista) => lista.map((x) => x.id === m.id ? { ...x, lidaEm: new Date() } : x));
+      await updateDoc(doc(db, "responsaveis", uid, "mensagens", m.id), { lidaEm: serverTimestamp() })
+        .catch(() => {});
+    }
+  };
+  return (
+    <div style={{ background: c.card, border: `1.5px solid ${c.borda}`, borderRadius: 16, padding: "14px 16px", boxSizing: "border-box", marginBottom: 16 }}>
+      <p style={{ margin: "0 0 6px", fontSize: "0.75rem", fontWeight: 800, color: c.textoSub, textTransform: "uppercase", letterSpacing: 1 }}>
+        ✉️ Mensagens do EduPlay{novas ? ` · ${novas} nova(s)` : ""}
+      </p>
+      {itens.map((m, i) => (
+        <div key={m.id} style={{ borderTop: i ? `1px solid ${c.borda}` : "none" }}>
+          <button onClick={() => alternar(m)} aria-expanded={aberta === m.id}
+            style={{ all: "unset", cursor: "pointer", display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%", gap: 8, padding: "12px 0", boxSizing: "border-box", minHeight: 48 }}>
+            <span style={{ fontSize: "0.9rem", fontWeight: 900, color: c.texto, lineHeight: 1.45, overflowWrap: "anywhere" }}>
+              {!m.lidaEm && <span style={{ background: "#DC2626", color: "#fff", borderRadius: 999, padding: "2px 8px", fontSize: "0.7rem", marginRight: 8 }}>NOVA</span>}
+              {m.titulo || "Mensagem do EduPlay"}
+            </span>
+            <span style={{ fontSize: "0.78rem", fontWeight: 800, color: c.textoSub, flexShrink: 0 }}>
+              {dataCurta(m.criadoEm)} {aberta === m.id ? "▾" : "▸"}
+            </span>
+          </button>
+          {aberta === m.id && (
+            <div style={{ padding: "0 0 14px" }}>
+              {m.imagem && <img src={m.imagem} alt="Card do EduPlay" style={{ display: "block", width: "100%", aspectRatio: "2 / 1", objectFit: "cover", borderRadius: 12, marginBottom: 10 }} />}
+              <p style={{ margin: 0, fontSize: "0.88rem", color: c.texto, lineHeight: 1.6, overflowWrap: "anywhere" }}>{m.corpo}</p>
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * Card flutuante para ativar notificações: aparece em toda visita
+ * enquanto este aparelho não estiver registrado (novos usuários e
+ * quem ainda não permitiu). Não bloqueia o uso: "Agora não" fecha só
+ * nesta visita (sessionStorage) e volta na próxima. Depois que
+ * permitir e registrar, não aparece mais neste aparelho.
+ */
+export function CardFlutuanteNotificacoes({ c, uid }) {
+  const [visivel, setVisivel] = useState(false);
+  const [ocupado, setOcupado] = useState(false);
+  const [erro, setErro] = useState("");
+  useEffect(() => {
+    if (!uid) return;
+    let vivo = true;
+    try {
+      if (sessionStorage.getItem("eduplay-card-notificacoes-fechado") === "1") return;
+    } catch (_) { /* sem sessionStorage, mostra mesmo assim */ }
+    (async () => {
+      const push = await import("../services/push");
+      if (!push.pushConfigurado() || !push.pushSuportado()) return;
+      const atual = await push.estadoMensagens(uid).catch(() => null);
+      // Só some de vez quando este aparelho está registrado.
+      if (vivo && atual && atual.estado !== "ligado") setVisivel(true);
+    })();
+    return () => { vivo = false; };
+  }, [uid]);
+  if (!visivel) return null;
+  const fecharNestaVisita = () => {
+    try { sessionStorage.setItem("eduplay-card-notificacoes-fechado", "1"); } catch (_) {}
+    setVisivel(false);
+  };
+  const ativar = async () => {
+    if (ocupado) return;
+    setOcupado(true); setErro("");
+    try {
+      const push = await import("../services/push");
+      const r = await push.ativarPush(uid);
+      if (r === "ativado") { setVisivel(false); return; }
+      setErro(r === "negado"
+        ? "O navegador bloqueou as notificações neste aparelho. Toque no cadeado ao lado do endereço do site → Permissões → Notificações → Permitir, e toque em Ativar de novo."
+        : "Ainda não foi possível ativar. Toque em Ativar de novo e escolha Permitir quando o aparelho perguntar.");
+    } catch (e) {
+      setErro(mensagemErroPush(e));
+    } finally { setOcupado(false); }
+  };
+  return (
+    <div role="complementary" aria-label="Ativar notificações do EduPlay" style={{
+      position: "fixed", left: 12, right: 12, bottom: 12, zIndex: 60,
+      maxWidth: 520, margin: "0 auto", boxSizing: "border-box",
+      background: c.card, border: `2px solid ${c.accent}`, borderRadius: 18,
+      padding: "16px", boxShadow: "0 12px 32px rgba(0,0,0,.28)",
+      fontFamily: "'Nunito', sans-serif",
+    }}>
+      <p style={{ margin: 0, color: c.texto, fontWeight: 900, fontSize: "1rem", lineHeight: 1.45 }}>
+        🔔 Fique por dentro do EduPlay 🌱
+      </p>
+      <p style={{ margin: "6px 0 0", color: c.textoSub, fontSize: "0.88rem", lineHeight: 1.55 }}>
+        Ative as notificações para receber os avisos da semana, o resumo
+        de sexta e as mensagens da equipe neste aparelho. Sem propaganda.
+        Você pode desligar quando quiser em Config.
+      </p>
+      {erro && <p role="alert" style={{ margin: "10px 0 0", color: "#EF4444", fontWeight: 700, fontSize: "0.84rem", lineHeight: 1.5 }}>{erro}</p>}
+      <div style={{ display: "flex", gap: 8, marginTop: 14, flexWrap: "wrap" }}>
+        <button onClick={ativar} disabled={ocupado} style={{
+          flex: "1 1 160px", minHeight: 52, borderRadius: 12, border: "none",
+          background: c.accent, color: "#fff", fontWeight: 900, fontSize: "0.95rem",
+          cursor: ocupado ? "wait" : "pointer", fontFamily: "'Nunito', sans-serif",
+        }}>{ocupado ? "Ativando..." : "🔔 Ativar notificações"}</button>
+        <button onClick={fecharNestaVisita} disabled={ocupado} style={{
+          flex: "1 1 120px", minHeight: 52, borderRadius: 12,
+          border: `2px solid ${c.borda}`, background: "transparent", color: c.texto,
+          fontWeight: 900, fontSize: "0.95rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif",
+        }}>Agora não</button>
+      </div>
+    </div>
+  );
+}
+
 /** Visão: últimos resumos recebidos */
 export function CaixaResumos({ c, uid, continuarNasFerias = false }) {
   const [itens, setItens] = useState(null);
@@ -182,6 +317,9 @@ export function CaixaResumos({ c, uid, continuarNasFerias = false }) {
   const todosDesligados = freqs !== null && !algumaFrequenciaLigada(freqs);
 
   return (
+    <>
+    <CaixaMensagens c={c} uid={uid} />
+    <CardFlutuanteNotificacoes c={c} uid={uid} />
     <div style={{ background: c.card, border: `1.5px solid ${c.borda}`, borderRadius: 16, padding: "14px 16px", boxSizing: "border-box" }}>
       <p style={{ margin: "0 0 6px", fontSize: "0.75rem", fontWeight: 800, color: c.textoSub, textTransform: "uppercase", letterSpacing: 1 }}>
         📬 Seus resumos
@@ -256,6 +394,7 @@ export function CaixaResumos({ c, uid, continuarNasFerias = false }) {
         );
       })}
     </div>
+    </>
   );
 }
 

@@ -181,6 +181,16 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // -- Caixa de mensagens do painel (manual do admin; servidor grava,
+    // só o próprio responsável lê e marca como lida) --
+    match /responsaveis/{uid}/mensagens/{mensagemId} {
+      allow read: if autenticado() && request.auth.uid == uid;
+      allow update: if autenticado() && request.auth.uid == uid &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lidaEm']) &&
+        request.resource.data.lidaEm == request.time;
+      allow create, delete: if false;
+    }
+
     // -- Resumos para os pais (gerados pelo servidor; só o próprio responsável lê) --
     match /resumos/{uid}/itens/{itemId} {
       allow read: if autenticado() && request.auth.uid == uid;

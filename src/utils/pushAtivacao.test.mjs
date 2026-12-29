@@ -30,11 +30,27 @@ test("ativação não estoura o limite de 5 tokens das rules", () => {
   assert.deepEqual(tokensComNovo(null, novo), [novo]);
 });
 
-test("erro de ativação vira causa acionável, sem token", () => {
+test("erro de ativação vira causa acionável, com código exato e sem genérico", () => {
   assert.match(mensagemErroPush({ code: "permission-denied" }), /guardar este aparelho/);
   assert.match(mensagemErroPush({ code: "messaging/failed-service-worker-registration" }), /registrar o serviço de avisos/);
   assert.match(mensagemErroPush(new Error("InvalidStateError: applicationServerKey")), /chave de avisos/);
   assert.doesNotMatch(mensagemErroPush({ code: "permission-denied" }), /Confira a conexão/);
+  // AbortError do Chrome: "permission denied" com espaço (print 29/12).
+  const abort = Object.assign(new Error("Registration failed - permission denied"), { name: "AbortError" });
+  assert.match(mensagemErroPush(abort), /notificações do Chrome/);
+  assert.match(mensagemErroPush(abort), /código do erro: AbortError/);
+  assert.match(mensagemErroPush(new TypeError("Failed to register a ServiceWorker for scope")), /registrar o serviço de avisos/);
+  assert.match(mensagemErroPush(new TypeError("Failed to fetch")), /conexão falhou/);
+  assert.match(mensagemErroPush(new Error("Conta não encontrada.")), /cadastro da sua conta/);
+  // Nunca mais o genérico "feche a aba" engolindo a causa.
+  for (const e of [abort, new Error("qualquer coisa"), { code: "x/y" }]) {
+    assert.doesNotMatch(mensagemErroPush(e), /Feche a aba/);
+    assert.match(mensagemErroPush(e), /código do erro:/);
+  }
+  // Inscrição antiga com chave diferente: cancela e tenta uma vez.
+  const servico = ler("src/services/push.js");
+  assert.match(servico, /getSubscription/);
+  assert.match(servico, /unsubscribe/);
 });
 
 test("token pede registro explícito do SW de push", () => {

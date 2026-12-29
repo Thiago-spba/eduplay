@@ -70,7 +70,22 @@ async function registroPush() {
 async function tokenAtual(m) {
   const { getToken } = await import("firebase/messaging");
   const serviceWorkerRegistration = await registroPush();
-  return getToken(m, { vapidKey: CHAVE_VAPID, serviceWorkerRegistration });
+  try {
+    return await getToken(m, { vapidKey: CHAVE_VAPID, serviceWorkerRegistration });
+  } catch (primeiroErro) {
+    // Inscrição antiga com chave diferente (ou registro travado no
+    // aparelho) faz o getToken falhar para sempre, mesmo com a
+    // permissão liberada. Cancela a inscrição atual e tenta UMA vez
+    // de novo; se falhar outra vez, o erro sobe com o código exato.
+    try {
+      const inscricao = await serviceWorkerRegistration.pushManager?.getSubscription();
+      if (!inscricao) throw primeiroErro;
+      await inscricao.unsubscribe();
+    } catch (_) {
+      throw primeiroErro;
+    }
+    return getToken(m, { vapidKey: CHAVE_VAPID, serviceWorkerRegistration });
+  }
 }
 
 let ouvindoPrimeiroPlano = false;
