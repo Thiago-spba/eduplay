@@ -275,6 +275,42 @@ test("responsável: criação legítima e config dentro das faixas", async () =>
   await assertFails(updateDoc(ref, { resumoFrequencias: { diario: "sim" } }));
   await assertFails(updateDoc(ref, { resumoFrequencias: { diario: true, anual: true } }));
 });
+test("responsável: chavinha de mensagens só do próprio, com data do servidor", async () => {
+  const ref = doc(paiEmail(), "responsaveis/pai1");
+  const token = "t".repeat(30);
+  await assertSucceeds(updateDoc(ref, {
+    consentimentoMensagens: true,
+    consentimentoMensagensEm: serverTimestamp(),
+    pushTokens: [token],
+  }));
+  await assertSucceeds(updateDoc(ref, {
+    consentimentoMensagens: false,
+    consentimentoMensagensEm: serverTimestamp(),
+    pushTokens: [],
+    pushLembrar: null,
+  }));
+  await assertFails(updateDoc(ref, { consentimentoMensagens: "sim" }));
+  await assertFails(updateDoc(ref, {
+    consentimentoMensagens: true,
+    consentimentoMensagensEm: Timestamp.fromMillis(Date.now() - 864e5),
+  }));
+  const estranhoRef = doc(estranho(), "responsaveis/pai1");
+  await assertFails(updateDoc(estranhoRef, {
+    consentimentoMensagens: false,
+    consentimentoMensagensEm: serverTimestamp(),
+    pushTokens: [],
+  }));
+  // Conta nova não nasce com consentimento/token forjados.
+  const novo = env.authenticatedContext("paiNovo3", { email: "n3@exemplo.com" }).firestore();
+  await assertFails(setDoc(doc(novo, "responsaveis/paiNovo3"), {
+    email: "n3@exemplo.com", nomeResponsavel: "Novo", photoURL: "",
+    aceitouTermos: true, aceitouECA: true, plano: "trial", status: "ativo",
+    consentimentoMensagens: true,
+    consentimentoMensagensEm: serverTimestamp(),
+    pushTokens: [token],
+    atualizadoEm: serverTimestamp(),
+  }));
+});
 test("responsável: limiteMissoes absurdo, plano premium, campo extra e delete negados", async () => {
   const ref = doc(paiEmail(), "responsaveis/pai1");
   await assertFails(updateDoc(ref, { limiteMissoes: 99 }));

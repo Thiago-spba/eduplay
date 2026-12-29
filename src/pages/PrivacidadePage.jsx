@@ -289,7 +289,10 @@ Thiago Fernando, respons&#225;vel pelo EduPlay (eduplay.olloapp.com.br)
               <strong style={{ color: cor.titulo }}>
                 C&#243;digo do aparelho para avisos (push)
               </strong>{" "}
-              &#8212; s&#243; se voc&#234; ativar os avisos no painel. &#201;
+              &#8212; s&#243; se voc&#234; ligar a chavinha &#8220;Aceitar
+              mensagens do EduPlay&#8221; no painel e autorizar o
+              navegador. Guardamos tamb&#233;m essa escolha e a data em
+              que ela foi ligada ou desligada. &#201;
               um c&#243;digo gerado pelo navegador para entregar a
               notifica&#231;&#227;o naquele aparelho (resumos na quarta
               &#224;s 20h e na sexta &#224;s 16h e, se o plano for Pix, um
@@ -298,9 +301,12 @@ Thiago Fernando, respons&#225;vel pelo EduPlay (eduplay.olloapp.com.br)
               dois avisos por dia (10h e 18h) durante os 3 dias de
               car&#234;ncia, para regularizar o pagamento). N&#227;o revela sua
               localiza&#231;&#227;o nem seus contatos. Voc&#234; pode
-              desativar a qualquer momento em Painel &#8594; Config
-              &#8594; Avisos no celular; c&#243;digos que param de
-              funcionar s&#227;o removidos automaticamente.
+              desligar a qualquer momento em Painel &#8594; Config
+              &#8594; Aceitar mensagens do EduPlay: isso para as
+              mensagens em todos os aparelhos, sem apagar sua conta, e
+              os c&#243;digos dos aparelhos s&#227;o removidos.
+              C&#243;digos que param de funcionar tamb&#233;m s&#227;o
+              removidos automaticamente.
             </Li>
             <Li>
               <strong style={{ color: cor.titulo }}>Dados de pagamento</strong>{" "}

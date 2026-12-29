@@ -233,6 +233,14 @@ export default function AdminPage({ userPai }) {
   const navigate = useNavigate();
   const [abaAdmin, setAbaAdmin] = useState("familias");
   const { tema, alternarTema } = useTema();
+  // Mensagem manual para o próprio admin com o painel aberto também
+  // precisa aparecer: mesmo ouvinte de primeiro plano do responsável.
+  useEffect(() => {
+    if (!userPai?.uid) return;
+    import("../services/push")
+      .then((push) => push.prepararRecebimentoPush(userPai.uid))
+      .catch(() => {});
+  }, [userPai?.uid]);
   const e = tema === "escuro";
 
   const c = {
@@ -360,7 +368,7 @@ export default function AdminPage({ userPai }) {
         }}
       >
         <nav aria-label="Áreas do administrador" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          {[["familias", "👨‍👩‍👧 Famílias"], ["revisao", "🧑‍🏫 Revisão e interessados"]].map(([id, nome]) => (
+          {[["familias", "✉️ Mensagens e famílias"], ["revisao", "🧑‍🏫 Revisão"], ["interessados", "📧 Interessados"]].map(([id, nome]) => (
             <button key={id} onClick={() => setAbaAdmin(id)} style={{
               minHeight: 46, padding: "10px 15px", borderRadius: 999, cursor: "pointer",
               border: `2px solid ${abaAdmin === id ? c.accent : c.borda}`,
@@ -370,12 +378,9 @@ export default function AdminPage({ userPai }) {
             }}>{nome}</button>
           ))}
         </nav>
-        {abaAdmin === "familias" ? <AdminFamilias c={c} /> : (
-          <>
-            <FilaRevisao c={c} />
-            <ListaInteressadosDemo c={c} />
-          </>
-        )}
+        {abaAdmin === "familias" ? <AdminFamilias c={c} />
+          : abaAdmin === "revisao" ? <FilaRevisao c={c} />
+          : <ListaInteressadosDemo c={c} />}
 
       </main>
 

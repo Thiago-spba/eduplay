@@ -16,7 +16,7 @@ test("permissão de notificação só é pedida no painel, nunca na inicial", ()
   const servico = ler("src/services/push.js");
   assert.match(servico, /Notification\.requestPermission\(\)/);
   const painel = ler("src/components/ResumoPais.jsx");
-  assert.match(painel, /Avisos no celular/);
+  assert.match(painel, /Aceitar mensagens do EduPlay/);
   assert.match(painel, /quarta às 20h e sexta às 16h/);
 });
 
@@ -38,10 +38,10 @@ test("token só do próprio responsável, com limite nas regras", () => {
 
 test("chave pública VAPID embutida libera ativação quando suportado", () => {
   const painel = ler("src/components/ResumoPais.jsx");
-  assert.match(painel, /estão sendo preparados/);
-  assert.match(painel, /Ativar avisos neste aparelho/);
-  assert.match(painel, /if \(!push\.pushConfigurado\(\)\) return setEstado\("preparando"\)/);
-  assert.match(painel, /if \(!push\.pushSuportado\(\)\) return setEstado\("nao-suportado"\)/);
+  assert.match(painel, /ainda estão sendo preparadas/);
+  assert.match(painel, /Receber também neste aparelho/);
+  assert.match(painel, /push\.estadoMensagens\(uid\)/);
+  assert.match(ler("src/services/push.js"), /estadoChaveMensagens\(\{/);
   const servico = ler("src/services/push.js");
   assert.match(servico, /VITE_FIREBASE_VAPID_KEY/);
   const chave = servico.match(/CHAVE_PUBLICA_EMBUTIDA = "([A-Za-z0-9_-]+)"/)?.[1] || "";
@@ -54,7 +54,7 @@ test("chave pública VAPID embutida libera ativação quando suportado", () => {
 test("privacidade explica o código do aparelho para avisos", () => {
   const privacidade = ler("src/pages/PrivacidadePage.jsx");
   assert.match(privacidade, /digo do aparelho para avisos \(push\)/);
-  assert.match(privacidade, /Avisos no celular/);
+  assert.match(privacidade, /Aceitar\s+mensagens do EduPlay/);
 });
 
 // Personalização aprovada pelo Thiago em 28/12/2026: cara do EduPlay
@@ -76,4 +76,18 @@ test("push personalizado: ícone, badge, imagem e clique na seção certa", () =
   const painel = ler("src/pages/PaisPage.jsx");
   assert.match(painel, /URLSearchParams\(window\.location\.search\)\.get\("secao"\)/);
   assert.ok(fs.existsSync(path.join(repo, "scripts/gerar-badge.py")));
+});
+
+
+test("desligar a chavinha barra todo envio no servidor, inclusive manual/teste", () => {
+  const servidor = ler("functions/index.js");
+  // resumo quarta/sexta, Pix e carência conferem o consentimento
+  assert.ok((servidor.match(/if \(!consentimentoMensagensAtivo\(resp\)\) continue/g) || []).length >= 3);
+  assert.match(servidor, /tokensConsentidosAtuais/);
+  assert.match(servidor, /confirmarConsentimentoAtual/);
+  assert.match(ler("functions/pushTeste.js"), /consentimentoMensagensAtivo\(responsavel\)/);
+  assert.match(ler("functions/adminFamilias.js"), /consentimentoMensagens: consentimentoMensagensAtivo\(responsavel\)/);
+  const regras = ler("firestore.rules");
+  assert.match(regras, /'consentimentoMensagens', 'consentimentoMensagensEm'/);
+  assert.match(regras, /d\.consentimentoMensagensEm == request\.time/);
 });

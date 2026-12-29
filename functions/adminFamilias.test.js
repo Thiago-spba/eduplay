@@ -105,7 +105,7 @@ test('envio manual completo: todos/individual, push, limite e resultado por dest
     tokensPorFamilia: new Map([['ok', ['t'.repeat(30)]], ['limite', ['u'.repeat(30)]]]),
     reivindicarLimite: async (f) => f.id !== 'limite',
     liberarLimite: async () => {},
-    enviar: async (payload) => { enviados.push(payload); return { successCount: 1, failureCount: 0 } },
+    enviar: async (payload) => { enviados.push(payload); return { successCount: 1, failureCount: 0, responses: payload.tokens.map(() => ({ success: true })) } },
   })
   assert.equal(enviados.length, 1)
   assert.equal(enviados[0].data.title, 'Olá')
@@ -116,5 +116,126 @@ test('envio manual completo: todos/individual, push, limite e resultado por dest
     ['Ana', 'ignorado', 'limite_diario'],
     ['Lead', 'ignorado', 'interessado_demo'],
   ])
-  assert.match(resultados[1].motivoTexto, /sem avisos push/)
+  assert.match(resultados[1].motivoTexto, /nenhum aparelho registrado/)
+})
+
+
+test('admin reflete chavinha: explícita, legado, sem aparelho e e-mail separado', () => {
+  const base = { criancas: [], agora: AGORA }
+  const desligada = resumirFamilia({ uid: 'u1', responsavel: {
+    nomeResponsavel: 'A', email: 'a@exemplo.com', status: 'ativo',
+    consentimentoMensagens: false,
+    consentimentoMensagensEm: ts('2026-12-29T08:00:00-03:00'),
+    pushTokens: ['t'.repeat(30)],
+  }, ...base })
+  assert.equal(desligada.consentimentoMensagens, false)
+  assert.equal(desligada.aparelhosPush, 1)
+  assert.equal(desligada.mensagensAtivas, false)
+  assert.match(desligada.consentimentoMensagensEm, /^2026-12-29T11:00:00/)
+
+  const ligadaSemAparelho = resumirFamilia({ uid: 'u2', responsavel: {
+    nomeResponsavel: 'B', email: 'b@exemplo.com', status: 'ativo',
+    consentimentoMensagens: true, emailMarketing: false, pushTokens: [],
+  }, ...base })
+  assert.equal(ligadaSemAparelho.consentimentoMensagens, true)
+  assert.equal(ligadaSemAparelho.mensagensAtivas, false)
+
+  const legado = resumirFamilia({ uid: 'u3', responsavel: {
+    nomeResponsavel: 'C', email: 'c@exemplo.com', status: 'ativo',
+    pushTokens: ['t'.repeat(30)],
+  }, ...base })
+  assert.equal(legado.consentimentoMensagens, true)
+  assert.equal(legado.mensagensAtivas, true)
+})
+
+test('manual: desligar entre listagem e envio barra e devolve o limite', async () => {
+  const { processarEnvioMensagemManual, validarMensagemManual, apresentacaoMensagemManual } = require('./adminFamilias')
+  const validacao = validarMensagemManual({ cardId: 'ritmo', titulo: 'Olá', corpo: 'Mensagem acolhedora para a família.' })
+  const visual = apresentacaoMensagemManual(validacao.card, validacao.destino)
+  let liberou = 0
+  let enviou = 0
+  const resultados = await processarEnvioMensagemManual({
+    familias: [{ id: 'ok', responsavel: 'Maria', tipo: 'familia', status: 'ativo', pushAtivado: true, consentimentoMensagens: true }],
+    tokensPorFamilia: new Map([['ok', ['t'.repeat(30)]]]),
+    validacao, visual,
+    reivindicarLimite: async () => true,
+    liberarLimite: async () => { liberou++ },
+    confirmarConsentimentoAtual: async () => ({ ok: false, motivo: 'sem_consentimento' }),
+    enviar: async () => { enviou++; return { successCount: 1, failureCount: 0 } },
+  })
+  assert.equal(enviou, 0)
+  assert.equal(liberou, 1)
+  assert.equal(resultados[0].motivo, 'sem_consentimento')
+  assert.match(resultados[0].motivoTexto, /chavinha.*desligada/)
+})
+
+
+test('manual parcial não é sucesso: código por aparelho e token morto removido', async () => {
+  const { processarEnvioMensagemManual, validarMensagemManual, apresentacaoMensagemManual } = require('./adminFamilias')
+  const validacao = validarMensagemManual({ cardId: 'boas-vindas', titulo: 'Olá 🌱', corpo: 'Mensagem acolhedora para a família.' })
+  const visual = apresentacaoMensagemManual(validacao.card, validacao.destino)
+  const tokenBom = 'b'.repeat(30)
+  const tokenMorto = 'm'.repeat(30)
+  let liberou = 0
+  const removidos = []
+  const resultados = await processarEnvioMensagemManual({
+    familias: [{ id: 'ok', responsavel: 'Maria', tipo: 'familia', status: 'ativo', pushAtivado: true, consentimentoMensagens: true }],
+    tokensPorFamilia: new Map([['ok', [tokenBom, tokenMorto]]]),
+    validacao, visual, agora: 456,
+    reivindicarLimite: async () => true,
+    liberarLimite: async () => { liberou++ },
+    limparTokensMortos: async (familia, mortos) => { removidos.push(...mortos); return mortos.length },
+    enviar: async (payload) => {
+      // Payload manual válido: tudo texto, imagem/ícone https, link interno.
+      assert.ok(Object.values(payload.data).every(v => typeof v === 'string'))
+      assert.match(payload.data.image, /^https:\/\/eduplay\.olloapp\.com\.br\/push\/.+\.jpg$/)
+      assert.match(payload.data.icon, /icon-push-512\.png$/)
+      assert.match(payload.data.badge, /badge-96\.png$/)
+      assert.equal(payload.webpush.fcmOptions.link, 'https://eduplay.olloapp.com.br/pais?secao=visao')
+      return {
+        successCount: 1, failureCount: 1,
+        responses: [
+          { success: true },
+          { success: false, error: { code: 'messaging/registration-token-not-registered', message: 'Requested entity was not found.' } },
+        ],
+      }
+    },
+  })
+  assert.equal(resultados[0].status, 'parcial_firebase')
+  assert.equal(resultados[0].aparelhos, 1)
+  assert.equal(resultados[0].falhas, 1)
+  assert.equal(resultados[0].exibidoConfirmado, false)
+  assert.equal(resultados[0].diagnostico[1].codigo, 'messaging/registration-token-not-registered')
+  assert.match(resultados[0].diagnostico[1].orientacao, /desligar e ligar de novo/)
+  assert.deepEqual(removidos, [tokenMorto])
+  assert.equal(resultados[0].tokensMortosRemovidos, 1)
+  assert.equal(JSON.stringify(resultados).includes(tokenMorto), false)
+  // Parcial alcançou um aparelho: limite do dia continua usado.
+  assert.equal(liberou, 0)
+})
+
+test('manual todos recusados: falhou com códigos, limite devolvido', async () => {
+  const { processarEnvioMensagemManual, validarMensagemManual, apresentacaoMensagemManual } = require('./adminFamilias')
+  const validacao = validarMensagemManual({ cardId: 'ritmo', titulo: 'Olá', corpo: 'Mensagem acolhedora para a família.' })
+  const visual = apresentacaoMensagemManual(validacao.card, validacao.destino)
+  let liberou = 0
+  const resultados = await processarEnvioMensagemManual({
+    familias: [{ id: 'ok', responsavel: 'Maria', tipo: 'familia', status: 'ativo', pushAtivado: true, consentimentoMensagens: true }],
+    tokensPorFamilia: new Map([['ok', ['a'.repeat(30), 'b'.repeat(30)]]]),
+    validacao, visual,
+    reivindicarLimite: async () => true,
+    liberarLimite: async () => { liberou++ },
+    limparTokensMortos: async () => 2,
+    enviar: async () => ({
+      successCount: 0, failureCount: 2,
+      responses: [
+        { success: false, error: { code: 'messaging/registration-token-not-registered', message: 'not found' } },
+        { success: false, error: { code: 'messaging/invalid-registration-token', message: 'invalid' } },
+      ],
+    }),
+  })
+  assert.equal(resultados[0].status, 'falhou')
+  assert.match(resultados[0].motivoTexto, /recusou todos os 2 aparelho\(s\)/)
+  assert.match(resultados[0].motivoTexto, /registration-token-not-registered/)
+  assert.equal(liberou, 1)
 })

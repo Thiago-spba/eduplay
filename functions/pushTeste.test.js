@@ -252,7 +252,7 @@ test('tipo inválido, sem token e FCM sem sucesso viram erro visível', async ()
   })
   await assert.rejects(
     executarPushTesteAdmin(semToken.deps),
-    (e) => e.code === 'failed-precondition' && /Ativar avisos/.test(e.message),
+    (e) => e.code === 'failed-precondition' && /chavinha.*desligada/.test(e.message),
   )
   assert.deepEqual(semToken.chamadas.envios, [])
 
@@ -296,4 +296,29 @@ test('diagnóstico parcial mostra código por aparelho sem expor token', async (
     detalhe: 'Token morto',
   })
   assert.equal(JSON.stringify(r).includes(token(2)), false)
+})
+
+
+test('teste admin respeita chavinha desligada mesmo com token antigo', async () => {
+  const desligado = deps({
+    lerResponsavel: async () => ({
+      status: 'ativo', consentimentoMensagens: false, pushTokens: [token(1)],
+    }),
+  })
+  await assert.rejects(
+    executarPushTesteAdmin(desligado.deps),
+    (e) => e.code === 'failed-precondition' && /chavinha.*desligada/.test(e.message),
+  )
+  assert.deepEqual(desligado.chamadas.envios, [])
+
+  const ligadaSemAparelho = deps({
+    lerResponsavel: async () => ({
+      status: 'ativo', consentimentoMensagens: true, pushTokens: [],
+    }),
+  })
+  await assert.rejects(
+    executarPushTesteAdmin(ligadaSemAparelho.deps),
+    (e) => e.code === 'failed-precondition' && /nenhum aparelho está registrado/.test(e.message),
+  )
+  assert.deepEqual(ligadaSemAparelho.chamadas.envios, [])
 })
