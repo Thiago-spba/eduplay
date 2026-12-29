@@ -271,7 +271,6 @@ const MOTIVOS_MENSAGEM_MANUAL = {
   sem_consentimento: 'Guardada na caixa de mensagens do painel: chavinha desligada, sem notificação no celular. A família vê ao entrar no painel.',
   conta_inativa: 'Não recebeu: conta desativada ou excluída.',
   interessado_demo: 'Não recebeu: interessado do demo ainda não tem cadastro/push.',
-  limite_diario: 'Não recebeu: limite de 1 mensagem manual hoje já usado.',
   falhou: 'Não recebeu: o Firebase recusou o envio para os aparelhos.',
 }
 function motivoNaoRecebeMensagem(familia) {
@@ -331,10 +330,10 @@ function diagnosticarEnvioFCM(envio, tokens) {
 }
 
 // Caminho completo testável sem Firebase real: seleção, consentimento,
-// limite, payload e resultado por destinatário. O index injeta banco/FCM.
+// payload e resultado por destinatário. O index injeta banco/FCM.
 async function processarEnvioMensagemManual({
   familias = [], tokensPorFamilia = new Map(), validacao, visual,
-  reivindicarLimite, liberarLimite, enviar, agora = Date.now(),
+  enviar, agora = Date.now(),
   confirmarConsentimentoAtual = null,
   limparTokensMortos = null,
   guardarMensagemPainel = null,
@@ -347,14 +346,10 @@ async function processarEnvioMensagemManual({
       resultados.push({ ...base, status: 'ignorado', motivo, motivoTexto: MOTIVOS_MENSAGEM_MANUAL[motivo] })
       continue
     }
-    if (!(await reivindicarLimite(familia))) {
-      resultados.push({ ...base, status: 'ignorado', motivo: 'limite_diario', motivoTexto: MOTIVOS_MENSAGEM_MANUAL.limite_diario })
-      continue
-    }
     let tokens = recebePushMensagem(familia)
       ? tokensPushValidos({ pushTokens: tokensPorFamilia.get(familia.id) || [] }) : []
     // A família pode desligar a chavinha entre a listagem e o envio:
-    // confere de novo antes de mandar e devolve o limite se barrou.
+    // confere de novo antes de mandar.
     // Sem aparelho não barra mais: a mensagem fica na caixa do painel.
     if (tokens.length && confirmarConsentimentoAtual) {
       const atual = await confirmarConsentimentoAtual(familia, tokens)
@@ -380,7 +375,6 @@ async function processarEnvioMensagemManual({
       ? `/pais?secao=visao&mensagem=${encodeURIComponent(mensagemPainelId)}`
       : visual.url
     if (!tokens.length) {
-      if (!guardadoPainel) await liberarLimite(familia)
       resultados.push({
         ...base,
         status: guardadoPainel ? 'guardado_painel' : 'falhou',
@@ -417,7 +411,6 @@ async function processarEnvioMensagemManual({
       // aparece como parcial, com código e orientação por aparelho.
       const status = aceitos === 0 ? 'falhou'
         : falhas > 0 ? 'parcial_firebase' : 'aceito_firebase'
-      if (status === 'falhou' && !guardadoPainel) await liberarLimite(familia)
       const codigos = [...new Set(diagnostico.filter(d => !d.aceito).map(d => d.codigo))]
       resultados.push({
         ...base, status, guardadoPainel,
@@ -438,7 +431,6 @@ async function processarEnvioMensagemManual({
         }),
       })
     } catch (err) {
-      if (!guardadoPainel) await liberarLimite(familia)
       const codigo = String(err.code || 'erro-envio').slice(0, 120)
       resultados.push({
         ...base, status: 'falhou', motivo: codigo, guardadoPainel,
@@ -456,10 +448,6 @@ async function processarEnvioMensagemManual({
   return resultados
 }
 
-function chaveLimiteMensagem(uid, agora = new Date()) {
-  const dia = agora.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
-  return `${uid}_${dia}`
-}
 
 function validarSolicitacaoFinanceira(dados = {}) {
   const tipo = ['cancelamento', 'estorno'].includes(dados.tipo) ? dados.tipo : null
@@ -524,7 +512,6 @@ module.exports = {
   orientacaoErroFCM,
   diagnosticarEnvioFCM,
   MOTIVOS_MENSAGEM_MANUAL,
-  chaveLimiteMensagem,
   validarSolicitacaoFinanceira,
   validarPedidoFinanceiroResponsavel,
   registroAuditoria,

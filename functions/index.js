@@ -27,7 +27,7 @@ const { executarPushTesteAdmin } = require('./pushTeste')
 const {
   CARDS_MENSAGEM_MANUAL, MODELOS_FINANCEIROS, resumirFamilia, resumirInteressado,
   filtrarFamilias, contagensFamilias, validarMensagemManual, apresentacaoMensagemManual,
-  podeReceberMensagemManual, processarEnvioMensagemManual, chaveLimiteMensagem, validarPedidoFinanceiroResponsavel,
+  podeReceberMensagemManual, processarEnvioMensagemManual, validarPedidoFinanceiroResponsavel,
   registroAuditoria,
 } = require('./adminFamilias')
 const { montarGabarito } = require('./diagnostico')
@@ -4624,14 +4624,11 @@ exports.listarFamiliasAdmin = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region
       filtro: request.data?.filtro,
       busca: request.data?.busca,
     })
-    const hojeSP = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
-    const [auditoriaSnap, financeiroSnap, mensagensSnap, cfgPushSnap, limitesSnap] = await Promise.all([
+    const [auditoriaSnap, financeiroSnap, mensagensSnap, cfgPushSnap] = await Promise.all([
       db.collection('adminAuditoria').orderBy('criadoEm', 'desc').limit(50).get().catch(() => ({ docs: [] })),
       db.collection('adminSolicitacoesFinanceiras').orderBy('criadoEm', 'desc').limit(100).get().catch(() => ({ docs: [] })),
       db.collection('adminMensagens').orderBy('criadoEm', 'desc').limit(50).get().catch(() => ({ docs: [] })),
       db.collection('config').doc('push').get().catch(() => null),
-      db.collection('adminMensagemLimites').where('dia', '==', hojeSP).get()
-        .catch(() => ({ docs: [] })),
     ])
     return {
       ok: true,
@@ -4644,9 +4641,7 @@ exports.listarFamiliasAdmin = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region
       financeiro: financeiroSnap.docs.map(serializarRegistroAdmin),
       mensagens: mensagensSnap.docs.map(serializarRegistroAdmin),
       // Estado sempre visível no fluxo de envio: servidor ligado?
-      // Quem já usou o limite de 1 manual hoje?
       pushServidorAtivado: cfgPushSnap?.exists === true && cfgPushSnap.data().ativado === true,
-      limitesMensagemHoje: limitesSnap.docs.map(d => d.data().familiaId).filter(Boolean),
       // Família do próprio admin: padrão óbvio para testar em si mesmo.
       adminFamiliaId: request.auth?.uid || null,
     }
@@ -4789,27 +4784,10 @@ exports.enviarMensagemManualAdmin = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, 
       : filtrarFamilias(familias, { filtro: request.data?.filtro || 'todas' }).slice(0, 200)
     if (!selecionadas.length) throw new HttpsError('invalid-argument', 'Nenhuma família selecionada.')
     const visual = apresentacaoMensagemManual(validacao.card, validacao.destino)
-    const limites = new Map()
     const resultados = await processarEnvioMensagemManual({
       familias: selecionadas,
       tokensPorFamilia: new Map(selecionadas.map(f => [f.id, responsaveisBrutos.get(f.id)?.pushTokens || []])),
       validacao, visual,
-      reivindicarLimite: async (familia) => {
-        const limiteRef = db.collection('adminMensagemLimites').doc(chaveLimiteMensagem(familia.id))
-        limites.set(familia.id, limiteRef)
-        return db.runTransaction(async (tx) => {
-          const snap = await tx.get(limiteRef)
-          if (snap.exists) return false
-          tx.set(limiteRef, {
-            familiaId: familia.id,
-            dia: chaveLimiteMensagem(familia.id).slice(-10),
-            adminEmail: request.auth.token.email,
-            criadoEm: admin.firestore.FieldValue.serverTimestamp(),
-          })
-          return true
-        })
-      },
-      liberarLimite: async (familia) => { await limites.get(familia.id)?.delete().catch(() => {}) },
       confirmarConsentimentoAtual: async (familia, tokens) => {
         const ref = db.collection('responsaveis').doc(familia.id)
         const atuais = await tokensConsentidosAtuais(ref, tokens)

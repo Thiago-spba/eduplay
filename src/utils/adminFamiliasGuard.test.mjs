@@ -11,7 +11,7 @@ test("aba Famílias só no admin e coleções negadas ao cliente", () => {
   assert.match(admin, /AdminFamilias/);
   assert.match(admin, /userPai\.email !== ADMIN_EMAIL/);
   assert.match(tela, /Só você, administrador, vê esta aba/);
-  assert.match(tela, /1 manual por família por dia/);
+  assert.match(tela, /Sem limite diário/);
   assert.match(tela, /Digite EXCLUIR|EXCLUIR para confirmar/);
   assert.match(tela, /EXECUTAR/);
   for (const colecao of ["adminAuditoria", "adminMensagens", "adminMensagemLimites", "adminSolicitacoesFinanceiras"]) {
@@ -25,6 +25,6 @@ test("callables admin exigem admin e não expõem token/código no resumo", () =
     const trecho = index.slice(index.indexOf(`exports.${nome}`), index.indexOf(`exports.${nome}`) + 500);
     assert.match(trecho, /exigirAdmin\(request\)/, nome);
   }
-  assert.match(index, /adminMensagemLimites/);
+  assert.doesNotMatch(index, /adminMensagemLimites|reivindicarLimite/);
   assert.match(index, /X-Idempotency-Key/);
 });

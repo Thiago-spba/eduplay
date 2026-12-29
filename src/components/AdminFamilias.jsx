@@ -106,12 +106,11 @@ export default function AdminFamilias({ c }) {
     () => (dados?.familias || []).filter((f) => f.tipo === "familia"),
     [dados],
   );
-  const limitesHoje = dados?.limitesMensagemHoje || [];
   const familiaEscolhida = todasFamilias.find((f) => f.id === familiaId) || null;
   const escolhidasMensagem = modoEnvio === "todas"
     ? todasFamilias
     : familiaEscolhida ? [familiaEscolhida] : [];
-  const avaliadas = escolhidasMensagem.map((f) => ({ familia: f, ...estadoRecebimento(f, limitesHoje) }));
+  const avaliadas = escolhidasMensagem.map((f) => ({ familia: f, ...estadoRecebimento(f) }));
   const destinatarios = avaliadas.filter((a) => a.recebe);
   const naoDestinatarios = avaliadas.filter((a) => !a.recebe);
 
@@ -308,7 +307,7 @@ export default function AdminFamilias({ c }) {
           notificação no celular; quem ainda não ativou recebe na
           caixa de mensagens do painel, ao entrar — inclusive quem
           desligou a chavinha (sem notificação no celular).
-          Limite: 1 manual por família por dia. A IA só cria
+          Sem limite diário: você decide quantas enviar. A IA só cria
           rascunho — quem aprova e envia é você.
         </p>
         {dados.pushServidorAtivado === false && (
@@ -357,7 +356,7 @@ export default function AdminFamilias({ c }) {
                 style={{ ...input, marginTop: 6 }}>
                 <option value="">— tocar para escolher —</option>
                 {todasFamilias.map((f) => {
-                  const estado = estadoRecebimento(f, limitesHoje);
+                  const estado = estadoRecebimento(f);
                   return (
                     <option key={f.id} value={f.id} disabled={!estado.recebe && f.id !== familiaId}>
                       {f.responsavel}{(f.filhos || []).length ? ` · ${(f.filhos || []).map((x) => x.nome).join(", ")}` : ""}
@@ -653,7 +652,7 @@ export default function AdminFamilias({ c }) {
         <div style={{ display: "flex", flexDirection: "column", gap: 12, marginTop: 16 }}>
           {familias.length === 0 && <p style={{ color: c.textoSub }}>Nenhum cadastro neste filtro/busca.</p>}
           {familias.map((f) => {
-            const estado = estadoRecebimento(f, limitesHoje);
+            const estado = estadoRecebimento(f);
             return (
               <details key={f.id} className="admin-familia" style={{ background: c.card2, border: `1.5px solid ${c.borda}`, borderRadius: 16, padding: 16 }}>
                 <summary style={{ cursor: "pointer", color: c.texto, fontWeight: 900, lineHeight: 1.5, overflowWrap: "anywhere" }}>
