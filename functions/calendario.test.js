@@ -98,7 +98,7 @@ test('virada automatica de bimestre/ano e escolha manual prevalecendo', () => {
   assert.equal(bimestreEfetivo('9bimestre', sp('2027-01-15', 10)), '1bimestre')
 })
 
-const { anoLetivoISO, serieEfetiva } = require('./calendario')
+const { anoLetivoISO, serieEfetiva, dadosVoltarAutomatico } = require('./calendario')
 
 test('virada de ano da serie: automatico em 01/01, manual prevalece', () => {
   const emDez = sp('2026-12-28', 10)
@@ -126,6 +126,24 @@ test('virada de ano da serie: automatico em 01/01, manual prevalece', () => {
   assert.equal(bimestreEfetivo(null, sp('2027-08-10', 10)), '3bimestre')
   // Teto no 9o ano.
   assert.equal(serieEfetiva({ serie: '9ano', serieAno: 2026 }, sp('2027-01-01', 10)), '9ano')
+})
+
+test('voltar ao automatico: limpa manual/ancora/bimestre e recalcula pela ancora', () => {
+  // Caso de producao 28/12/2026: manual 6o/4o bim, automatico ainda 6o.
+  assert.deepEqual(
+    dadosVoltarAutomatico({ serie: '6ano', serieAno: 2026, serieManual: '6ano', serieAutomaticaBase: '6ano', serieAutomaticaAno: 2026, bimestreManual: '4bimestre' }, sp('2026-12-28', 21)),
+    { serie: '6ano', serieAno: 2026, serieManual: null, serieAutomaticaBase: null, serieAutomaticaAno: null, bimestreManual: null },
+  )
+  // Manual segurado em janeiro: voltar usa a ancora e vira 7o.
+  assert.deepEqual(
+    dadosVoltarAutomatico({ serie: '6ano', serieAno: 2027, serieManual: '6ano', serieAutomaticaBase: '7ano', serieAutomaticaAno: 2027, bimestreManual: '1bimestre' }, sp('2027-01-15', 10)),
+    { serie: '7ano', serieAno: 2027, serieManual: null, serieAutomaticaBase: null, serieAutomaticaAno: null, bimestreManual: null },
+  )
+  // Escolha antiga so de bimestre, sem ancora: serie sai do cadastro.
+  assert.equal(
+    dadosVoltarAutomatico({ serie: '6ano', serieAno: 2026, bimestreManual: '4bimestre' }, sp('2027-01-02', 10)).serie,
+    '7ano',
+  )
 })
 
 const { continuarNasFerias, feriasValemISO } = require('./calendario')

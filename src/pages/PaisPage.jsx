@@ -7457,13 +7457,22 @@ export default function PaisPage({ userPai, timer }) {
                             setFilhos((prev) => prev.map((f) => (f.id === filho.id ? { ...f, ...dados } : f)));
                           }
                           try {
-                            const { db } = await import("../services/firebaseDb");
-                            const { doc, setDoc } = await import("firebase/firestore");
+                            // Gravação no servidor: a escrita direta dos 6
+                            // campos falhava nas regras em produção.
                             if (filho?.id) {
-                              await setDoc(doc(db, "criancas", filho.id), dados, { merge: true });
+                              const res = await httpsCallable(functions, "voltarSerieAutomatico")({ criancaId: filho.id });
+                              const serieServidor = res.data?.serie;
+                              if (serieServidor && serieServidor !== serieAuto) {
+                                const dadosServidor = { ...dados, serie: serieServidor, serieAno: res.data.serieAno };
+                                setConfig((prev) => ({ ...prev, serie: serieServidor, serieManual: null, bimestreManual: null }));
+                                localStorage.setItem("eduplay_config_serie", serieServidor);
+                                setFilho((f) => (f ? { ...f, ...dadosServidor } : f));
+                                setFilhos((prev) => prev.map((f) => (f.id === filho.id ? { ...f, ...dadosServidor } : f)));
+                              }
                             }
                             setMsgConfig("");
-                          } catch (_) {
+                          } catch (err) {
+                            console.error("Voltar ao automático:", err?.code || err);
                             setConfig(anterior);
                             localStorage.setItem("eduplay_config_serie", anterior.serie);
                             if (filhoAnterior) {

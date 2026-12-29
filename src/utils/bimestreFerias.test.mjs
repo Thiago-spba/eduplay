@@ -29,6 +29,12 @@ test("escolha manual de serie/bimestre vale e e gravada na crianca", () => {
   assert.match(pais, /const serie = config\.serie;/);
   assert.match(pais, /Escolha do responsável/);
   assert.match(pais, /Voltar ao automático/);
+  // Voltar ao automático grava no servidor: a escrita direta dos 6
+  // campos falhava nas regras em produção (28/12/2026).
+  assert.match(pais, /httpsCallable\(functions, "voltarSerieAutomatico"\)\(\{ criancaId: filho\.id \}\)/);
+  const index = ler("../../functions/index.js");
+  assert.match(index, /exports\.voltarSerieAutomatico = onCall/);
+  assert.match(index, /snap\.data\(\)\.parentId !== request\.auth\.uid/);
   const db = ler("../services/db.js");
   assert.match(db, /export function bimestreEfetivo/);
   const rules = ler("../../firestore.rules");

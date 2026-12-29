@@ -19,7 +19,7 @@ const { validarEmailDemo, estruturaVerificacaoEmailFutura } = require('./emailDe
 const { chaveTrialEmail, decidirRegistroTrial, chaveTrialAparelho, decidirRegistrosTrial } = require('./trialEmail')
 const { ehAdminToken, idFilaRevisao, montarItemFila, itemParaTela } = require('./revisao')
 const { exigirAppCheck } = require('./appcheck')
-const { estadoDescanso, ehFeriadoNacionalISO, ehSextaSP, hojeISO_SP, segundaDaSemanaISO, proximaSegundaISO, bimestreEfetivo, ehFeriasEscolaresISO, continuarNasFerias, serieEfetiva, serieAutomatica, serieManualValida, anoLetivoAtual } = require('./calendario')
+const { estadoDescanso, ehFeriadoNacionalISO, ehSextaSP, hojeISO_SP, segundaDaSemanaISO, proximaSegundaISO, bimestreEfetivo, ehFeriasEscolaresISO, continuarNasFerias, serieEfetiva, serieAutomatica, serieManualValida, anoLetivoAtual, dadosVoltarAutomatico } = require('./calendario')
 const { escolherPontoFraco, temaRevisao, relatorioDiagnostico } = require('./pontosFracos')
 const { periodosDosResumos, periodoAnteriorDe, montarResumo, normalizarFrequencias } = require('./resumo')
 const { decidirPush, montarMensagemPush, montarMensagemRepeticao, decidirAvisoRenovacaoPix, montarMensagemRenovacaoPix, decidirAvisoCarenciaCartao, montarMensagemCarenciaCartao, ajustarForaDoSono, montarApresentacaoPush, tokenMorto, HORARIOS_PUSH, ADIAR_PUSH_HORAS, validarPedidoAdiar } = require('./push')
@@ -1056,6 +1056,32 @@ exports.migrarResponsavel = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region: 
     })
     await batch.commit()
     return { ok: true, migrado: true, criancas: criancasSnap.size }
+  }
+)
+
+// Voltar série/bimestre ao automático. A escrita direta do cliente com
+// os 6 campos (serie, serieAno, serieManual, serieAutomaticaBase,
+// serieAutomaticaAno, bimestreManual) falhava em produção com
+// permission-denied nas regras, prendendo o pai na escolha manual.
+// No servidor, validamos que a criança é do responsável chamador e
+// gravamos com Admin SDK.
+exports.voltarSerieAutomatico = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
+    if (ehAnonimo(request)) throw new HttpsError('permission-denied', 'Acesso restrito ao responsável.')
+    const criancaId = request.data?.criancaId
+    if (!criancaId || typeof criancaId !== 'string' || criancaId.length > 64 || criancaId.includes('/')) {
+      throw new HttpsError('invalid-argument', 'Criança inválida.')
+    }
+    const ref = db.collection('criancas').doc(criancaId)
+    const snap = await ref.get()
+    if (!snap.exists) throw new HttpsError('not-found', 'Perfil não encontrado.')
+    if (snap.data().parentId !== request.auth.uid) {
+      throw new HttpsError('permission-denied', 'Este perfil não pertence a esta conta.')
+    }
+    const dados = dadosVoltarAutomatico(snap.data())
+    await ref.set({ ...dados, atualizadoEm: admin.firestore.FieldValue.serverTimestamp() }, { merge: true })
+    return { ok: true, serie: dados.serie, serieAno: dados.serieAno, bimestre: bimestreEfetivo(null) }
   }
 )
 

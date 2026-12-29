@@ -220,12 +220,24 @@ test("pai edita avatar/prêmio/pausa e renova liberação dentro do teto", async
     atualizadoEm: serverTimestamp(),
   }));
 });
-test("S15: pai não troca parentId, consentimento, nome, série nem pagamento", async () => {
+test("pai escolhe série/bimestre manual e volta ao automático (6 campos)", async () => {
+  const ref = doc(paiEmail(), "criancas/abc123");
+  await assertSucceeds(updateDoc(ref, {
+    serie: "6ano", serieAno: 2026, serieManual: "6ano",
+    serieAutomaticaBase: "6ano", serieAutomaticaAno: 2026, bimestreManual: "4bimestre",
+  }));
+  await assertSucceeds(setDoc(ref, {
+    serie: "6ano", serieAno: 2026, serieManual: null,
+    serieAutomaticaBase: null, serieAutomaticaAno: null, bimestreManual: null,
+  }, { merge: true }));
+  await assertFails(updateDoc(ref, { serieManual: "5ano" }));
+  await assertFails(updateDoc(ref, { serieAutomaticaAno: 1999 }));
+});
+test("S15: pai não troca parentId, consentimento, nome nem pagamento", async () => {
   const ref = doc(paiEmail(), "criancas/abc123");
   await assertFails(updateDoc(ref, { parentId: "outro" }));
   await assertFails(updateDoc(ref, { consentimentoECA: false }));
   await assertFails(updateDoc(ref, { nome: "Outro Nome" }));
-  await assertFails(updateDoc(ref, { serie: "9ano" }));
   await assertFails(updateDoc(ref, { assinaturaAtiva: true }));
   await assertFails(updateDoc(ref, { status: "premium" }));
   await assertFails(updateDoc(ref, {
