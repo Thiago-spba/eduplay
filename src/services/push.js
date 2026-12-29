@@ -44,6 +44,18 @@ export function pushSuportado() {
   );
 }
 
+// Marca local: este aparelho já ativou as notificações nesta conta.
+// O card de ativar só aparece enquanto NÃO ativou; ativou, nunca mais
+// neste aparelho (pedido de Thiago, 29/12/2026). Antes o card só
+// sumia se o token atual batesse com o guardado — token trocado ou
+// falha ao conferir fazia o card voltar mesmo recebendo mensagens.
+const chaveMarca = (uid) => `eduplay-push-ativado-${uid}`;
+export function aparelhoJaAtivou(uid) {
+  try { return Boolean(uid) && localStorage.getItem(chaveMarca(uid)) === "1"; } catch (_) { return false; }
+}
+function marcarAtivado(uid) { try { localStorage.setItem(chaveMarca(uid), "1"); } catch (_) {} }
+function desmarcarAtivado(uid) { try { localStorage.removeItem(chaveMarca(uid)); } catch (_) {} }
+
 export function permissaoPush() {
   return pushSuportado() ? Notification.permission : "unsupported";
 }
@@ -203,6 +215,20 @@ export async function estadoMensagens(uid) {
       const m = await messaging();
       const token = m ? await tokenAtual(m) : null;
       aparelhoRegistrado = Boolean(token && tokensPushValidos(dados).includes(token));
+      // Autorregistro: consentimento ligado + permissão liberada mas
+      // token deste aparelho fora da lista (trocou, foi expulso pelo
+      // limite de aparelhos): grava o token atual em silêncio, sem
+      // pedir permissão de novo. É o que fazia o card reaparecer.
+      if (token && !aparelhoRegistrado) {
+        const ref = doc(db, "responsaveis", uid);
+        await runTransaction(db, async (tx) => {
+          const snap2 = await tx.get(ref);
+          if (!snap2.exists() || !consentimentoMensagensAtivo(snap2.data())) return;
+          tx.update(ref, { pushTokens: tokensComNovo(tokensPushValidos(snap2.data()), token) });
+        });
+        aparelhoRegistrado = true;
+      }
+      if (aparelhoRegistrado) marcarAtivado(uid);
       if (aparelhoRegistrado) await ouvirPushPrimeiroPlano(uid).catch(() => false);
     } catch (_) {
       // Sem conseguir conferir este aparelho, não afirmamos que ele
@@ -269,6 +295,7 @@ export async function ativarPush(uid) {
       pushTokens: tokensComNovo(tokensAnteriores, token),
     });
   });
+  marcarAtivado(uid);
   await ouvirPushPrimeiroPlano(uid).catch(() => false);
   return "ativado";
 }
@@ -283,6 +310,7 @@ export async function ativarPush(uid) {
  */
 export async function desativarPush(uid) {
   if (!uid) throw new Error("Conta não identificada.");
+  desmarcarAtivado(uid);
   await updateDoc(doc(db, "responsaveis", uid), {
     consentimentoMensagens: false,
     consentimentoMensagensEm: serverTimestamp(),

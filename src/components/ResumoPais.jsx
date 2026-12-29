@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { doc, getDoc, setDoc, updateDoc, serverTimestamp, collection, query, orderBy, limit, getDocs } from "firebase/firestore";
+import { doc, getDoc, setDoc, updateDoc, deleteDoc, serverTimestamp, collection, query, orderBy, limit, getDocs } from "firebase/firestore";
 import { db } from "../services/firebaseDb";
 import { proximosResumos } from "../utils/datas";
 import { normalizarFrequencias, algumaFrequenciaLigada } from "../utils/resumoFrequencias";
@@ -156,13 +156,34 @@ export function dataDoResumo(r) {
  * aqui mesmo sem notificação no celular. Nova tem selo; tocar abre e
  * marca como lida. Sem mensagem, a caixa não ocupa espaço.
  */
+/** Pontinho vermelho com a quantidade de mensagens não vistas. */
+export function SeloMensagensNaoLidas({ uid }) {
+  const [qtd, setQtd] = useState(0);
+  useEffect(() => {
+    if (!uid) return;
+    let vivo = true;
+    const contar = () => getDocs(query(collection(db, "responsaveis", uid, "mensagens"), orderBy("criadoEm", "desc"), limit(50)))
+      .then((snap) => { if (vivo) setQtd(snap.docs.filter((d) => !d.data().lidaEm).length); })
+      .catch(() => {});
+    contar();
+    window.addEventListener("eduplay-mensagens-mudaram", contar);
+    return () => { vivo = false; window.removeEventListener("eduplay-mensagens-mudaram", contar); };
+  }, [uid]);
+  if (!qtd) return null;
+  return (
+    <span aria-label={`${qtd} mensagem(ns) não vista(s)`} style={{ background: "#DC2626", color: "#fff", borderRadius: 999, minWidth: 20, height: 20, padding: "0 6px", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: "0.72rem", fontWeight: 900, lineHeight: 1 }}>
+      {qtd > 9 ? "9+" : qtd}
+    </span>
+  );
+}
+
 export function CaixaMensagens({ c, uid }) {
   const [itens, setItens] = useState([]);
   const [aberta, setAberta] = useState("");
   useEffect(() => {
     if (!uid) return;
     let vivo = true;
-    getDocs(query(collection(db, "responsaveis", uid, "mensagens"), orderBy("criadoEm", "desc"), limit(20)))
+    getDocs(query(collection(db, "responsaveis", uid, "mensagens"), orderBy("criadoEm", "desc"), limit(50)))
       .then((snap) => {
         if (!vivo) return;
         const lista = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
@@ -176,6 +197,7 @@ export function CaixaMensagens({ c, uid }) {
           if (!alvo.lidaEm) {
             setItens((l) => l.map((x) => x.id === alvo.id ? { ...x, lidaEm: new Date() } : x));
             updateDoc(doc(db, "responsaveis", uid, "mensagens", alvo.id), { lidaEm: serverTimestamp() }).catch(() => {});
+            window.dispatchEvent(new Event("eduplay-mensagens-mudaram"));
           }
           setTimeout(() => document.getElementById("caixa-mensagens-eduplay")?.scrollIntoView({ behavior: "smooth", block: "start" }), 350);
         }
@@ -192,7 +214,14 @@ export function CaixaMensagens({ c, uid }) {
       setItens((lista) => lista.map((x) => x.id === m.id ? { ...x, lidaEm: new Date() } : x));
       await updateDoc(doc(db, "responsaveis", uid, "mensagens", m.id), { lidaEm: serverTimestamp() })
         .catch(() => {});
+      window.dispatchEvent(new Event("eduplay-mensagens-mudaram"));
     }
+  };
+  const excluir = async (m) => {
+    if (!window.confirm("Excluir esta mensagem do seu histórico?")) return;
+    setItens((lista) => lista.filter((x) => x.id !== m.id));
+    await deleteDoc(doc(db, "responsaveis", uid, "mensagens", m.id)).catch(() => {});
+    window.dispatchEvent(new Event("eduplay-mensagens-mudaram"));
   };
   return (
     <div id="caixa-mensagens-eduplay" style={{ background: c.card, border: `1.5px solid ${c.borda}`, borderRadius: 16, padding: "14px 16px", boxSizing: "border-box", marginBottom: 16, scrollMarginTop: 80 }}>
@@ -215,6 +244,9 @@ export function CaixaMensagens({ c, uid }) {
             <div style={{ padding: "0 0 14px" }}>
               {m.imagem && <img src={m.imagem} alt="Card do EduPlay" style={{ display: "block", width: "100%", aspectRatio: "2 / 1", objectFit: "cover", borderRadius: 12, marginBottom: 10 }} />}
               <p style={{ margin: 0, fontSize: "0.88rem", color: c.texto, lineHeight: 1.6, overflowWrap: "anywhere" }}>{m.corpo}</p>
+              <button onClick={() => excluir(m)} style={{ marginTop: 12, padding: "9px 14px", borderRadius: 10, border: `1.5px solid ${c.borda}`, background: "transparent", color: "#DC2626", fontWeight: 800, fontSize: "0.82rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif" }}>
+                🗑️ Excluir mensagem
+              </button>
             </div>
           )}
         </div>
@@ -244,8 +276,11 @@ export function CardFlutuanteNotificacoes({ c, uid }) {
       const push = await import("../services/push");
       if (!push.pushConfigurado() || !push.pushSuportado()) return;
       const atual = await push.estadoMensagens(uid).catch(() => null);
-      // Só some de vez quando este aparelho está registrado.
-      if (vivo && atual && atual.estado !== "ligado") setVisivel(true);
+      // Ativou neste aparelho: nunca mais mostra (marca local +
+      // consentimento ligado + permissão liberada), mesmo se a
+      // conferência do token falhar nesta visita.
+      const jaAtivou = push.aparelhoJaAtivou(uid) && atual?.consentimento && atual?.permissao === "granted";
+      if (vivo && atual && atual.estado !== "ligado" && !jaAtivou) setVisivel(true);
     })();
     return () => { vivo = false; };
   }, [uid]);
