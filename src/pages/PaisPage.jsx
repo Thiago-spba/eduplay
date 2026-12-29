@@ -3462,12 +3462,12 @@ export default function PaisPage({ userPai, timer }) {
   // Conta pendente: trial encerrado, sem plano pago e sem cartão
   // agendado. Sem plano não há serviço no painel (avaliação
   // diagnóstica, missões, relatório, orientação, resumos): ficam o
-  // status da conta, as mensagens do EduPlay, Config (consentimento
-  // e conta) e o caminho para adquirir um plano.
+  // status da conta, as mensagens do EduPlay e o caminho para
+  // adquirir um plano. Config também some: sem plano, nada do serviço.
   const contaPendente = trialCarregado && (diasTrial ?? 0) === 0 &&
     !filhos.some((f) => { const p = planoAtivoCliente(f); return p.ativo || p.cartaoAgendado; });
   useEffect(() => {
-    if (contaPendente && ["missoes", "relatorio", "orientacao"].includes(secao)) {
+    if (contaPendente && ["missoes", "relatorio", "orientacao", "config"].includes(secao)) {
       setSecao("assinar");
     }
   }, [contaPendente, secao]);
@@ -4989,7 +4989,9 @@ export default function PaisPage({ userPai, timer }) {
           </div>
         )}
 
-        {/* Plano família: escolher qual filho acompanhar + adicionar */}
+        {/* Plano família: escolher qual filho acompanhar + adicionar.
+            Conta pendente não vê nem isto: só status, mensagens e plano. */}
+        {!contaPendente && (
         <div style={{ background: c.card, border: `1.5px solid ${c.borda}`, borderRadius: 16, padding: "14px 16px", boxSizing: "border-box" }}>
           <p style={{ margin: "0 0 10px", fontSize: "0.75rem", fontWeight: 800, color: c.textoSub, textTransform: "uppercase", letterSpacing: 1 }}>
             👨‍👩‍👧‍👦 Minha família · R$ {precoFamilia(qtdFilhosAtivos)}/mês para {rotuloFilhos(qtdFilhosAtivos)}
@@ -5075,6 +5077,7 @@ export default function PaisPage({ userPai, timer }) {
             Filho adicionado ou reativado entra no plano atual sem cobrança proporcional agora. No cartão, o valor ajusta na próxima cobrança; no Pix, na renovação. Filho inativo não entra no preço.
           </p>
         </div>
+        )}
 
         {/* Status da conta: teste grátis ativo / conta ativa / conta pendente */}
         <CardStatusConta
@@ -5445,7 +5448,7 @@ export default function PaisPage({ userPai, timer }) {
             { id: "orientacao", label: "Família", icone: "💡" },
             { id: "config", label: "Config", icone: "⚙️" },
             { id: "assinar", label: "Assinar", icone: "🚀" },
-          ].filter((aba) => !contaPendente || ["visao", "config", "assinar"].includes(aba.id)).map((aba) => (
+          ].filter((aba) => !contaPendente || ["visao", "assinar"].includes(aba.id)).map((aba) => (
             <button
               key={aba.id}
               onClick={() => { setSecao(aba.id); if (aba.id === "visao") { window.__eduplayAbrirMensagens = true; setTimeout(() => window.dispatchEvent(new Event("eduplay-abrir-mensagens")), 60); } }}
@@ -8556,7 +8559,7 @@ export default function PaisPage({ userPai, timer }) {
 
         {secao === "assinar" && <PedidoFinanceiroResponsavel c={c} />}
 
-        {secao === "config" && (
+        {secao === "config" && !contaPendente && (
           <div
             style={{
               display: "flex",
