@@ -2476,20 +2476,6 @@ exports.enviarPushTeste = onCall(
           }
           return { missoesSemana, diasSemana: dias.size, semanaISO }
         },
-        guardarMensagemPainel: async (familia, mensagem) => {
-        // Caixa de mensagens do painel: persiste mesmo sem push, para
-        // a família ver ao entrar. Quem desligou a chavinha de
-        // propósito já foi barrado antes e não chega aqui.
-        await db.collection('responsaveis').doc(familia.id)
-          .collection('mensagens').add({
-            titulo: mensagem.titulo, corpo: mensagem.corpo,
-            cardId: mensagem.cardId, destino: mensagem.destino,
-            imagem: mensagem.imagem || null, origem: 'manual-admin',
-            lidaEm: null,
-            criadoEm: admin.firestore.FieldValue.serverTimestamp(),
-          })
-        return true
-      },
       enviar: (payload) => admin.messaging().sendEachForMulticast(payload),
       })
     } catch (err) {
@@ -4847,6 +4833,19 @@ exports.enviarMensagemManualAdmin = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, 
           }
           return atuais.length - vivos.length
         })
+      },
+      guardarMensagemPainel: async (familia, mensagem) => {
+        // Caixa de mensagens do painel: persiste mesmo sem push
+        // (inclusive chavinha desligada), para ver ao entrar.
+        await db.collection('responsaveis').doc(familia.id)
+          .collection('mensagens').add({
+            titulo: mensagem.titulo, corpo: mensagem.corpo,
+            cardId: mensagem.cardId, destino: mensagem.destino,
+            imagem: mensagem.imagem || null, origem: 'manual-admin',
+            lidaEm: null,
+            criadoEm: admin.firestore.FieldValue.serverTimestamp(),
+          })
+        return true
       },
       enviar: (payload) => admin.messaging().sendEachForMulticast(payload),
     })

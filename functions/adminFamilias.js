@@ -268,7 +268,7 @@ function podeReceberMensagemManual(familia) {
 
 const MOTIVOS_MENSAGEM_MANUAL = {
   sem_push: 'Guardada na caixa de mensagens do painel: nenhum aparelho registrado para notificar. A família vê ao entrar no painel.',
-  sem_consentimento: 'Não recebeu: chavinha “Aceitar mensagens do EduPlay” desligada de propósito; nem a caixa do painel recebe.',
+  sem_consentimento: 'Guardada na caixa de mensagens do painel: chavinha desligada, sem notificação no celular. A família vê ao entrar no painel.',
   conta_inativa: 'Não recebeu: conta desativada ou excluída.',
   interessado_demo: 'Não recebeu: interessado do demo ainda não tem cadastro/push.',
   limite_diario: 'Não recebeu: limite de 1 mensagem manual hoje já usado.',
@@ -277,9 +277,9 @@ const MOTIVOS_MENSAGEM_MANUAL = {
 function motivoNaoRecebeMensagem(familia) {
   if (familia?.tipo !== 'familia') return 'interessado_demo'
   if (familia.status !== 'ativo') return 'conta_inativa'
-  // Só quem desligou a chavinha de propósito fica de fora de tudo.
-  // Quem nunca ligou/não tem aparelho recebe na caixa do painel.
-  if (familia.consentimentoDesligadoExplicito === true) return 'sem_consentimento'
+  // Decisão de Thiago (2026-12-29): desligar a chavinha para só a
+  // notificação no celular; a mensagem continua guardada na caixa
+  // do painel e o card flutuante volta em toda visita até aceitar.
   return null
 }
 function recebePushMensagem(familia) {
@@ -358,11 +358,8 @@ async function processarEnvioMensagemManual({
     // Sem aparelho não barra mais: a mensagem fica na caixa do painel.
     if (tokens.length && confirmarConsentimentoAtual) {
       const atual = await confirmarConsentimentoAtual(familia, tokens)
-      if (!atual?.ok && atual?.motivo === 'sem_consentimento') {
-        await liberarLimite(familia)
-        resultados.push({ ...base, status: 'ignorado', motivo: 'sem_consentimento', motivoTexto: MOTIVOS_MENSAGEM_MANUAL.sem_consentimento })
-        continue
-      }
+      // Desligou entre a listagem e o envio: sem push, mas a
+      // mensagem ainda fica guardada na caixa do painel.
       tokens = atual?.ok ? tokensPushValidos({ pushTokens: atual.tokens || tokens }) : []
     }
     // Persistência: toda mensagem manual aceita fica guardada na caixa
@@ -380,8 +377,8 @@ async function processarEnvioMensagemManual({
       resultados.push({
         ...base,
         status: guardadoPainel ? 'guardado_painel' : 'falhou',
-        motivo: 'sem_push', guardadoPainel,
-        motivoTexto: guardadoPainel ? MOTIVOS_MENSAGEM_MANUAL.sem_push
+        motivo: familia.consentimentoDesligadoExplicito ? 'sem_consentimento' : 'sem_push', guardadoPainel,
+        motivoTexto: guardadoPainel ? MOTIVOS_MENSAGEM_MANUAL[familia.consentimentoDesligadoExplicito ? 'sem_consentimento' : 'sem_push']
           : 'Não recebeu: nenhum aparelho registrado e não consegui guardar na caixa do painel. Tente de novo.',
       })
       continue

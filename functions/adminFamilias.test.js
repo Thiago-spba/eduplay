@@ -150,7 +150,7 @@ test('admin reflete chavinha: explícita, legado, sem aparelho e e-mail separado
   assert.equal(legado.mensagensAtivas, true)
 })
 
-test('manual: desligar entre listagem e envio barra e devolve o limite', async () => {
+test('manual: desligar entre listagem e envio sem push, guarda na caixa', async () => {
   const { processarEnvioMensagemManual, validarMensagemManual, apresentacaoMensagemManual } = require('./adminFamilias')
   const validacao = validarMensagemManual({ cardId: 'ritmo', titulo: 'Olá', corpo: 'Mensagem acolhedora para a família.' })
   const visual = apresentacaoMensagemManual(validacao.card, validacao.destino)
@@ -163,12 +163,13 @@ test('manual: desligar entre listagem e envio barra e devolve o limite', async (
     reivindicarLimite: async () => true,
     liberarLimite: async () => { liberou++ },
     confirmarConsentimentoAtual: async () => ({ ok: false, motivo: 'sem_consentimento' }),
+    guardarMensagemPainel: async () => true,
     enviar: async () => { enviou++; return { successCount: 1, failureCount: 0 } },
   })
   assert.equal(enviou, 0)
-  assert.equal(liberou, 1)
-  assert.equal(resultados[0].motivo, 'sem_consentimento')
-  assert.match(resultados[0].motivoTexto, /chavinha.*desligada/)
+  assert.equal(liberou, 0)
+  assert.equal(resultados[0].status, 'guardado_painel')
+  assert.match(resultados[0].motivoTexto, /caixa de mensagens do painel/)
 })
 
 
@@ -243,7 +244,7 @@ test('manual todos recusados: falhou com códigos, limite devolvido', async () =
 })
 
 
-test('manual: desligou de propósito não recebe nem na caixa; nunca ligou guarda no painel', async () => {
+test('manual: desligou ou nunca ligou guarda na caixa do painel, sem push', async () => {
   const { processarEnvioMensagemManual, validarMensagemManual, apresentacaoMensagemManual } = require('./adminFamilias')
   const validacao = validarMensagemManual({ cardId: 'boas-vindas', titulo: 'Olá', corpo: 'Mensagem acolhedora para a família.' })
   const visual = apresentacaoMensagemManual(validacao.card, validacao.destino)
@@ -260,7 +261,8 @@ test('manual: desligou de propósito não recebe nem na caixa; nunca ligou guard
     enviar: async () => { throw new Error('não devia enviar push') },
   })
   assert.deepEqual(resultados.map(r => [r.responsavel, r.status]), [
-    ['Off', 'ignorado'], ['Nunca', 'guardado_painel'],
+    ['Off', 'guardado_painel'], ['Nunca', 'guardado_painel'],
   ])
-  assert.deepEqual(guardadas, [['nunca', 'Olá']])
+  assert.equal(resultados[0].motivo, 'sem_consentimento')
+  assert.deepEqual(guardadas, [['off', 'Olá'], ['nunca', 'Olá']])
 })
