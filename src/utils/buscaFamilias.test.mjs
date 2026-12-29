@@ -36,3 +36,13 @@ test("ressalvas responsivo, Meus pedidos vazio e garantia de 30 dias", () => {
   assert.match(pedido, /até 7 dias depois do fim desses 30 dias/);
   assert.match(css, /@media \(max-width: 430px\)[\s\S]*#root \{ padding-left: 64px; \}/);
 });
+
+test("cards sanfona recolhidos e seleção todos/individual com resultado", () => {
+  const admin = readFileSync(new URL("../../src/components/AdminFamilias.jsx", import.meta.url), "utf8");
+  assert.match(admin, /<details key=\{f\.id\} className="admin-familia"/);
+  assert.doesNotMatch(admin, /<details key=\{f\.id\}[^>]* open/);
+  assert.match(admin, /toque para detalhes/);
+  assert.match(admin, /Selecionar todas visíveis/);
+  assert.match(admin, /Resultado por destinatário/);
+  assert.match(admin, /familiaIds: escolhidasMensagem\.map/);
+});

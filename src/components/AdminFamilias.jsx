@@ -49,6 +49,7 @@ export default function AdminFamilias({ c }) {
   const [corpo, setCorpo] = useState("");
   const [objetivoIA, setObjetivoIA] = useState("");
   const [rascunhos, setRascunhos] = useState([]);
+  const [resultadosMensagem, setResultadosMensagem] = useState([]);
 
   const chamar = async (nome, payload = {}) => {
     const fn = httpsCallable(getFunctions(undefined, "us-central1"), nome);
@@ -73,13 +74,12 @@ export default function AdminFamilias({ c }) {
       series: NOMES_SERIE, bimestres: NOMES_BIM, disciplinas: NOMES_DISC,
     });
   }), [dados, filtro, busca]);
-  const destinatariosMensagem = useMemo(() => {
-    const base = selecionadas.length
-      ? (dados?.familias || []).filter((f) => selecionadas.includes(f.id))
-      : familias;
-    return base.filter((f) => f.tipo === "familia" && f.status === "ativo" &&
-      f.pushAtivado && f.consentimentoMensagens !== false);
-  }, [dados, familias, selecionadas]);
+  const escolhidasMensagem = useMemo(() => selecionadas.length
+    ? (dados?.familias || []).filter((f) => selecionadas.includes(f.id))
+    : familias, [dados, familias, selecionadas]);
+  const destinatariosMensagem = useMemo(() => escolhidasMensagem.filter((f) =>
+    f.tipo === "familia" && f.status === "ativo" && f.pushAtivado &&
+    f.consentimentoMensagens !== false), [escolhidasMensagem]);
 
   const alternarSelecao = (id) => setSelecionadas((prev) =>
     prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]);
@@ -118,21 +118,34 @@ export default function AdminFamilias({ c }) {
   };
 
   const enviarMensagem = async () => {
-    if (!destinatariosMensagem.length) {
-      setErro("Nenhum destinatário visível pode receber push agora. Interessado só do demo, sem cadastro/push, não recebe esta mensagem.");
+    if (!escolhidasMensagem.length) {
+      setErro("Escolha pelo menos uma família ou um filtro com famílias visíveis.");
       return;
     }
-    const destino = `${destinatariosMensagem.length} família(s): ${destinatariosMensagem.map((f) => f.responsavel).join(", ")}`;
-    if (!window.confirm(`Enviar agora para ${destino}? Só recebe quem ativou push e aceitou mensagens, no máximo 1 manual por família hoje.`)) return;
-    setOcupado("mensagem"); setErro(""); setAviso("");
+    if (!destinatariosMensagem.length) {
+      setErro("Nenhuma família escolhida tem aparelho com avisos push ativados e consentimento. Peça para ativarem em Config → Avisos no celular; sem isso a mensagem não sai.");
+      setResultadosMensagem(escolhidasMensagem.map((f) => ({
+        familiaId: f.id, responsavel: f.responsavel, status: "ignorado",
+        motivoTexto: f.tipo !== "familia" ? "Não recebeu: interessado do demo ainda não tem cadastro/push."
+          : !f.pushAtivado ? "Não recebeu: aparelho sem avisos push ativados."
+          : "Não recebeu: sem consentimento ou conta inativa.",
+      })));
+      return;
+    }
+    const semPush = escolhidasMensagem.length - destinatariosMensagem.length;
+    const destino = `${destinatariosMensagem.length} família(s) com push: ${destinatariosMensagem.map((f) => f.responsavel).join(", ")}`;
+    if (!window.confirm(`Enviar agora para ${destino}?${semPush ? ` Outras ${semPush} escolhida(s) não recebem por falta de push/consentimento e o motivo aparece no resultado.` : ""} Limite: 1 manual por família hoje.`)) return;
+    setOcupado("mensagem"); setErro(""); setAviso(""); setResultadosMensagem([]);
     try {
       const resp = await chamar("enviarMensagemManualAdmin", {
         confirmado: true, cardId, titulo, corpo,
-        familiaIds: destinatariosMensagem.map((f) => f.id),
+        familiaIds: escolhidasMensagem.map((f) => f.id),
       });
-      const aceitas = (resp.resultados || []).filter((r) => r.status === "aceito_firebase").length;
-      const ignoradas = (resp.resultados || []).filter((r) => r.status === "ignorado").length;
-      setAviso(`Mensagem registrada: ${aceitas} aceita(s) pelo Firebase, ${ignoradas} ignorada(s) por consentimento/push/limite.`);
+      const resultados = resp.resultados || [];
+      setResultadosMensagem(resultados);
+      const aceitas = resultados.filter((r) => r.status === "aceito_firebase").length;
+      const nao = resultados.length - aceitas;
+      setAviso(`Envio concluído: ${aceitas} aceita(s) pelo Firebase${nao ? `, ${nao} não recebida(s) — motivo por família abaixo` : ""}.`);
       await carregar();
     } catch (e) { setErro(e?.message || "Não foi possível enviar a mensagem."); }
     finally { setOcupado(""); }
@@ -232,12 +245,28 @@ export default function AdminFamilias({ c }) {
             value={busca} onChange={(e) => setBusca(e.target.value)} style={{ ...input, flex: "1 1 240px" }} />
           <Botao c={c} onClick={carregar}>Atualizar</Botao>
         </div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
+          <Botao c={c} onClick={() => setSelecionadas(familias.map((f) => f.id))}>Selecionar todas visíveis</Botao>
+          <Botao c={c} onClick={() => setSelecionadas([])}>Limpar seleção</Botao>
+          <span style={{ alignSelf: "center", color: c.textoSub, fontSize: "0.84rem", fontWeight: 800 }}>
+            {selecionadas.length ? `${selecionadas.length} selecionada(s) individualmente` : "Sem seleção: vale o filtro/busca visível"}
+          </span>
+        </div>
         {erro && <p role="alert" style={{ color: "var(--danger-text)", fontWeight: 800, lineHeight: 1.5 }}>{erro}</p>}
         {aviso && <p role="status" style={{ color: c.accent, fontWeight: 900, lineHeight: 1.5 }}>{aviso}</p>}
         <div style={{ display: "flex", flexDirection: "column", gap: 12, marginTop: 16 }}>
           {familias.length === 0 && <p style={{ color: c.textoSub }}>Nenhum cadastro neste filtro.</p>}
           {familias.map((f) => (
-            <article key={f.id} style={{ background: c.card2, border: `1.5px solid ${c.borda}`, borderRadius: 16, padding: 16 }}>
+            <details key={f.id} className="admin-familia" style={{ background: c.card2, border: `1.5px solid ${c.borda}`, borderRadius: 16, padding: 16 }}>
+              <summary style={{ cursor: "pointer", color: c.texto, fontWeight: 900, lineHeight: 1.5, overflowWrap: "anywhere" }}>
+                {f.responsavel} · {(f.filhos || []).map((x) => x.nome).join(", ") || "sem criança cadastrada"}
+                <span style={{ display: "block", color: c.textoSub, fontSize: "0.82rem", fontWeight: 800 }}>
+                  Cadastro {dataCurta(f.criadoEm)}
+                  {f.plano?.trial?.inicio ? ` · teste ${dataCurta(f.plano.trial.inicio)} a ${dataCurta(f.plano.trial.fim)}` : ""}
+                  {f.interesseDemo ? ` · demo ${dataCurta(f.interesseDemo.demoGeradaEm || f.interesseDemo.criadoEm)}` : ""}
+                  {" "}· {f.categoria} · toque para detalhes
+                </span>
+              </summary>
               <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
                 {f.tipo === "familia" && (
                   <input type="checkbox" aria-label={`Selecionar ${f.responsavel}`}
@@ -283,7 +312,7 @@ export default function AdminFamilias({ c }) {
                   </Botao>
                 </div>
               )}
-            </article>
+            </details>
           ))}
         </div>
       </section>
@@ -294,8 +323,8 @@ export default function AdminFamilias({ c }) {
         </p>
         <p style={{ color: c.textoSub, fontSize: "0.86rem", lineHeight: 1.55 }}>
           {destinatariosMensagem.length
-            ? `Vai para ${destinatariosMensagem.length} família(s) visível(is) com push: ${destinatariosMensagem.map((f) => f.responsavel).join(", ")}.`
-            : "Nenhuma família visível pode receber push agora. Interessado só do demo não recebe push."}
+            ? `Escolhidas: ${escolhidasMensagem.length}. Com push e consentimento: ${destinatariosMensagem.length} (${destinatariosMensagem.map((f) => f.responsavel).join(", ")}).`
+            : "Nenhuma família escolhida tem push ativado e consentimento agora; o envio não sai e o motivo aparece por família."}
           {" "}Limite: 1 manual por família por dia. A IA só cria rascunho; você aprova e confirma.
         </p>
         <label style={rotulo}>Card</label>
@@ -343,6 +372,19 @@ export default function AdminFamilias({ c }) {
         <Botao c={c} primario disabled={ocupado === "mensagem"} onClick={enviarMensagem}>
           {ocupado === "mensagem" ? "Enviando..." : "Confirmar e enviar"}
         </Botao>
+        {!!resultadosMensagem.length && (
+          <div style={{ marginTop: 14, display: "flex", flexDirection: "column", gap: 8 }}>
+            <strong style={{ color: c.texto }}>Resultado por destinatário</strong>
+            {resultadosMensagem.map((r) => (
+              <p key={r.familiaId} style={{ margin: 0, color: c.textoSub, fontSize: "0.86rem", lineHeight: 1.55 }}>
+                {r.status === "aceito_firebase" ? "✅" : "⚠️"} <strong style={{ color: c.texto }}>{r.responsavel || r.familiaId}</strong>
+                {" — "}{r.status === "aceito_firebase"
+                  ? `aceito pelo Firebase em ${r.aparelhos || 0} aparelho(s)${r.falhas ? `, ${r.falhas} falha(s)` : ""}.`
+                  : r.motivoTexto || "Não recebeu."}
+              </p>
+            ))}
+          </div>
+        )}
       </section>
 
       <section style={{ background: c.card, borderRadius: 20, padding: 20, border: `2px solid ${c.borda}` }}>
