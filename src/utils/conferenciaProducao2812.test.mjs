@@ -5,7 +5,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { areaSobreposicao, escolherPosicaoControle } from "./sobreposicao.js";
 import { textoComparacaoEvolucao } from "./textoEvolucao.js";
-import { formatarVersaoPublicada } from "./versaoPublicada.js";
 
 const raiz = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ler = (p) => fs.readFileSync(path.join(raiz, p), "utf8");
@@ -66,12 +65,12 @@ test("compartilhar progresso sempre mostra prévia e caminhos de envio", () => {
   assert.ok(!trecho.includes("window.open"));
 });
 
-test("versão publicada discreta no rodapé a partir do marcador", () => {
-  assert.equal(formatarVersaoPublicada({ versao: "8e258532afde" }), "Versão 8e25853");
-  assert.equal(formatarVersaoPublicada({ versao: "desenvolvimento" }), "Versão desenvolvimento");
-  assert.equal(formatarVersaoPublicada({ versao: "<script>" }), null);
-  assert.equal(formatarVersaoPublicada(null), null);
+test("rodapé do responsável não mostra versão; marcador interno continua", () => {
   const rodape = ler("components/FooterEduPlay.jsx");
-  assert.ok(rodape.includes('fetch("/version.json", { cache: "no-store" })'));
-  assert.ok(rodape.includes("{versaoPublicada}"));
+  assert.ok(!rodape.includes("/version.json"));
+  assert.ok(!rodape.includes("versaoPublicada"));
+  assert.ok(!/Versão\s/.test(rodape));
+  // /version.json segue existindo só para conferência interna da publicação.
+  const pacote = fs.readFileSync(path.join(raiz, "..", "package.json"), "utf8");
+  assert.ok(pacote.includes("scripts/gerar-versao.mjs"));
 });
