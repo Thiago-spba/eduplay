@@ -65,3 +65,18 @@ test("resultado distingue aceito, parcial, recusado e exibido", () => {
   assert.match(ler("src/pages/AdminPage.jsx"), /prepararRecebimentoPush/);
   assert.match(ler("src/pages/PaisPage.jsx"), /prepararRecebimentoPush/);
 });
+
+test("sem push/consentimento: bloqueia antes da prévia, motivo no topo, padrão é o admin", () => {
+  const admin = ler("src/components/AdminFamilias.jsx");
+  assert.match(admin, /Testar em mim/);
+  assert.match(admin, /adminFamiliaId/);
+  assert.match(admin, /não pode receber mensagem agora/);
+  assert.match(admin, /<fieldset disabled=\{semDestinatario\}/);
+  assert.match(admin, /disabled=\{!estado\.recebe/);
+  assert.match(admin, /⛔ Não dá para enviar para/);
+  // Alerta de bloqueio aparece antes do passo 2 (card/prévia).
+  assert.ok(admin.indexOf("não pode receber mensagem agora") < admin.indexOf("Qual card vai junto?"));
+  // Botão desabilitado cinza, não verde clicável.
+  assert.match(admin, /disabled \? "#9CA3AF"/);
+  assert.match(ler("functions/index.js"), /adminFamiliaId: request\.auth/);
+});
