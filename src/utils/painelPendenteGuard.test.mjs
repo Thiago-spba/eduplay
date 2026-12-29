@@ -12,8 +12,10 @@ test("conta pendente não vê serviço no painel, mas vê mensagens e status", (
   assert.match(pp, /secao === "missoes" && !contaPendente/);
   assert.match(pp, /secao === "relatorio" && !contaPendente/);
   assert.match(pp, /secao === "orientacao" && !contaPendente/);
-  // Abas de serviço somem; ficam Visão, Config e Assinar
-  assert.match(pp, /\["visao", "config", "assinar"\]\.includes\(aba\.id\)/);
+  assert.match(pp, /secao === "config" && !contaPendente/);
+  // Abas de serviço somem, Config inclusive; ficam Visão e Assinar
+  assert.match(pp, /\["visao", "assinar"\]\.includes\(aba\.id\)/);
+  assert.doesNotMatch(pp, /\["visao", "config", "assinar"\]/);
   // Mensagens do EduPlay continuam visíveis sem plano
   assert.match(pp, /contaPendente && <CaixaMensagens/);
   assert.match(pp, /<CardStatusConta/);
