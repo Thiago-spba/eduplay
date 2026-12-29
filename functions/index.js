@@ -5312,6 +5312,11 @@ exports.solicitarDiagnostico = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, regio
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
     const { codigoAcesso } = request.data || {}
     const crianca = await exigirCriancaDoResponsavel(request, codigoAcesso)
+    // Sem plano válido (trial encerrado e sem assinatura) não há
+    // avaliação diagnóstica: o painel direciona para adquirir um plano.
+    if (!planoValido(crianca, new Date(), { trialInicioResponsavel: await trialInicioDoResponsavel(crianca.parentId) })) {
+      throw new HttpsError('permission-denied', 'ASSINATURA_EXPIRADA')
+    }
     await consumirRateLimit('solicitarDiagnostico', request.auth.uid, 5)
     const codigo = codigoAcesso.trim()
     const atual = crianca.diagnostico
@@ -5492,6 +5497,9 @@ exports.aceitarRevisaoDiagnostico = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, 
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
     const { codigoAcesso } = request.data || {}
     const crianca = await exigirCriancaDoResponsavel(request, codigoAcesso)
+    if (!planoValido(crianca, new Date(), { trialInicioResponsavel: await trialInicioDoResponsavel(crianca.parentId) })) {
+      throw new HttpsError('permission-denied', 'ASSINATURA_EXPIRADA')
+    }
     await consumirRateLimit('aceitarRevisaoDiagnostico', request.auth.uid, 5)
     const diag = crianca.diagnostico
     if (diag?.status !== 'concluido' || diag.revisaoSugerida !== true) {
