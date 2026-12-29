@@ -1850,6 +1850,10 @@ async function processarResumos(agora = new Date()) {
       const criancaSnap = await db.collection('criancas').where('parentId', '==', respDoc.id).limit(1).get()
       if (criancaSnap.empty) continue
       const crianca = criancaSnap.docs[0]
+      // Sem plano válido (trial vencido e sem assinatura) não gera resumo:
+      // antes gerava toda semana para sempre, mesmo sem nenhum estudo, e o
+      // painel acumulava resumos vazios de conta pendente.
+      if (!planoValido(crianca.data(), agora, { trialInicioResponsavel: await trialInicioDoResponsavel(respDoc.id) })) continue
       // Data do cadastro pode estar no responsável ou na criança.
       const cadastro = resp.criadoEm?.toDate ? resp.criadoEm.toDate()
         : crianca.data().criadoEm?.toDate ? crianca.data().criadoEm.toDate()
@@ -2002,6 +2006,10 @@ async function processarPushPais(agora = new Date()) {
       const criancaSnap = await db.collection('criancas').where('parentId', '==', respDoc.id).limit(1).get()
       if (criancaSnap.empty) continue
       const crianca = criancaSnap.docs[0]
+      // Sem plano válido (trial vencido e sem assinatura) não gera resumo:
+      // antes gerava toda semana para sempre, mesmo sem nenhum estudo, e o
+      // painel acumulava resumos vazios de conta pendente.
+      if (!planoValido(crianca.data(), agora, { trialInicioResponsavel: await trialInicioDoResponsavel(respDoc.id) })) continue
       const decisao = decidirPush({
         ferias: ehFeriasEscolaresISO(hojeISO) && !continuarNasFerias(crianca.data()),
         diaSemana,
