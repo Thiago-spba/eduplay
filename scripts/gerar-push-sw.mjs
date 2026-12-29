@@ -124,7 +124,7 @@ self.addEventListener("notificationclick", (event) => {
     "renovacao-pix": "/pais?secao=assinar&metodo=cartao",
     "carencia-cartao": "/pais?secao=assinar&metodo=cartao",
   };
-  const caminho = /^\/pais(\?|$)/.test(dadosClique.url || "")
+  const caminho = /^\\/pais(\\?|$)/.test(dadosClique.url || "")
     ? dadosClique.url
     : destinos[dadosClique.tipo] || "/pais?secao=visao";
   const destino = new URL(caminho, self.location.origin).href;

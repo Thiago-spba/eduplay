@@ -163,8 +163,10 @@ input {
 .eduplay-card-notificacoes {
   position: fixed;
   left: 50%;
-  bottom: max(14px, env(safe-area-inset-bottom));
-  transform: translateX(-50%);
+  top: 50%;
+  transform: translate(-50%, -50%);
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
   z-index: 60;
   width: min(480px, calc(100vw - 24px));
   box-sizing: border-box;
@@ -178,8 +180,8 @@ input {
   animation: eduplay-card-sobe .45s ease both;
 }
 @keyframes eduplay-card-sobe {
-  from { opacity: 0; transform: translate(-50%, 26px); }
-  to   { opacity: 1; transform: translate(-50%, 0); }
+  from { opacity: 0; transform: translate(-50%, calc(-50% + 26px)); }
+  to   { opacity: 1; transform: translate(-50%, -50%); }
 }
 .eduplay-card-notificacoes .selo {
   display: inline-flex; align-items: center; gap: 8px;
