@@ -32,9 +32,9 @@ test("rótulo de adicionar filho mostra o TOTAL da família, nunca preço trocad
   assert.equal(rotuloAdicionarFilhos(0, 2), "2 filhos: R$ 35/mês");
   assert.equal(rotuloAdicionarFilhos(0, 3), "3 filhos: R$ 50/mês");
   // Já tem 1 em casa (o erro que o Thiago viu: "1 filho R$ 35/mês").
-  assert.equal(rotuloAdicionarFilhos(1, 1), "Adicionar 1 — família com 2 filhos: R$ 35/mês");
-  assert.equal(rotuloAdicionarFilhos(1, 2), "Adicionar 2 — família com 3 filhos: R$ 50/mês");
-  assert.equal(rotuloAdicionarFilhos(2, 1), "Adicionar 1 — família com 3 filhos: R$ 50/mês");
+  assert.equal(rotuloAdicionarFilhos(1, 1), "Adicionar o 2º filho — família com 2 filhos: R$ 35/mês");
+  assert.equal(rotuloAdicionarFilhos(1, 2), "Adicionar o 2º e o 3º filho — família com 3 filhos: R$ 50/mês");
+  assert.equal(rotuloAdicionarFilhos(2, 1), "Adicionar o 3º filho — família com 3 filhos: R$ 50/mês");
 });
 
 test("texto por dia é verdade para cada tamanho de família", () => {

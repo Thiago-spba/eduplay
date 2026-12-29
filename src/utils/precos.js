@@ -34,7 +34,10 @@ export function rotuloAdicionarFilhos(qtdAtual, qtdAdicionar) {
   const adicionar = Math.max(1, Math.floor(Number(qtdAdicionar)) || 1);
   const total = atual + adicionar;
   if (atual === 0) return `${rotuloFilhos(total)}: ${precoTexto(total)}`;
-  return `Adicionar ${adicionar} — família com ${rotuloFilhos(total)}: ${precoTexto(total)}`;
+  // Contagem pela família toda: quem já tem 1 filho adiciona o 2º (e o 3º),
+  // nunca "adicionar 1/2" recomeçando do zero (pedido do Thiago 29/12).
+  const ordinais = Array.from({ length: adicionar }, (_, i) => `${atual + i + 1}º`).join(" e o ");
+  return `Adicionar o ${ordinais} filho — família com ${rotuloFilhos(total)}: ${precoTexto(total)}`;
 }
 
 /** "menos de R$ 1 por dia" só é verdade para 1 filho; ajusta por família. */

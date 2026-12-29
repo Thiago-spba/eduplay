@@ -4717,7 +4717,7 @@ export default function PaisPage({ userPai, timer }) {
               {filhosCadastro.map((item, idx) => (
                 <div key={idx} style={{ border: `1.5px solid ${c.borda}`, borderRadius: 16, padding: 14, display: "flex", flexDirection: "column", gap: 12, boxSizing: "border-box" }}>
                   <label style={{ fontSize: "0.8rem", fontWeight: 800, color: c.textoSub, textTransform: "uppercase", letterSpacing: 1, display: "block" }}>
-                    Nome do {filhosCadastro.length > 1 ? `${idx + 1}º filho` : "seu filho"}
+                    Nome do {qtdFilhosAtivosDe(filhos) + idx + 1}º filho
                   </label>
                   <input
                     type="text"
