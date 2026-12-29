@@ -258,10 +258,22 @@ export function CaixaResumos({ c, uid, continuarNasFerias = false }) {
   );
 }
 
+const TIPOS_PUSH_TESTE = [
+  { id: "teste", label: "Teste simples" },
+  { id: "quarta", label: "Quarta (lembrete)" },
+  { id: "sexta", label: "Sexta (resumo)" },
+  { id: "renovacao_pix", label: "Renovação do Pix" },
+  { id: "carencia_cartao", label: "Carência do cartão" },
+  { id: "repeticao", label: "Repetição (receber depois)" },
+];
+
 /** Config: avisos push neste aparelho (quarta 20h, sexta 16h) */
-export function AvisosPush({ c, uid }) {
+export function AvisosPush({ c, uid, mostrarTesteAdmin = false }) {
   const [estado, setEstado] = useState("carregando");
   const [erro, setErro] = useState("");
+  const [tipoTeste, setTipoTeste] = useState("teste");
+  const [enviandoTeste, setEnviandoTeste] = useState(false);
+  const [feedbackTeste, setFeedbackTeste] = useState(null);
 
   useEffect(() => {
     let vivo = true;
@@ -305,6 +317,33 @@ export function AvisosPush({ c, uid }) {
     setEstado("desativado");
   };
 
+  const enviarTesteAdmin = async () => {
+    if (enviandoTeste) return;
+    setEnviandoTeste(true);
+    setFeedbackTeste(null);
+    try {
+      const [{ httpsCallable }, { functions }] = await Promise.all([
+        import("firebase/functions"),
+        import("../services/firebaseFunctions"),
+      ]);
+      const r = await httpsCallable(functions, "enviarPushTeste")({ tipo: tipoTeste });
+      const enviados = Number(r.data?.enviados) || 0;
+      setFeedbackTeste({
+        tipo: "sucesso",
+        texto: enviados === 1
+          ? "✅ Push de teste enviado para 1 aparelho. Veja como a notificação apareceu."
+          : `✅ Push de teste enviado para ${enviados} aparelhos. Veja como a notificação apareceu.`,
+      });
+    } catch (e) {
+      setFeedbackTeste({
+        tipo: "erro",
+        texto: e?.message || "Não consegui enviar o push de teste agora. Confira a conexão e tente de novo.",
+      });
+    } finally {
+      setEnviandoTeste(false);
+    }
+  };
+
   const texto = {
     carregando: "Conferindo os avisos deste aparelho...",
     preparando: "Os avisos no celular estão sendo preparados e ainda não estão ativos. Os resumos continuam chegando aqui no painel.",
@@ -332,6 +371,42 @@ export function AvisosPush({ c, uid }) {
           style={{ width: "100%", minHeight: 48, marginTop: 12, padding: "12px", borderRadius: 12, border: `2px solid ${c.borda}`, background: "transparent", color: c.texto, fontWeight: 800, fontSize: "0.88rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", boxSizing: "border-box" }}>
           Desativar avisos neste aparelho
         </button>
+      )}
+      {mostrarTesteAdmin && (
+        <div style={{ marginTop: 14, paddingTop: 14, borderTop: `1px solid ${c.borda}` }}>
+          <p style={{ fontSize: "0.76rem", color: c.textoSub, margin: "0 0 8px", lineHeight: 1.5 }}>
+            Admin: dispare um aviso só para os seus aparelhos para conferir como ele aparece. Não agenda lembrete nem marca aviso real como enviado.
+          </p>
+          <label style={{ display: "block", fontSize: "0.76rem", fontWeight: 800, color: c.texto, marginBottom: 6 }}>
+            Tipo do teste
+            <select
+              value={tipoTeste}
+              onChange={(e) => setTipoTeste(e.target.value)}
+              disabled={enviandoTeste}
+              style={{ display: "block", width: "100%", minHeight: 48, marginTop: 6, padding: "10px 12px", borderRadius: 12, border: `1.5px solid ${c.borda}`, background: c.card, color: c.texto, fontWeight: 700, fontSize: "0.86rem", fontFamily: "'Nunito', sans-serif", boxSizing: "border-box" }}
+            >
+              {TIPOS_PUSH_TESTE.map((t) => (
+                <option key={t.id} value={t.id}>{t.label}</option>
+              ))}
+            </select>
+          </label>
+          <button
+            onClick={enviarTesteAdmin}
+            disabled={enviandoTeste}
+            style={{ width: "100%", minHeight: 48, marginTop: 8, padding: "12px", borderRadius: 12, border: `2px solid ${c.borda}`, background: "transparent", color: c.texto, fontWeight: 800, fontSize: "0.88rem", cursor: enviandoTeste ? "wait" : "pointer", fontFamily: "'Nunito', sans-serif", boxSizing: "border-box", opacity: enviandoTeste ? 0.65 : 1 }}
+          >
+            {enviandoTeste ? "Enviando push de teste..." : "Enviar push de teste para mim"}
+          </button>
+          {feedbackTeste && (
+            <p
+              role={feedbackTeste.tipo === "erro" ? "alert" : "status"}
+              aria-live="polite"
+              style={{ fontSize: "0.8rem", color: feedbackTeste.tipo === "erro" ? "#EF4444" : c.texto, fontWeight: 700, margin: "8px 0 0", lineHeight: 1.5 }}
+            >
+              {feedbackTeste.texto}
+            </p>
+          )}
+        </div>
       )}
       {erro && (
         <p role="alert" style={{ fontSize: "0.78rem", color: "#EF4444", fontWeight: 700, margin: "8px 0 0", lineHeight: 1.5 }}>{erro}</p>
