@@ -1,6 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { getFunctions, httpsCallable } from "firebase/functions";
 import { familiaCorrespondeBusca } from "../utils/buscaFamilias";
+import { estadoRecebimento } from "../utils/estadoRecebimento";
+
+// Painel admin pensado para o celular e para poucos toques:
+// 1) Enviar mensagem (quem → card → texto/IA → prévia/aprovar → enviar)
+// 2) Famílias (contadores, busca, detalhes e ações)
+// 3) Financeiro e auditoria
+// Nada fica escondido atrás de seleção em sanfona: quem recebe, quem
+// não recebe e o porquê aparecem antes de enviar.
 
 const FILTROS = [
   ["todas", "Todas"], ["teste", "Em teste"], ["pagantes", "Pagantes"],
@@ -23,16 +31,33 @@ const dataCurta = (iso) => iso
   : "—";
 const dinheiro = (v) => v == null ? "valor total/—" : Number(v).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
-function Botao({ children, onClick, disabled, primario, perigo, c }) {
+function Botao({ children, onClick, disabled, primario, perigo, c, style }) {
   return (
     <button disabled={disabled} onClick={onClick} style={{
-      minHeight: 44, padding: "10px 14px", borderRadius: 12,
+      minHeight: 48, padding: "11px 14px", borderRadius: 12,
       border: primario || perigo ? "none" : `2px solid ${c.borda}`,
       background: perigo ? "#DC2626" : primario ? c.accent : "transparent",
       color: primario || perigo ? "#fff" : c.texto,
-      fontWeight: 900, fontSize: "0.85rem", cursor: disabled ? "not-allowed" : "pointer",
+      fontWeight: 900, fontSize: "0.88rem", cursor: disabled ? "not-allowed" : "pointer",
       opacity: disabled ? 0.55 : 1, fontFamily: "'Nunito', sans-serif",
+      ...style,
     }}>{children}</button>
+  );
+}
+
+function Passo({ numero, titulo, children, c }) {
+  return (
+    <div style={{ marginTop: 18 }}>
+      <p style={{ margin: "0 0 8px", color: c.texto, fontWeight: 900, fontSize: "0.95rem", lineHeight: 1.4 }}>
+        <span aria-hidden="true" style={{
+          display: "inline-flex", alignItems: "center", justifyContent: "center",
+          width: 26, height: 26, borderRadius: "50%", background: c.accent, color: "#fff",
+          fontSize: "0.82rem", marginRight: 8, verticalAlign: -6,
+        }}>{numero}</span>
+        {titulo}
+      </p>
+      {children}
+    </div>
   );
 }
 
@@ -42,13 +67,18 @@ export default function AdminFamilias({ c }) {
   const [aviso, setAviso] = useState("");
   const [filtro, setFiltro] = useState("todas");
   const [busca, setBusca] = useState("");
-  const [selecionadas, setSelecionadas] = useState([]);
   const [ocupado, setOcupado] = useState("");
+  // Fluxo de mensagem: modo + família, card, texto, aprovação.
+  const [modoEnvio, setModoEnvio] = useState("uma"); // "uma" | "todas"
+  const [familiaId, setFamiliaId] = useState("");
   const [cardId, setCardId] = useState("boas-vindas");
+  const [origemTexto, setOrigemTexto] = useState("escrever"); // "escrever" | "ia"
   const [titulo, setTitulo] = useState("Uma mensagem do EduPlay 🌱");
   const [corpo, setCorpo] = useState("");
   const [objetivoIA, setObjetivoIA] = useState("");
   const [rascunhos, setRascunhos] = useState([]);
+  const [rascunhoEscolhido, setRascunhoEscolhido] = useState(-1);
+  const [aprovado, setAprovado] = useState(false);
   const [resultadosMensagem, setResultadosMensagem] = useState([]);
 
   const chamar = async (nome, payload = {}) => {
@@ -61,11 +91,24 @@ export default function AdminFamilias({ c }) {
       const resp = await chamar("listarFamiliasAdmin", { limite: 500 });
       setDados(resp);
     } catch {
-      setErro("Não foi possível carregar as famílias. Confira a conexão e atualize.");
+      setErro("Não foi possível carregar as famílias. Confira a conexão e toque em Atualizar.");
       setDados({ familias: [], cards: [], financeiro: [], auditoria: [], mensagens: [] });
     }
   };
   useEffect(() => { carregar(); }, []);
+
+  const todasFamilias = useMemo(
+    () => (dados?.familias || []).filter((f) => f.tipo === "familia"),
+    [dados],
+  );
+  const limitesHoje = dados?.limitesMensagemHoje || [];
+  const familiaEscolhida = todasFamilias.find((f) => f.id === familiaId) || null;
+  const escolhidasMensagem = modoEnvio === "todas"
+    ? todasFamilias
+    : familiaEscolhida ? [familiaEscolhida] : [];
+  const avaliadas = escolhidasMensagem.map((f) => ({ familia: f, ...estadoRecebimento(f, limitesHoje) }));
+  const destinatarios = avaliadas.filter((a) => a.recebe);
+  const naoDestinatarios = avaliadas.filter((a) => !a.recebe);
 
   const familias = useMemo(() => (dados?.familias || []).filter((f) => {
     const noFiltro = filtro === "todas" || f.categoria === filtro ||
@@ -74,15 +117,24 @@ export default function AdminFamilias({ c }) {
       series: NOMES_SERIE, bimestres: NOMES_BIM, disciplinas: NOMES_DISC,
     });
   }), [dados, filtro, busca]);
-  const escolhidasMensagem = useMemo(() => selecionadas.length
-    ? (dados?.familias || []).filter((f) => selecionadas.includes(f.id))
-    : familias, [dados, familias, selecionadas]);
-  const destinatariosMensagem = useMemo(() => escolhidasMensagem.filter((f) =>
-    f.tipo === "familia" && f.status === "ativo" && f.pushAtivado &&
-    f.consentimentoMensagens !== false), [escolhidasMensagem]);
 
-  const alternarSelecao = (id) => setSelecionadas((prev) =>
-    prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]);
+  // Qualquer mudança no que será enviado desfaz a aprovação.
+  const mexer = (fn) => (valor) => { fn(valor); setAprovado(false); };
+
+  const faltasParaEnviar = [];
+  if (dados && dados.pushServidorAtivado === false) {
+    faltasParaEnviar.push("o envio de mensagens está desligado no servidor (config/push)");
+  }
+  if (modoEnvio === "uma" && !familiaEscolhida) faltasParaEnviar.push("escolha a família no passo 1");
+  if (escolhidasMensagem.length && !destinatarios.length) {
+    faltasParaEnviar.push(modoEnvio === "uma"
+      ? "esta família não pode receber agora (motivo no passo 1)"
+      : "nenhuma família pode receber agora (motivos no passo 1)");
+  }
+  if (!titulo.trim()) faltasParaEnviar.push("escreva o título no passo 3");
+  if (corpo.trim().length < 10) faltasParaEnviar.push("escreva a mensagem com pelo menos 10 letras no passo 3");
+  if (!aprovado) faltasParaEnviar.push("marque “Li a prévia e aprovo enviar” no passo 4");
+  const podeEnviar = faltasParaEnviar.length === 0 && ocupado !== "mensagem";
 
   const alterarStatus = async (familia, acao) => {
     let motivo = "";
@@ -106,49 +158,58 @@ export default function AdminFamilias({ c }) {
   };
 
   const gerarIA = async () => {
+    if (objetivoIA.trim().length < 5) {
+      setErro("Descreva em poucas palavras o objetivo da mensagem para a IA gerar os rascunhos.");
+      return;
+    }
     setOcupado("ia"); setErro("");
     try {
-      const resp = await chamar("gerarRascunhosMensagemAdmin", {
-        objetivo: objetivoIA,
-        publico: filtro === "todas" ? "famílias do EduPlay" : `famílias em ${filtro}`,
-      });
+      const publico = modoEnvio === "uma" && familiaEscolhida
+        ? `uma família: ${familiaEscolhida.responsavel}${familiaEscolhida.filhos?.[0] ? `, responsável por ${familiaEscolhida.filhos[0].nome}` : ""}`
+        : `todas as famílias que podem receber (${destinatarios.length})`;
+      const resp = await chamar("gerarRascunhosMensagemAdmin", { objetivo: objetivoIA, publico });
       setRascunhos(resp.rascunhos || []);
+      setRascunhoEscolhido(-1);
+      if (!(resp.rascunhos || []).length) {
+        setErro("A IA não devolveu rascunhos. Tente descrever o objetivo de outro jeito.");
+      }
     } catch (e) { setErro(e?.message || "Não foi possível gerar rascunhos."); }
     finally { setOcupado(""); }
   };
 
+  const usarRascunho = (r, i) => {
+    setTitulo(r.titulo);
+    setCorpo(r.corpo);
+    setRascunhoEscolhido(i);
+    setAprovado(false);
+  };
+
   const enviarMensagem = async () => {
-    if (!escolhidasMensagem.length) {
-      setErro("Escolha pelo menos uma família ou um filtro com famílias visíveis.");
-      return;
-    }
-    if (!destinatariosMensagem.length) {
-      setErro("Nenhuma família escolhida tem aparelho com avisos push ativados e consentimento. Peça para ativarem em Config → Avisos no celular; sem isso a mensagem não sai.");
-      setResultadosMensagem(escolhidasMensagem.map((f) => ({
-        familiaId: f.id, responsavel: f.responsavel, status: "ignorado",
-        motivoTexto: f.tipo !== "familia" ? "Não recebeu: interessado do demo ainda não tem cadastro/push."
-          : !f.pushAtivado ? "Não recebeu: aparelho sem avisos push ativados."
-          : "Não recebeu: sem consentimento ou conta inativa.",
-      })));
-      return;
-    }
-    const semPush = escolhidasMensagem.length - destinatariosMensagem.length;
-    const destino = `${destinatariosMensagem.length} família(s) com push: ${destinatariosMensagem.map((f) => f.responsavel).join(", ")}`;
-    if (!window.confirm(`Enviar agora para ${destino}?${semPush ? ` Outras ${semPush} escolhida(s) não recebem por falta de push/consentimento e o motivo aparece no resultado.` : ""} Limite: 1 manual por família hoje.`)) return;
+    if (!podeEnviar) return;
     setOcupado("mensagem"); setErro(""); setAviso(""); setResultadosMensagem([]);
     try {
       const resp = await chamar("enviarMensagemManualAdmin", {
-        confirmado: true, cardId, titulo, corpo,
+        confirmado: true, cardId, titulo: titulo.trim(), corpo: corpo.trim(),
         familiaIds: escolhidasMensagem.map((f) => f.id),
       });
       const resultados = resp.resultados || [];
       setResultadosMensagem(resultados);
       const aceitas = resultados.filter((r) => r.status === "aceito_firebase").length;
-      const nao = resultados.length - aceitas;
-      setAviso(`Envio concluído: ${aceitas} aceita(s) pelo Firebase${nao ? `, ${nao} não recebida(s) — motivo por família abaixo` : ""}.`);
+      const parciais = resultados.filter((r) => r.status === "parcial_firebase").length;
+      const recusadas = resultados.filter((r) => r.status === "falhou").length;
+      const ignoradas = resultados.filter((r) => r.status === "ignorado").length;
+      setAviso(
+        `Resultado: ${aceitas} família(s) aceita(s) pelo Firebase em todos os aparelhos` +
+        `${parciais ? `, ${parciais} parcial(is)` : ""}` +
+        `${recusadas ? `, ${recusadas} recusada(s)` : ""}` +
+        `${ignoradas ? `, ${ignoradas} não enviada(s)` : ""}. ` +
+        "Aceito pelo Firebase não confirma que apareceu na tela — detalhe por família e aparelho abaixo.",
+      );
+      setAprovado(false);
       await carregar();
-    } catch (e) { setErro(e?.message || "Não foi possível enviar a mensagem."); }
-    finally { setOcupado(""); }
+    } catch (e) {
+      setErro(e?.message || "Não foi possível enviar a mensagem. Confira a conexão e tente de novo.");
+    } finally { setOcupado(""); }
   };
 
   const recusarFinanceiro = async (item) => {
@@ -178,26 +239,339 @@ export default function AdminFamilias({ c }) {
   };
 
   const input = {
-    width: "100%", boxSizing: "border-box", minHeight: 46, padding: "11px 13px",
+    width: "100%", boxSizing: "border-box", minHeight: 48, padding: "11px 13px",
     borderRadius: 12, border: `2px solid ${c.borda}`, background: c.card2,
-    color: c.texto, fontFamily: "'Nunito', sans-serif", fontSize: "0.92rem",
+    color: c.texto, fontFamily: "'Nunito', sans-serif", fontSize: "0.95rem",
   };
-  const rotulo = { display: "block", fontSize: "0.78rem", fontWeight: 900, color: c.textoSub, margin: "0 0 6px" };
+  const rotulo = { display: "block", fontSize: "0.8rem", fontWeight: 900, color: c.textoSub, margin: "0 0 6px" };
+  const secao = {
+    background: c.card, borderRadius: 20, padding: 20,
+    border: `2px solid ${c.borda}`, scrollMarginTop: 84,
+  };
+  const tituloSecao = {
+    fontSize: "0.85rem", fontWeight: 900, color: c.textoSub,
+    textTransform: "uppercase", letterSpacing: 1, margin: "0 0 8px",
+  };
+  const irPara = (id) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  const mensagemParaFamilia = (f) => {
+    setModoEnvio("uma");
+    setFamiliaId(f.id);
+    setAprovado(false);
+    irPara("admin-mensagem");
+  };
 
-  if (!dados) return <p style={{ color: c.textoSub }}>Carregando famílias...</p>;
+  if (!dados) return <p style={{ color: c.textoSub }}>Carregando o painel...</p>;
+
+  const cardAtual = (dados.cards || []).find((card) => card.id === cardId);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <style>{`@keyframes eduplayFlutua{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
         .admin-contadores{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(128px,100%),1fr));gap:10px;margin-bottom:10px}
+        .admin-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
         @media (max-width:430px){.admin-contadores{grid-template-columns:repeat(2,minmax(0,1fr))}.admin-secao{padding:14px!important}}`}</style>
-      <section className="admin-secao" style={{ background: c.card, borderRadius: 20, padding: 20, border: `2px solid ${c.borda}` }}>
-        <p style={{ fontSize: "0.8rem", fontWeight: 900, color: c.textoSub, textTransform: "uppercase", letterSpacing: 1, margin: "0 0 8px" }}>
-          👨‍👩‍👧 Famílias e interessados ({dados.total || 0})
+
+      {/* Ações principais sempre visíveis */}
+      <nav aria-label="Ir direto para" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        {[
+          ["admin-mensagem", "✉️ Enviar mensagem"],
+          ["admin-familias", "👨‍👩‍👧 Famílias"],
+          ["admin-financeiro", `💳 Financeiro${dados.financeiro?.length ? ` (${dados.financeiro.length})` : ""}`],
+          ["admin-auditoria", "🧾 Auditoria"],
+        ].map(([id, nome]) => (
+          <button key={id} onClick={() => irPara(id)} style={{
+            minHeight: 48, padding: "10px 14px", borderRadius: 999, cursor: "pointer",
+            border: `2px solid ${c.accent}`, background: c.card, color: c.texto,
+            fontWeight: 900, fontFamily: "'Nunito', sans-serif", fontSize: "0.88rem",
+          }}>{nome}</button>
+        ))}
+        <Botao c={c} onClick={carregar}>Atualizar</Botao>
+      </nav>
+      {erro && <p role="alert" style={{ margin: 0, color: "var(--danger-text)", fontWeight: 800, lineHeight: 1.5 }}>{erro}</p>}
+      {aviso && <p role="status" style={{ margin: 0, color: c.accent, fontWeight: 900, lineHeight: 1.5 }}>{aviso}</p>}
+
+      {/* ── 1. Enviar mensagem ─────────────────────────────── */}
+      <section id="admin-mensagem" className="admin-secao" style={secao}>
+        <p style={tituloSecao}>✉️ Enviar mensagem</p>
+        <p style={{ color: c.textoSub, fontSize: "0.88rem", lineHeight: 1.55, margin: 0 }}>
+          Quatro passos, na ordem. Só recebe quem ligou a chavinha
+          “Aceitar mensagens do EduPlay” e tem aparelho registrado.
+          Limite: 1 manual por família por dia. A IA só cria
+          rascunho — quem aprova e envia é você.
         </p>
+        {dados.pushServidorAtivado === false && (
+          <p role="alert" style={{ color: "var(--danger-text)", fontWeight: 900, lineHeight: 1.55, margin: "12px 0 0" }}>
+            ⚠️ O envio de mensagens está desligado no servidor (config/push).
+            Nenhuma mensagem sai até ligar lá.
+          </p>
+        )}
+
+        <Passo numero={1} titulo="Quem vai receber?" c={c}>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }} role="group" aria-label="Quem vai receber">
+            {[["uma", "Uma família"], ["todas", "Todas as famílias"]].map(([id, nome]) => (
+              <button key={id} aria-pressed={modoEnvio === id}
+                onClick={() => { setModoEnvio(id); setAprovado(false); }}
+                style={{
+                  flex: "1 1 140px", minHeight: 52, padding: "12px", borderRadius: 12, cursor: "pointer",
+                  border: `2px solid ${modoEnvio === id ? c.accent : c.borda}`,
+                  background: modoEnvio === id ? c.accent : "transparent",
+                  color: modoEnvio === id ? "#fff" : c.texto, fontWeight: 900,
+                  fontFamily: "'Nunito', sans-serif", fontSize: "0.95rem",
+                }}>{nome}</button>
+            ))}
+          </div>
+          {modoEnvio === "uma" && (
+            <label style={{ ...rotulo, marginTop: 12 }}>
+              Escolha a família
+              <select aria-label="Escolha a família" value={familiaId}
+                onChange={(e) => { setFamiliaId(e.target.value); setAprovado(false); }}
+                style={{ ...input, marginTop: 6 }}>
+                <option value="">— tocar para escolher —</option>
+                {todasFamilias.map((f) => {
+                  const estado = estadoRecebimento(f, limitesHoje);
+                  return (
+                    <option key={f.id} value={f.id}>
+                      {f.responsavel}{(f.filhos || []).length ? ` · ${(f.filhos || []).map((x) => x.nome).join(", ")}` : ""}
+                      {estado.recebe ? " · recebe ✅" : " · não recebe ⚠️"}
+                    </option>
+                  );
+                })}
+              </select>
+            </label>
+          )}
+          <div aria-live="polite" style={{
+            marginTop: 12, padding: "12px 14px", borderRadius: 12,
+            border: `1.5px solid ${c.borda}`, background: c.card2,
+            color: c.texto, fontSize: "0.88rem", lineHeight: 1.55,
+          }}>
+            {modoEnvio === "uma" && !familiaEscolhida && (
+              <>Nenhuma família escolhida ainda. Toque na lista acima e escolha quem vai receber.</>
+            )}
+            {modoEnvio === "uma" && familiaEscolhida && (
+              <>
+                <strong>{familiaEscolhida.responsavel}</strong>
+                {(familiaEscolhida.filhos || []).length > 0 && (
+                  <> · {(familiaEscolhida.filhos || []).map((x) => x.nome).join(", ")}</>
+                )}
+                <br />Chavinha: <strong>{familiaEscolhida.consentimentoMensagens ? "ligada" : "desligada"}</strong>
+                {" "}· aparelhos registrados: {familiaEscolhida.aparelhosPush || 0}
+                <br />{avaliadas[0]?.recebe ? "✅ " : "⚠️ "}{avaliadas[0]?.texto}
+              </>
+            )}
+            {modoEnvio === "todas" && (
+              <>
+                <strong>{destinatarios.length} família(s) recebe(m)</strong>
+                {destinatarios.length > 0 && <>: {destinatarios.map((a) => a.familia.responsavel).join(", ")}</>}.
+                {naoDestinatarios.length > 0 && (
+                  <>
+                    <br /><strong>{naoDestinatarios.length} não recebe(m)</strong>:
+                    {naoDestinatarios.map((a) => (
+                      <span key={a.familia.id} style={{ display: "block", marginTop: 4 }}>
+                        ⚠️ {a.familia.responsavel} — {a.texto.replace(/^Não recebe[^:]*: /, "")}
+                      </span>
+                    ))}
+                  </>
+                )}
+              </>
+            )}
+          </div>
+        </Passo>
+
+        <Passo numero={2} titulo="Qual card vai junto?" c={c}>
+          <div className="admin-cards">
+            {(dados.cards || []).map((card) => (
+              <button key={card.id} aria-pressed={cardId === card.id} aria-label={`Card ${card.nome}`}
+                onClick={() => { setCardId(card.id); setAprovado(false); }}
+                style={{
+                  padding: 0, overflow: "hidden", borderRadius: 14, cursor: "pointer",
+                  border: `3px solid ${cardId === card.id ? c.accent : c.borda}`,
+                  background: c.card2, fontFamily: "'Nunito', sans-serif", textAlign: "left",
+                }}>
+                <img src={IMAGENS[card.id]} alt="" style={{
+                  display: "block", width: "100%", aspectRatio: "2 / 1", objectFit: "cover",
+                }} />
+                <span style={{
+                  display: "block", padding: "8px 10px", color: c.texto,
+                  fontWeight: 900, fontSize: "0.82rem", lineHeight: 1.35,
+                }}>
+                  {cardId === card.id ? "✅ " : ""}{card.nome}
+                </span>
+              </button>
+            ))}
+          </div>
+        </Passo>
+
+        <Passo numero={3} titulo="Qual é o texto?" c={c}>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }} role="group" aria-label="Como criar o texto">
+            {[["escrever", "✍️ Eu escrevo"], ["ia", "🤖 Pedir para a IA"]].map(([id, nome]) => (
+              <button key={id} aria-pressed={origemTexto === id}
+                onClick={() => setOrigemTexto(id)}
+                style={{
+                  flex: "1 1 140px", minHeight: 52, padding: "12px", borderRadius: 12, cursor: "pointer",
+                  border: `2px solid ${origemTexto === id ? c.accent : c.borda}`,
+                  background: origemTexto === id ? c.accent : "transparent",
+                  color: origemTexto === id ? "#fff" : c.texto, fontWeight: 900,
+                  fontFamily: "'Nunito', sans-serif", fontSize: "0.95rem",
+                }}>{nome}</button>
+            ))}
+          </div>
+          {origemTexto === "ia" && (
+            <div style={{ marginBottom: 12 }}>
+              <label style={rotulo}>
+                O que você quer dizer? A IA escreve 3 rascunhos para você escolher e editar.
+                <input value={objetivoIA} aria-label="Objetivo da mensagem para a IA" onChange={(e) => setObjetivoIA(e.target.value)}
+                  placeholder={modoEnvio === "uma"
+                    ? "Ex.: incentivar esta família a manter o ritmo"
+                    : "Ex.: incentivar quem está no dia 3 do teste"}
+                  style={{ ...input, marginTop: 6 }} />
+              </label>
+              <Botao c={c} primario disabled={ocupado === "ia"} onClick={gerarIA}
+                style={{ width: "100%" }}>
+                {ocupado === "ia" ? "A IA está escrevendo..." : "🤖 Gerar 3 rascunhos com IA"}
+              </Botao>
+              <p style={{ color: c.textoSub, fontSize: "0.82rem", lineHeight: 1.5, margin: "8px 0 0" }}>
+                A IA nunca envia sozinha. Toque num rascunho para colocar no
+                título e na mensagem abaixo, edite do seu jeito e aprove no passo 4.
+              </p>
+              {rascunhos.map((r, i) => (
+                <button key={i} aria-pressed={rascunhoEscolhido === i}
+                  onClick={() => usarRascunho(r, i)}
+                  style={{
+                    display: "block", width: "100%", textAlign: "left", marginTop: 8, padding: 13,
+                    borderRadius: 12, cursor: "pointer", fontFamily: "'Nunito', sans-serif", lineHeight: 1.5,
+                    border: `2px solid ${rascunhoEscolhido === i ? c.accent : c.borda}`,
+                    background: c.card2, color: c.texto,
+                  }}>
+                  <strong>{rascunhoEscolhido === i ? "✅ " : ""}{r.titulo}</strong><br />{r.corpo}
+                </button>
+              ))}
+            </div>
+          )}
+          <label style={rotulo}>
+            Título
+            <input value={titulo} maxLength={90} aria-label="Título da mensagem"
+              onChange={(e) => mexer(setTitulo)(e.target.value)}
+              style={{ ...input, marginTop: 6 }} />
+          </label>
+          <label style={{ ...rotulo, marginTop: 12 }}>
+            Mensagem
+            <textarea value={corpo} maxLength={500} rows={4} aria-label="Texto da mensagem"
+              onChange={(e) => mexer(setCorpo)(e.target.value)}
+              placeholder="Escreva a mensagem que a família vai receber"
+              style={{ ...input, marginTop: 6, resize: "vertical" }} />
+          </label>
+        </Passo>
+
+        <Passo numero={4} titulo="Confira a prévia, aprove e envie" c={c}>
+          <div aria-label="Prévia da notificação" style={{
+            border: `2px solid ${c.borda}`, borderRadius: 18, overflow: "hidden",
+            background: c.card2, maxWidth: 480,
+          }}>
+            <div style={{
+              display: "flex", alignItems: "center", gap: 8, padding: "10px 14px",
+              borderBottom: `1px solid ${c.borda}`,
+            }}>
+              <img src="/icons/icon-512.png" alt="Logo do EduPlay"
+                style={{ width: 28, height: 28, borderRadius: 8 }} />
+              <strong style={{ color: c.texto, fontSize: "0.9rem" }}>EduPlay 🌱</strong>
+              <span style={{ color: c.textoSub, fontSize: "0.8rem", fontWeight: 700 }}>· agora</span>
+              {cardAtual && (
+                <span style={{ marginLeft: "auto", color: c.textoSub, fontSize: "0.78rem", fontWeight: 800 }}>
+                  {cardAtual.nome}
+                </span>
+              )}
+            </div>
+            <div style={{ position: "relative" }}>
+              <img src={IMAGENS[cardId]} alt="Card largo do EduPlay que vai junto da mensagem"
+                style={{ display: "block", width: "100%", aspectRatio: "2 / 1", objectFit: "cover" }} />
+              <span aria-hidden="true" style={{
+                position: "absolute", right: 14, top: 10, fontSize: 34,
+                animation: "eduplayFlutua 2.4s ease-in-out infinite",
+                filter: "drop-shadow(0 2px 6px rgba(0,0,0,.35))",
+              }}>🌱</span>
+            </div>
+            <div style={{ padding: 16 }}>
+              <p style={{ margin: 0, color: c.texto, fontWeight: 900, lineHeight: 1.4, fontSize: "1rem" }}>
+                {titulo.trim() || "Título da mensagem"}
+              </p>
+              <p style={{ margin: "6px 0 0", color: c.textoSub, lineHeight: 1.55 }}>
+                {corpo.trim() || "A mensagem aparece aqui antes do envio."}
+              </p>
+              <p style={{ margin: "12px 0 0", color: c.accent, fontWeight: 900 }}>Ver no EduPlay</p>
+            </div>
+          </div>
+          <p style={{ color: c.textoSub, fontSize: "0.82rem", lineHeight: 1.5, margin: "8px 0 0" }}>
+            É assim que chega: logo e plantinha do EduPlay, imagem larga
+            inteira (sem corte), título e texto. No celular, o sistema pode
+            mostrar a imagem só ao expandir a notificação.
+          </p>
+          <label style={{
+            display: "flex", gap: 12, alignItems: "flex-start", marginTop: 14,
+            padding: "12px 14px", borderRadius: 12, cursor: "pointer",
+            border: `2px solid ${aprovado ? c.accent : c.borda}`, background: c.card2,
+          }}>
+            <input type="checkbox" checked={aprovado}
+              onChange={(e) => setAprovado(e.target.checked)}
+              style={{ width: 24, height: 24, marginTop: 1, flexShrink: 0 }} />
+            <span style={{ color: c.texto, fontWeight: 800, lineHeight: 1.5, fontSize: "0.92rem" }}>
+              Li a prévia e aprovo enviar
+              {modoEnvio === "uma" && familiaEscolhida
+                ? ` para ${familiaEscolhida.responsavel}`
+                : ` para ${destinatarios.length} família(s) que pode(m) receber`}.
+            </span>
+          </label>
+          <Botao c={c} primario disabled={!podeEnviar} onClick={enviarMensagem}
+            style={{ width: "100%", minHeight: 56, marginTop: 12, fontSize: "1rem" }}>
+            {ocupado === "mensagem"
+              ? "Enviando..."
+              : modoEnvio === "uma" && familiaEscolhida
+                ? `✉️ Enviar para ${familiaEscolhida.responsavel}`
+                : `✉️ Enviar para ${destinatarios.length} família(s)`}
+          </Botao>
+          {!podeEnviar && ocupado !== "mensagem" && (
+            <p aria-live="polite" style={{ color: c.textoSub, fontWeight: 800, fontSize: "0.86rem", lineHeight: 1.55, margin: "8px 0 0" }}>
+              Para enviar: {faltasParaEnviar.join("; ")}.
+            </p>
+          )}
+          {!!resultadosMensagem.length && (
+            <div aria-live="polite" style={{ marginTop: 16, display: "flex", flexDirection: "column", gap: 10 }}>
+              <strong style={{ color: c.texto }}>Resultado por família</strong>
+              {resultadosMensagem.map((r) => (
+                <div key={r.familiaId || r.id} style={{
+                  padding: "12px 14px", borderRadius: 12,
+                  border: `1.5px solid ${c.borda}`, background: c.card2,
+                  color: c.textoSub, fontSize: "0.88rem", lineHeight: 1.55,
+                }}>
+                  {r.status === "aceito_firebase" ? "✅"
+                    : r.status === "parcial_firebase" ? "🟡" : "⚠️"}{" "}
+                  <strong style={{ color: c.texto }}>{r.responsavel || r.familiaId || r.id}</strong>
+                  {" — "}{r.motivoTexto || "Sem detalhe do resultado."}
+                  {(r.diagnostico || []).map((d) => (
+                    <span key={d.aparelho} style={{ display: "block", marginTop: 6 }}>
+                      {d.aceito
+                        ? `✅ Aparelho ${d.aparelho}: aceito pelo Firebase (não confirma que apareceu na tela).`
+                        : `⚠️ Aparelho ${d.aparelho}: recusado (${d.codigo}). ${d.orientacao || ""}`}
+                    </span>
+                  ))}
+                  {r.tokensMortosRemovidos > 0 && (
+                    <span style={{ display: "block", marginTop: 6 }}>
+                      🧹 {r.tokensMortosRemovidos} registro(s) de aparelho morto(s) removido(s) da conta,
+                      para não recusar de novo na próxima.
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </Passo>
+      </section>
+
+      {/* ── 2. Famílias ────────────────────────────────────── */}
+      <section id="admin-familias" className="admin-secao" style={secao}>
+        <p style={tituloSecao}>👨‍👩‍👧 Famílias e interessados ({dados.total || 0})</p>
         <p style={{ color: c.textoSub, fontSize: "0.86rem", lineHeight: 1.55, margin: "0 0 14px" }}>
-          Só você, administrador, vê esta aba. A criança e os responsáveis comuns não têm acesso.
-          Aqui não aparecem código da criança, token nem senha.
+          Só você, administrador, vê esta aba. Aqui não aparecem código da
+          criança, token nem senha. Toque numa família para ver detalhes e ações.
         </p>
         {dados.contagens && (
           <>
@@ -231,8 +605,8 @@ export default function AdminFamilias({ c }) {
         )}
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
           {FILTROS.map(([id, nome]) => (
-            <button key={id} onClick={() => setFiltro(id)} style={{
-              minHeight: 44, padding: "9px 13px", borderRadius: 999, cursor: "pointer",
+            <button key={id} aria-pressed={filtro === id} onClick={() => setFiltro(id)} style={{
+              minHeight: 48, padding: "10px 14px", borderRadius: 999, cursor: "pointer",
               border: `2px solid ${filtro === id ? c.accent : c.borda}`,
               background: filtro === id ? c.accent : "transparent",
               color: filtro === id ? "#fff" : c.texto, fontWeight: 900,
@@ -240,158 +614,80 @@ export default function AdminFamilias({ c }) {
             }}>{nome}</button>
           ))}
         </div>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          <input aria-label="Buscar família" placeholder="Buscar responsável, e-mail ou criança"
-            value={busca} onChange={(e) => setBusca(e.target.value)} style={{ ...input, flex: "1 1 240px" }} />
-          <Botao c={c} onClick={carregar}>Atualizar</Botao>
-        </div>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
-          <Botao c={c} onClick={() => setSelecionadas(familias.map((f) => f.id))}>Selecionar todas visíveis</Botao>
-          <Botao c={c} onClick={() => setSelecionadas([])}>Limpar seleção</Botao>
-          <span style={{ alignSelf: "center", color: c.textoSub, fontSize: "0.84rem", fontWeight: 800 }}>
-            {selecionadas.length ? `${selecionadas.length} selecionada(s) individualmente` : "Sem seleção: vale o filtro/busca visível"}
-          </span>
-        </div>
-        {erro && <p role="alert" style={{ color: "var(--danger-text)", fontWeight: 800, lineHeight: 1.5 }}>{erro}</p>}
-        {aviso && <p role="status" style={{ color: c.accent, fontWeight: 900, lineHeight: 1.5 }}>{aviso}</p>}
+        <input aria-label="Buscar família" placeholder="Buscar responsável, e-mail ou criança"
+          value={busca} onChange={(e) => setBusca(e.target.value)} style={input} />
         <div style={{ display: "flex", flexDirection: "column", gap: 12, marginTop: 16 }}>
-          {familias.length === 0 && <p style={{ color: c.textoSub }}>Nenhum cadastro neste filtro.</p>}
-          {familias.map((f) => (
-            <details key={f.id} className="admin-familia" style={{ background: c.card2, border: `1.5px solid ${c.borda}`, borderRadius: 16, padding: 16 }}>
-              <summary style={{ cursor: "pointer", color: c.texto, fontWeight: 900, lineHeight: 1.5, overflowWrap: "anywhere" }}>
-                {f.responsavel} · {(f.filhos || []).map((x) => x.nome).join(", ") || "sem criança cadastrada"}
-                <span style={{ display: "block", color: c.textoSub, fontSize: "0.82rem", fontWeight: 800 }}>
-                  Cadastro {dataCurta(f.criadoEm)}
-                  {f.plano?.trial?.inicio ? ` · teste ${dataCurta(f.plano.trial.inicio)} a ${dataCurta(f.plano.trial.fim)}` : ""}
-                  {f.interesseDemo ? ` · demo ${dataCurta(f.interesseDemo.demoGeradaEm || f.interesseDemo.criadoEm)}` : ""}
-                  {" "}· {f.categoria} · toque para detalhes
-                </span>
-              </summary>
-              <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
-                {f.tipo === "familia" && (
-                  <input type="checkbox" aria-label={`Selecionar ${f.responsavel}`}
-                    checked={selecionadas.includes(f.id)} onChange={() => alternarSelecao(f.id)}
-                    style={{ width: 22, height: 22, marginTop: 2 }} />
-                )}
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <p style={{ margin: 0, fontWeight: 900, color: c.texto, lineHeight: 1.4, overflowWrap: "anywhere" }}>
-                    {f.responsavel} <span style={{ color: c.accent }}>· {f.categoria}</span>
-                  </p>
-                  <p style={{ margin: "4px 0 0", color: c.textoSub, fontSize: "0.84rem", lineHeight: 1.55, overflowWrap: "anywhere" }}>
-                    {f.email || "sem e-mail"} · cadastro {dataCurta(f.criadoEm)} · {f.status === "ativo" ? (f.categoria === "encerrados" ? "conta ativa · plano/teste encerrado" : "conta ativa") : f.status === "inativo" ? "conta desativada" : f.status}
-                    <br />Push: {f.pushAtivado ? `ativado (${f.aparelhosPush} aparelho(s))` : "não ativado"}
-                    {f.plano?.trial?.inicio && <> · Teste: início {dataCurta(f.plano.trial.inicio)} · fim {dataCurta(f.plano.trial.fim)}{f.plano.trial.ativo ? ` · dia ${f.plano.trial.diaAtual} de 5 · faltam ${Math.max(0, 6 - f.plano.trial.diaAtual)} dia(s) útil(eis) contando hoje` : " · encerrado"}</>}
-                    {f.plano?.pagante && <> · Pagante {f.plano.metodo === "pix" ? `Pix até ${dataCurta(f.plano.pixExpiraEm)}` : "cartão"}</>}
-                    {!f.plano?.pagante && !f.plano?.trial?.ativo && f.tipo === "familia" && <> · Sem plano pago vigente</>}
-                  </p>
-                  {(f.filhos || []).map((filho, i) => (
-                    <p key={i} style={{ margin: "8px 0 0", color: c.texto, fontSize: "0.86rem", lineHeight: 1.55 }}>
-                      🌱 <strong>{filho.nome}</strong> · {NOMES_SERIE[filho.serie] || filho.serie} · {NOMES_BIM[filho.bimestre] || filho.bimestre}
-                      <br /><span style={{ color: c.textoSub }}>
-                        Desenvolvimento: {filho.desenvolvimento.missoes} missões · média {filho.desenvolvimento.media == null ? "sem sessões" : `${filho.desenvolvimento.media}%`}
-                        <br />Frequência: {filho.desenvolvimento.diasUso} dia(s) de uso · sequência {filho.desenvolvimento.diasSeguidos || 0} dia(s) · última atividade {dataCurta(filho.desenvolvimento.ultimaAtividade)}
-                      </span>
-                    </p>
-                  ))}
-                  {f.interesseDemo && (
-                    <p style={{ margin: "8px 0 0", color: c.textoSub, fontSize: "0.84rem", lineHeight: 1.55 }}>
-                      Demo: {NOMES_SERIE[f.interesseDemo.serie] || f.interesseDemo.serie} · {NOMES_BIM[f.interesseDemo.bimestre] || f.interesseDemo.bimestre}
-                      {" "}· {NOMES_DISC[f.interesseDemo.disciplina] || f.interesseDemo.disciplina} · {dataCurta(f.interesseDemo.demoGeradaEm || f.interesseDemo.criadoEm)}
-                      {" "}· novidades: {f.interesseDemo.consentimentoNovidades ? "aceitou" : "não aceitou"}
-                    </p>
+          {familias.length === 0 && <p style={{ color: c.textoSub }}>Nenhum cadastro neste filtro/busca.</p>}
+          {familias.map((f) => {
+            const estado = estadoRecebimento(f, limitesHoje);
+            return (
+              <details key={f.id} className="admin-familia" style={{ background: c.card2, border: `1.5px solid ${c.borda}`, borderRadius: 16, padding: 16 }}>
+                <summary style={{ cursor: "pointer", color: c.texto, fontWeight: 900, lineHeight: 1.5, overflowWrap: "anywhere" }}>
+                  {f.responsavel} · {(f.filhos || []).map((x) => x.nome).join(", ") || "sem criança cadastrada"}
+                  <span style={{ display: "block", color: c.textoSub, fontSize: "0.82rem", fontWeight: 800 }}>
+                    Cadastro {dataCurta(f.criadoEm)}
+                    {f.plano?.trial?.inicio ? ` · teste ${dataCurta(f.plano.trial.inicio)} a ${dataCurta(f.plano.trial.fim)}` : ""}
+                    {f.interesseDemo ? ` · demo ${dataCurta(f.interesseDemo.demoGeradaEm || f.interesseDemo.criadoEm)}` : ""}
+                    {" "}· {f.categoria}
+                    {f.tipo === "familia" && (
+                      <> · mensagens: {f.consentimentoMensagens ? "ligado" : "desligado"} ({f.aparelhosPush || 0} aparelho(s)) {estado.recebe ? "✅" : "⚠️"}</>
+                    )}
+                    {" "}· toque para detalhes
+                  </span>
+                </summary>
+                <p style={{ margin: "12px 0 0", color: c.textoSub, fontSize: "0.86rem", lineHeight: 1.55, overflowWrap: "anywhere" }}>
+                  {f.email || "sem e-mail"} · cadastro {dataCurta(f.criadoEm)} · {f.status === "ativo" ? (f.categoria === "encerrados" ? "conta ativa · plano/teste encerrado" : "conta ativa") : f.status === "inativo" ? "conta desativada" : f.status}
+                  {f.tipo === "familia" && (
+                    <>
+                      <br />Aceitar mensagens do EduPlay: <strong>{f.consentimentoMensagens ? "ligado" : "desligado"}</strong>
+                      {f.consentimentoMensagensEm ? ` desde ${dataCurta(f.consentimentoMensagensEm)}` : f.consentimentoMensagens ? " (conta antiga com aparelho registrado)" : ""}
+                      {" "}· aparelhos registrados: {f.aparelhosPush || 0}
+                      <br />{estado.recebe ? "✅ " : "⚠️ "}{estado.texto}
+                    </>
                   )}
-                </div>
-              </div>
-              {f.tipo === "familia" && f.status !== "excluido" && (
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 14 }}>
-                  {f.status !== "ativo" && <Botao c={c} primario disabled={!!ocupado} onClick={() => alterarStatus(f, "ativar")}>Ativar</Botao>}
-                  {f.status === "ativo" && <Botao c={c} disabled={!!ocupado} onClick={() => alterarStatus(f, "desativar")}>Desativar</Botao>}
-                  <Botao c={c} perigo disabled={!!ocupado} onClick={() => alterarStatus(f, "excluir")}>Excluir</Botao>
-                  <Botao c={c} onClick={() => document.getElementById("admin-financeiro")?.scrollIntoView({ behavior: "smooth" })}>
-                    Ver pedidos financeiros
-                  </Botao>
-                </div>
-              )}
-            </details>
-          ))}
+                  {f.plano?.trial?.inicio && <> · Teste: início {dataCurta(f.plano.trial.inicio)} · fim {dataCurta(f.plano.trial.fim)}{f.plano.trial.ativo ? ` · dia ${f.plano.trial.diaAtual} de 5 · faltam ${Math.max(0, 6 - f.plano.trial.diaAtual)} dia(s) útil(eis) contando hoje` : " · encerrado"}</>}
+                  {f.plano?.pagante && <> · Pagante {f.plano.metodo === "pix" ? `Pix até ${dataCurta(f.plano.pixExpiraEm)}` : "cartão"}</>}
+                  {!f.plano?.pagante && !f.plano?.trial?.ativo && f.tipo === "familia" && <> · Sem plano pago vigente</>}
+                </p>
+                {(f.filhos || []).map((filho, i) => (
+                  <p key={i} style={{ margin: "8px 0 0", color: c.texto, fontSize: "0.86rem", lineHeight: 1.55 }}>
+                    🌱 <strong>{filho.nome}</strong> · {NOMES_SERIE[filho.serie] || filho.serie} · {NOMES_BIM[filho.bimestre] || filho.bimestre}
+                    <br /><span style={{ color: c.textoSub }}>
+                      Desenvolvimento: {filho.desenvolvimento?.missoes ?? 0} missões · média {filho.desenvolvimento?.media == null ? "sem sessões" : `${filho.desenvolvimento.media}%`}
+                      <br />Frequência: {filho.desenvolvimento.diasUso} dia(s) de uso · sequência {filho.desenvolvimento.diasSeguidos || 0} dia(s) · última atividade {dataCurta(filho.desenvolvimento.ultimaAtividade)}
+                    </span>
+                  </p>
+                ))}
+                {f.interesseDemo && (
+                  <p style={{ margin: "8px 0 0", color: c.textoSub, fontSize: "0.84rem", lineHeight: 1.55 }}>
+                    Demo: {NOMES_SERIE[f.interesseDemo.serie] || f.interesseDemo.serie} · {NOMES_BIM[f.interesseDemo.bimestre] || f.interesseDemo.bimestre}
+                    {" "}· {NOMES_DISC[f.interesseDemo.disciplina] || f.interesseDemo.disciplina} · {dataCurta(f.interesseDemo.demoGeradaEm || f.interesseDemo.criadoEm)}
+                    {" "}· novidades: {f.interesseDemo.consentimentoNovidades ? "aceitou" : "não aceitou"}
+                  </p>
+                )}
+                {f.tipo === "familia" && f.status !== "excluido" && (
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 14 }}>
+                    <Botao c={c} primario onClick={() => mensagemParaFamilia(f)}>
+                      ✉️ Enviar mensagem para esta família
+                    </Botao>
+                    {f.status !== "ativo" && <Botao c={c} disabled={!!ocupado} onClick={() => alterarStatus(f, "ativar")}>Ativar</Botao>}
+                    {f.status === "ativo" && <Botao c={c} disabled={!!ocupado} onClick={() => alterarStatus(f, "desativar")}>Desativar</Botao>}
+                    <Botao c={c} perigo disabled={!!ocupado} onClick={() => alterarStatus(f, "excluir")}>Excluir</Botao>
+                    <Botao c={c} onClick={() => irPara("admin-financeiro")}>
+                      Ver pedidos financeiros
+                    </Botao>
+                  </div>
+                )}
+              </details>
+            );
+          })}
         </div>
       </section>
 
-      <section style={{ background: c.card, borderRadius: 20, padding: 20, border: `2px solid ${c.borda}` }}>
-        <p style={{ fontSize: "0.8rem", fontWeight: 900, color: c.textoSub, textTransform: "uppercase", letterSpacing: 1, margin: "0 0 8px" }}>
-          ✉️ Mensagem manual
-        </p>
-        <p style={{ color: c.textoSub, fontSize: "0.86rem", lineHeight: 1.55 }}>
-          {destinatariosMensagem.length
-            ? `Escolhidas: ${escolhidasMensagem.length}. Com push e consentimento: ${destinatariosMensagem.length} (${destinatariosMensagem.map((f) => f.responsavel).join(", ")}).`
-            : "Nenhuma família escolhida tem push ativado e consentimento agora; o envio não sai e o motivo aparece por família."}
-          {" "}Limite: 1 manual por família por dia. A IA só cria rascunho; você aprova e confirma.
-        </p>
-        <label style={rotulo}>Card</label>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
-          {(dados.cards || []).map((card) => (
-            <button key={card.id} onClick={() => setCardId(card.id)} style={{
-              minHeight: 44, padding: "9px 12px", borderRadius: 12, cursor: "pointer",
-              border: `2px solid ${cardId === card.id ? c.accent : c.borda}`,
-              background: cardId === card.id ? c.accent : "transparent",
-              color: cardId === card.id ? "#fff" : c.texto, fontWeight: 900,
-              fontFamily: "'Nunito', sans-serif",
-            }}>{card.nome}</button>
-          ))}
-        </div>
-        <label style={rotulo}>Objetivo para a IA gerar rascunhos</label>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
-          <input value={objetivoIA} onChange={(e) => setObjetivoIA(e.target.value)}
-            placeholder="Ex.: incentivar quem está no dia 3 do teste" style={{ ...input, flex: "1 1 240px" }} />
-          <Botao c={c} disabled={ocupado === "ia"} onClick={gerarIA}>{ocupado === "ia" ? "Gerando..." : "Gerar com IA"}</Botao>
-        </div>
-        {rascunhos.map((r, i) => (
-          <button key={i} onClick={() => { setTitulo(r.titulo); setCorpo(r.corpo); }} style={{
-            display: "block", width: "100%", textAlign: "left", marginBottom: 8, padding: 13,
-            borderRadius: 12, border: `1.5px solid ${c.borda}`, background: c.card2,
-            color: c.texto, cursor: "pointer", fontFamily: "'Nunito', sans-serif", lineHeight: 1.5,
-          }}><strong>{r.titulo}</strong><br />{r.corpo}</button>
-        ))}
-        <label style={rotulo}>Título</label>
-        <input value={titulo} maxLength={90} onChange={(e) => setTitulo(e.target.value)} style={{ ...input, marginBottom: 12 }} />
-        <label style={rotulo}>Mensagem</label>
-        <textarea value={corpo} maxLength={500} rows={4} onChange={(e) => setCorpo(e.target.value)}
-          placeholder="Escreva a mensagem que a família vai receber" style={{ ...input, resize: "vertical", marginBottom: 14 }} />
-        <div style={{ border: `1.5px solid ${c.borda}`, borderRadius: 18, overflow: "hidden", marginBottom: 14, background: c.card2 }}>
-          <div style={{ position: "relative" }}>
-            <img src={IMAGENS[cardId]} alt="Prévia do card escolhido" style={{ display: "block", width: "100%", aspectRatio: "2 / 1", objectFit: "cover" }} />
-            <span aria-hidden="true" style={{ position: "absolute", right: 14, top: 12, fontSize: 34, animation: "eduplayFlutua 2.4s ease-in-out infinite" }}>🌱</span>
-          </div>
-          <div style={{ padding: 16 }}>
-            <p style={{ margin: 0, color: c.textoSub, fontSize: "0.78rem", fontWeight: 800 }}>EduPlay · agora</p>
-            <p style={{ margin: "6px 0", color: c.texto, fontWeight: 900, lineHeight: 1.4 }}>{titulo || "Título"}</p>
-            <p style={{ margin: 0, color: c.textoSub, lineHeight: 1.55 }}>{corpo || "A mensagem aparece aqui antes do envio."}</p>
-            <p style={{ margin: "12px 0 0", color: c.accent, fontWeight: 900 }}>Ver no EduPlay</p>
-          </div>
-        </div>
-        <Botao c={c} primario disabled={ocupado === "mensagem"} onClick={enviarMensagem}>
-          {ocupado === "mensagem" ? "Enviando..." : "Confirmar e enviar"}
-        </Botao>
-        {!!resultadosMensagem.length && (
-          <div style={{ marginTop: 14, display: "flex", flexDirection: "column", gap: 8 }}>
-            <strong style={{ color: c.texto }}>Resultado por destinatário</strong>
-            {resultadosMensagem.map((r) => (
-              <p key={r.familiaId} style={{ margin: 0, color: c.textoSub, fontSize: "0.86rem", lineHeight: 1.55 }}>
-                {r.status === "aceito_firebase" ? "✅" : "⚠️"} <strong style={{ color: c.texto }}>{r.responsavel || r.familiaId}</strong>
-                {" — "}{r.status === "aceito_firebase"
-                  ? `aceito pelo Firebase em ${r.aparelhos || 0} aparelho(s)${r.falhas ? `, ${r.falhas} falha(s)` : ""}.`
-                  : r.motivoTexto || "Não recebeu."}
-              </p>
-            ))}
-          </div>
-        )}
-      </section>
-
-      <section style={{ background: c.card, borderRadius: 20, padding: 20, border: `2px solid ${c.borda}` }}>
-        <p style={{ fontSize: "0.8rem", fontWeight: 900, color: c.textoSub, textTransform: "uppercase", letterSpacing: 1, margin: "0 0 8px" }}>
-          💳 Pedidos de cancelamento e reembolso
-        </p>
-        <p style={{ color: c.textoSub, fontSize: "0.86rem", lineHeight: 1.55 }}>
+      {/* ── 3. Financeiro ──────────────────────────────────── */}
+      <section id="admin-financeiro" className="admin-secao" style={secao}>
+        <p style={tituloSecao}>💳 Pedidos de cancelamento e reembolso</p>
+        <p style={{ color: c.textoSub, fontSize: "0.86rem", lineHeight: 1.55, margin: 0 }}>
           Pedidos feitos pelos próprios responsáveis no painel deles.
           Você só analisa e decide: aprovar/executar ou recusar. Nada é enviado automaticamente.
         </p>
@@ -419,10 +715,9 @@ export default function AdminFamilias({ c }) {
         </div>
       </section>
 
-      <section style={{ background: c.card, borderRadius: 20, padding: 20, border: `2px solid ${c.borda}` }}>
-        <p style={{ fontSize: "0.8rem", fontWeight: 900, color: c.textoSub, textTransform: "uppercase", letterSpacing: 1, margin: "0 0 10px" }}>
-          🧾 Auditoria recente
-        </p>
+      {/* ── 4. Auditoria ───────────────────────────────────── */}
+      <section id="admin-auditoria" className="admin-secao" style={secao}>
+        <p style={tituloSecao}>🧾 Auditoria recente</p>
         {(dados.auditoria || []).slice(0, 20).map((item) => (
           <p key={item.id} style={{ margin: "0 0 8px", color: c.textoSub, fontSize: "0.84rem", lineHeight: 1.55, overflowWrap: "anywhere" }}>
             {dataCurta(item.criadoEm)} · {item.acao} · {item.adminEmail}

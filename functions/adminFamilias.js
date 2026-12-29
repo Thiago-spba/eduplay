@@ -5,7 +5,7 @@
 
 const { planoValido, cartaoAtivo, cartaoAgendado, pixValido, expiracaoPix, fimTrial, diasUteisTrial, paraData } = require('./plano')
 const { serieEfetiva, bimestreEfetivo } = require('./calendario')
-const { montarApresentacaoPush } = require('./push')
+const { montarApresentacaoPush, tokensPushValidos, consentimentoMensagensAtivo, tokenMorto } = require('./push')
 
 const FILTROS_FAMILIAS = ['todas', 'teste', 'pagantes', 'interessados', 'encerrados']
 const CARDS_MENSAGEM_MANUAL = [
@@ -133,10 +133,15 @@ function resumirFamilia({ uid, responsavel = {}, criancas = [], progressos = {},
     categoria: categoriaFamilia({ responsavel, plano }),
     criadoEm: iso(responsavel.criadoEm) || filhos.map(f => f.criadoEm).filter(Boolean).sort()[0] || null,
     desativadoEm: iso(responsavel.desativadoEm),
-    pushAtivado: Array.isArray(responsavel.pushTokens) && responsavel.pushTokens.some(t => typeof t === 'string' && t.length >= 20),
-    aparelhosPush: Array.isArray(responsavel.pushTokens)
-      ? Math.min(5, new Set(responsavel.pushTokens.filter(t => typeof t === 'string' && t.length >= 20)).size) : 0,
-    consentimentoMensagens: responsavel.consentimentoMensagens !== false && responsavel.emailMarketing !== false,
+    // Admin reflete a chavinha sem expor token: consentimento da
+    // conta, quando foi mexido e quantos aparelhos estão registrados.
+    // Conta antiga com aparelho e sem campo conta como ligada.
+    pushAtivado: tokensPushValidos(responsavel).length > 0,
+    aparelhosPush: tokensPushValidos(responsavel).length,
+    consentimentoMensagens: consentimentoMensagensAtivo(responsavel),
+    consentimentoMensagensEm: iso(responsavel.consentimentoMensagensEm),
+    mensagensAtivas: consentimentoMensagensAtivo(responsavel) &&
+      tokensPushValidos(responsavel).length > 0,
     filhos,
     desenvolvimento: {
       missoes: desenvolvimento.missoes,
@@ -177,6 +182,8 @@ function resumirInteressado(id, dados = {}) {
     pushAtivado: false,
     aparelhosPush: 0,
     consentimentoMensagens: interesse.consentimentoNovidades,
+    consentimentoMensagensEm: null,
+    mensagensAtivas: false,
     filhos: [],
     desenvolvimento: { missoes: 0, media: null, diasUso: 0, diasSeguidos: 0, ultimaAtividade: interesse.demoGeradaEm },
     plano: { pagante: false, metodo: null, planoValido: false, trial: { inicio: null, fim: null, diaAtual: null, totalDiasUteis: 5, ativo: false, encerrado: false } },
@@ -251,12 +258,12 @@ function apresentacaoMensagemManual(card, destino) {
 
 function podeReceberMensagemManual(familia) {
   return familia?.tipo === 'familia' && familia.status === 'ativo' &&
-    familia.pushAtivado === true && familia.consentimentoMensagens !== false
+    familia.pushAtivado === true && familia.consentimentoMensagens === true
 }
 
 const MOTIVOS_MENSAGEM_MANUAL = {
-  sem_push: 'Não recebeu: aparelho sem avisos push ativados.',
-  sem_consentimento: 'Não recebeu: família não aceitou mensagens.',
+  sem_push: 'Não recebeu: chavinha ligada, mas nenhum aparelho registrado para receber.',
+  sem_consentimento: 'Não recebeu: chavinha “Aceitar mensagens do EduPlay” desligada.',
   conta_inativa: 'Não recebeu: conta desativada ou excluída.',
   interessado_demo: 'Não recebeu: interessado do demo ainda não tem cadastro/push.',
   limite_diario: 'Não recebeu: limite de 1 mensagem manual hoje já usado.',
@@ -269,11 +276,57 @@ function motivoNaoRecebeMensagem(familia) {
   if (!familia.pushAtivado) return 'sem_push'
   return null
 }
+function orientacaoErroFCM(codigo) {
+  const c = String(codigo || '')
+  if (c === 'messaging/registration-token-not-registered' ||
+      c === 'messaging/invalid-registration-token') {
+    return 'Aparelho antigo ou registro apagado. Peça para a família abrir Config → “Aceitar mensagens do EduPlay”, desligar e ligar de novo neste aparelho. O registro morto foi removido da conta.'
+  }
+  if (c === 'messaging/invalid-argument') {
+    return 'O Firebase recusou o registro deste aparelho como inválido. Peça para desligar e ligar a chavinha em Config para registrar de novo; o registro inválido foi removido.'
+  }
+  if (c === 'messaging/sender-id-mismatch' || c === 'messaging/mismatched-credential') {
+    return 'Este aparelho foi registrado para outro projeto/chave. Peça para desligar e ligar a chavinha em Config neste aparelho para registrar de novo.'
+  }
+  if (c === 'messaging/quota-exceeded' || c === 'messaging/message-rate-exceeded') {
+    return 'Limite temporário do Firebase. Espere um pouco e tente de novo; não é a família que bloqueou.'
+  }
+  if (c === 'messaging/invalid-apns-credentials' || c === 'messaging/third-party-auth-error') {
+    return 'Configuração de push do servidor recusada pelo Firebase. Confira a chave/credencial do projeto antes de tentar de novo.'
+  }
+  if (c === 'messaging/unavailable' || c === 'messaging/internal-error' || c === 'messaging/unknown-error') {
+    return 'Firebase indisponível neste momento. Tente de novo em alguns minutos.'
+  }
+  return 'Confira o código acima; se repetir, peça para a família desligar e ligar a chavinha em Config neste aparelho.'
+}
+
+function diagnosticarEnvioFCM(envio, tokens) {
+  const respostas = Array.isArray(envio?.responses) ? envio.responses : []
+  return tokens.map((token, i) => {
+    const r = respostas[i] || {}
+    const aceito = r.success === true
+    const codigo = aceito ? null : String(r.error?.code || 'sem-resposta-do-fcm').slice(0, 120)
+    return {
+      aparelho: i + 1,
+      aceito,
+      ...(aceito ? {} : {
+        codigo,
+        detalhe: String(r.error?.message || 'O Firebase não detalhou a falha.').slice(0, 240),
+        orientacao: orientacaoErroFCM(codigo),
+        tokenMorto: tokenMorto(codigo),
+      }),
+      _token: token,
+    }
+  })
+}
+
 // Caminho completo testável sem Firebase real: seleção, consentimento,
 // limite, payload e resultado por destinatário. O index injeta banco/FCM.
 async function processarEnvioMensagemManual({
   familias = [], tokensPorFamilia = new Map(), validacao, visual,
   reivindicarLimite, liberarLimite, enviar, agora = Date.now(),
+  confirmarConsentimentoAtual = null,
+  limparTokensMortos = null,
 }) {
   const resultados = []
   for (const familia of familias) {
@@ -287,8 +340,19 @@ async function processarEnvioMensagemManual({
       resultados.push({ ...base, status: 'ignorado', motivo: 'limite_diario', motivoTexto: MOTIVOS_MENSAGEM_MANUAL.limite_diario })
       continue
     }
-    const tokens = [...new Set(tokensPorFamilia.get(familia.id) || [])]
-      .filter(t => typeof t === 'string' && t.length >= 20).slice(0, 5)
+    let tokens = tokensPushValidos({ pushTokens: tokensPorFamilia.get(familia.id) || [] })
+    // A família pode desligar a chavinha entre a listagem e o envio:
+    // confere de novo antes de mandar e devolve o limite se barrou.
+    if (confirmarConsentimentoAtual) {
+      const atual = await confirmarConsentimentoAtual(familia, tokens)
+      if (!atual?.ok) {
+        await liberarLimite(familia)
+        const motivoAtual = atual?.motivo === 'sem_push' ? 'sem_push' : 'sem_consentimento'
+        resultados.push({ ...base, status: 'ignorado', motivo: motivoAtual, motivoTexto: MOTIVOS_MENSAGEM_MANUAL[motivoAtual] })
+        continue
+      }
+      tokens = tokensPushValidos({ pushTokens: atual.tokens || tokens })
+    }
     if (!tokens.length) {
       await liberarLimite(familia)
       resultados.push({ ...base, status: 'ignorado', motivo: 'sem_push', motivoTexto: MOTIVOS_MENSAGEM_MANUAL.sem_push })
@@ -305,17 +369,55 @@ async function processarEnvioMensagemManual({
         },
         webpush: { headers: { Urgency: 'high', TTL: '86400' }, fcmOptions: { link: visual.link } },
       })
-      const status = envio.successCount > 0 ? 'aceito_firebase' : 'falhou'
+      const diagnosticoBruto = diagnosticarEnvioFCM(envio, tokens)
+      const aceitos = diagnosticoBruto.filter(d => d.aceito).length
+      const falhas = diagnosticoBruto.length - aceitos
+      const mortos = diagnosticoBruto.filter(d => d.tokenMorto).map(d => d._token)
+      let tokensMortosRemovidos = 0
+      if (mortos.length && limparTokensMortos) {
+        // Token morto não pode ficar envenenando todo envio seguinte
+        // ("Firebase recusou para vários" a cada tentativa).
+        tokensMortosRemovidos = await limparTokensMortos(familia, mortos)
+          .then(n => Number(n) || mortos.length).catch(() => 0)
+      }
+      const diagnostico = diagnosticoBruto.map(({ _token, ...d }) => d)
+      // Parcial NÃO é sucesso: um aparelho aceito e outro recusado
+      // aparece como parcial, com código e orientação por aparelho.
+      const status = aceitos === 0 ? 'falhou'
+        : falhas > 0 ? 'parcial_firebase' : 'aceito_firebase'
       if (status === 'falhou') await liberarLimite(familia)
+      const codigos = [...new Set(diagnostico.filter(d => !d.aceito).map(d => d.codigo))]
       resultados.push({
-        ...base, status, aparelhos: envio.successCount || 0, falhas: envio.failureCount || 0,
-        ...(status === 'falhou' ? { motivo: 'falhou', motivoTexto: MOTIVOS_MENSAGEM_MANUAL.falhou } : {}),
+        ...base, status,
+        aparelhos: aceitos,
+        aparelhosTentados: tokens.length,
+        falhas,
+        diagnostico,
+        tokensMortosRemovidos,
+        exibidoConfirmado: false,
+        ...(status === 'falhou' ? {
+          motivo: 'falhou',
+          motivoTexto: `Não recebeu: o Firebase recusou todos os ${tokens.length} aparelho(s) (${codigos.join(', ')}). Veja a orientação por aparelho abaixo.`,
+        } : status === 'parcial_firebase' ? {
+          motivo: 'parcial',
+          motivoTexto: `Parcial: o Firebase aceitou ${aceitos} de ${tokens.length} aparelho(s) e recusou ${falhas} (${codigos.join(', ')}). Aceito pelo Firebase não confirma que apareceu na tela.`,
+        } : {
+          motivoTexto: 'Aceito pelo Firebase em todos os aparelhos registrados. Isso não confirma que a notificação apareceu na tela; só a família pode confirmar.',
+        }),
       })
     } catch (err) {
       await liberarLimite(familia)
+      const codigo = String(err.code || 'erro-envio').slice(0, 120)
       resultados.push({
-        ...base, status: 'falhou', motivo: String(err.code || err.message || 'erro').slice(0, 120),
-        motivoTexto: MOTIVOS_MENSAGEM_MANUAL.falhou,
+        ...base, status: 'falhou', motivo: codigo,
+        aparelhos: 0, aparelhosTentados: tokens.length, falhas: tokens.length,
+        diagnostico: tokens.map((_, i) => ({
+          aparelho: i + 1, aceito: false, codigo,
+          detalhe: String(err.message || 'O Firebase não detalhou a falha.').slice(0, 240),
+          orientacao: orientacaoErroFCM(codigo),
+        })),
+        exibidoConfirmado: false,
+        motivoTexto: `Não recebeu: o envio falhou antes da resposta por aparelho (${codigo}). ${orientacaoErroFCM(codigo)}`,
       })
     }
   }
@@ -386,6 +488,8 @@ module.exports = {
   podeReceberMensagemManual,
   motivoNaoRecebeMensagem,
   processarEnvioMensagemManual,
+  orientacaoErroFCM,
+  diagnosticarEnvioFCM,
   MOTIVOS_MENSAGEM_MANUAL,
   chaveLimiteMensagem,
   validarSolicitacaoFinanceira,

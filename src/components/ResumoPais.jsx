@@ -3,7 +3,7 @@ import { doc, getDoc, setDoc, collection, query, orderBy, limit, getDocs } from 
 import { db } from "../services/firebaseDb";
 import { proximosResumos } from "../utils/datas";
 import { normalizarFrequencias, algumaFrequenciaLigada } from "../utils/resumoFrequencias";
-import { mensagemErroPush } from "../utils/pushAtivacao";
+import { mensagemErroPush, chaveMensagensLigada } from "../utils/pushAtivacao";
 
 // ─────────────────────────────────────────────────────────────
 // Resumo para os pais: escolha da frequência (Config) e caixa de resumos (Visão).
@@ -268,54 +268,94 @@ const TIPOS_PUSH_TESTE = [
   { id: "repeticao", label: "Repetição (receber depois)" },
 ];
 
-/** Config: avisos push neste aparelho (quarta 20h, sexta 16h) */
+/**
+ * Config: chavinha "Aceitar mensagens do EduPlay".
+ * A chavinha é da CONTA: ligar pede a permissão do navegador neste
+ * aparelho e registra consentimento + aparelho; desligar para as
+ * mensagens em todos os aparelhos, sem apagar a conta e sem mexer
+ * nas configurações do celular. Se o navegador/sistema bloquear, o
+ * EduPlay não contorna: a tela explica, em linguagem simples, onde
+ * liberar.
+ */
 export function AvisosPush({ c, uid, mostrarTesteAdmin = false }) {
   const [estado, setEstado] = useState("carregando");
+  const [ocupado, setOcupado] = useState("");
   const [erro, setErro] = useState("");
+  const [recarregar, setRecarregar] = useState(0);
   const [tipoTeste, setTipoTeste] = useState("teste");
   const [enviandoTeste, setEnviandoTeste] = useState(false);
   const [feedbackTeste, setFeedbackTeste] = useState(null);
 
   useEffect(() => {
     let vivo = true;
+    setEstado("carregando");
     (async () => {
       const push = await import("../services/push");
-      if (!vivo) return;
-      // Ordem honesta: sem a chave do servidor, o aviso ainda não
-      // existe para ninguém — dizer isso antes de culpar o aparelho
-      // (28/12/2026: card dizia "este aparelho não recebe" num
-      // Android/Chrome, quando faltava a configuração do servidor).
-      if (!push.pushConfigurado()) return setEstado("preparando");
-      if (!push.pushSuportado()) return setEstado("nao-suportado");
-      if (push.permissaoPush() === "denied") return setEstado("bloqueado");
-      const token = await push.tokenDesteAparelho(uid);
-      if (vivo) setEstado(token ? "ativado" : "desativado");
-    })().catch(() => { if (vivo) setEstado("desativado"); });
+      const atual = await push.estadoMensagens(uid);
+      if (vivo) setEstado(atual.estado);
+    })().catch(() => {
+      // Falha de carga não vira "desligado": mostrar a chavinha errada
+      // faria a pessoa desligar/ligar por cima de um estado que ela
+      // não viu. Mostra o erro e oferece tentar de novo.
+      if (vivo) setEstado("erro-carga");
+    });
     return () => { vivo = false; };
-  }, [uid]);
+  }, [uid, recarregar]);
 
-  const ativar = async () => {
+  const ligado = chaveMensagensLigada(estado);
+  const podeAlternar = !ocupado && estado !== "carregando" && estado !== "erro-carga" &&
+    (ligado || !["preparando", "nao-suportado"].includes(estado));
+
+  const ligar = async (registrandoEsteAparelho = false) => {
+    if (ocupado) return;
     setErro("");
-    setEstado("ativando");
+    setOcupado(registrandoEsteAparelho ? "registrando" : "ligando");
     try {
       const push = await import("../services/push");
       const r = await push.ativarPush(uid);
-      if (r === "ativado") setEstado("ativado");
-      else if (r === "negado") setEstado("bloqueado");
-      else { setEstado("desativado"); setErro("Não consegui ativar os avisos neste aparelho. Tente de novo em alguns instantes."); }
+      if (r === "ativado") {
+        setEstado("ligado");
+      } else if (r === "negado") {
+        setEstado(ligado ? "ligado-bloqueado" : "bloqueado");
+        setErro(ligado
+          ? "O navegador bloqueou as notificações do EduPlay neste aparelho, então ele continua sem receber. A chavinha da conta segue ligada. O EduPlay não consegue liberar isso por você: toque no cadeado ou no ícone ao lado do endereço do site, abra Permissões → Notificações, escolha Permitir e volte aqui."
+          : "O navegador bloqueou as notificações do EduPlay neste aparelho, então a chavinha não ligou. O EduPlay não consegue liberar isso por você: toque no cadeado ou no ícone ao lado do endereço do site, abra Permissões → Notificações, escolha Permitir e volte aqui para ligar a chavinha.");
+      } else if (r === "nao-autorizado") {
+        setErro(ligado
+          ? "Você ainda não autorizou as notificações neste aparelho, então ele continua sem receber. A chavinha da conta segue ligada. Toque em “Receber também neste aparelho” de novo e escolha Permitir quando o aparelho perguntar."
+          : "Você ainda não autorizou as notificações, então a chavinha continua desligada. Toque para ligar de novo e escolha Permitir quando o aparelho perguntar. Se a pergunta não aparecer, libere as notificações do EduPlay nas permissões do site, no navegador.");
+      } else {
+        setErro(ligado
+          ? "Não consegui registrar este aparelho agora. A chavinha da conta segue ligada, mas este aparelho ainda não recebe. Confira a conexão e tente de novo."
+          : "Não consegui registrar este aparelho agora, então a chavinha continua desligada. Confira a conexão e tente de novo.");
+      }
     } catch (e) {
-      setEstado("desativado");
       setErro(mensagemErroPush(e));
+    } finally {
+      setOcupado("");
     }
   };
 
-  const desativar = async () => {
+  const desligar = async () => {
+    if (ocupado) return;
     setErro("");
+    setOcupado("desligando");
     try {
       const push = await import("../services/push");
       await push.desativarPush(uid);
-    } catch (_) { /* o estado abaixo já reflete a escolha */ }
-    setEstado("desativado");
+      setEstado("desligado");
+    } catch (_) {
+      // Não finge que desligou: se gravar falhou, continua ligada.
+      setErro("Não consegui desligar agora, então a chavinha continua ligada. Confira a conexão e toque para desligar de novo.");
+    } finally {
+      setOcupado("");
+    }
+  };
+
+  const alternar = () => {
+    if (!podeAlternar) return;
+    if (ligado) desligar();
+    else ligar(false);
   };
 
   const enviarTesteAdmin = async () => {
@@ -350,38 +390,94 @@ export function AvisosPush({ c, uid, mostrarTesteAdmin = false }) {
     }
   };
 
+  const instrucaoBloqueio = "Para liberar: toque no cadeado ou no ícone ao lado do endereço do site, abra Permissões → Notificações, escolha Permitir e volte aqui. O EduPlay não consegue mudar essa permissão do aparelho por você.";
   const texto = {
-    carregando: "Conferindo os avisos deste aparelho...",
-    preparando: "Os avisos no celular estão sendo preparados e ainda não estão ativos. Os resumos continuam chegando aqui no painel.",
-    "nao-suportado": "Neste navegador os avisos não funcionam — navegador dentro de outro aplicativo costuma bloquear. Abra o EduPlay no Chrome (Android) ou instale na tela inicial (iPhone) para receber. Os resumos continuam aqui no painel.",
-    bloqueado: "Os avisos estão bloqueados nas configurações do navegador deste aparelho. Para receber, libere as notificações do EduPlay nas configurações do site e volte aqui.",
-    desativado: "Receba um aviso na quarta às 20h e outro na sexta às 16h. Se o plano for Pix, também avisamos uma vez na última semana antes de vencer. Se uma cobrança no cartão for recusada, avisamos no máximo duas vezes por dia (10h e 18h) durante os 3 dias de carência, para regularizar sem interromper as missões. Sem propaganda.",
-    ativando: "Ativando... confirme a permissão que o aparelho pedir.",
-    ativado: "✅ Avisos ativados neste aparelho: quarta às 20h e sexta às 16h, um aviso na última semana do Pix e, se uma cobrança no cartão for recusada, no máximo dois avisos por dia (10h e 18h) durante os 3 dias de carência. Desligar os resumos para os avisos de resumo; para parar todos, toque em desativar.",
-  }[estado];
+    carregando: "Conferindo se as mensagens estão ligadas na sua conta e neste aparelho...",
+    "erro-carga": "Não consegui conferir agora se as mensagens estão ligadas, então não mostro a chavinha como ligada nem desligada. Sua escolha guardada não foi alterada.",
+    preparando: "As mensagens no celular ainda estão sendo preparadas e a chavinha está desligada. Os resumos continuam chegando aqui no painel.",
+    "ligado-preparando": "A chavinha está ligada na sua conta, mas o envio de mensagens ainda está sendo preparado. Você pode desligar aqui quando quiser; os resumos continuam no painel.",
+    "nao-suportado": "Neste navegador as mensagens não funcionam — navegador dentro de outro aplicativo costuma bloquear. Abra o EduPlay no Chrome (Android) ou instale na tela inicial (iPhone) para ligar. A chavinha está desligada e os resumos continuam aqui no painel.",
+    "ligado-nao-suportado": "A chavinha está ligada na sua conta, mas este navegador não recebe as mensagens. Abra o EduPlay no Chrome (Android) ou no app instalado na tela inicial (iPhone) para registrar este aparelho, ou desligue a chavinha aqui para parar em todos os aparelhos.",
+    bloqueado: `A chavinha está desligada porque o navegador bloqueou as notificações do EduPlay neste aparelho. ${instrucaoBloqueio}`,
+    "ligado-bloqueado": `A chavinha está ligada na sua conta, mas este aparelho bloqueou as notificações do EduPlay, então ele não recebe. Outros aparelhos já registrados podem continuar recebendo. ${instrucaoBloqueio} Para parar em todos, desligue a chavinha aqui.`,
+    desligado: "Ligue para receber mensagens do EduPlay neste aparelho: aviso na quarta às 20h e na sexta às 16h, um aviso na última semana do Pix, carência do cartão no máximo duas vezes por dia (10h e 18h) durante os 3 dias de carência e mensagens da equipe. Ao ligar, o navegador pede sua permissão uma vez. Sem propaganda.",
+    "ligado-outro-aparelho": "A chavinha está ligada na sua conta, mas este aparelho ainda não está registrado para receber. Toque em “Receber também neste aparelho” — o navegador pode pedir sua permissão uma vez. Para parar as mensagens em todos os aparelhos, desligue a chavinha.",
+    ligado: "✅ Chavinha ligada e este aparelho registrado: quarta às 20h e sexta às 16h, um aviso na última semana do Pix, carência do cartão no máximo duas vezes por dia (10h e 18h) durante os 3 dias de carência e mensagens da equipe. Desligar os resumos para os avisos de resumo; desligar esta chavinha para todas as mensagens, sem apagar sua conta.",
+  }[estado] || "";
+
+  const rotuloEstado = estado === "carregando" ? "conferindo"
+    : estado === "erro-carga" ? "não conferido"
+    : ligado ? "ligado" : "desligado";
 
   return (
     <div style={{ background: c.card, border: `1.5px solid ${c.borda}`, borderRadius: 16, padding: "18px" }}>
       <p style={{ fontSize: "0.72rem", fontWeight: 800, color: c.textoSub, textTransform: "uppercase", letterSpacing: 1, margin: "0 0 6px" }}>
-        🔔 Avisos no celular
+        🔔 Mensagens do EduPlay
       </p>
-      <p style={{ fontSize: "0.8rem", color: c.textoSub, margin: 0, lineHeight: 1.5 }}>{texto}</p>
-      {estado === "desativado" && (
-        <button onClick={ativar}
-          style={{ width: "100%", minHeight: 48, marginTop: 12, padding: "12px", borderRadius: 12, border: "none", background: "#2563EB", color: "#fff", fontWeight: 800, fontSize: "0.88rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", boxSizing: "border-box" }}>
-          Ativar avisos neste aparelho
+      <button
+        type="button"
+        role="switch"
+        aria-checked={ligado}
+        aria-label={`Aceitar mensagens do EduPlay: ${rotuloEstado}`}
+        onClick={alternar}
+        disabled={!podeAlternar}
+        style={{
+          display: "flex", alignItems: "center", gap: 12, width: "100%", minHeight: 56,
+          textAlign: "left", padding: "10px 12px", borderRadius: 12,
+          cursor: podeAlternar ? "pointer" : "not-allowed",
+          fontFamily: "'Nunito', sans-serif", boxSizing: "border-box",
+          border: `2px solid ${ligado ? "#3B82F6" : c.borda}`,
+          background: ligado ? "#3B82F615" : "transparent",
+          opacity: podeAlternar ? 1 : 0.65,
+        }}
+      >
+        <span aria-hidden="true" style={{
+          flexShrink: 0, width: 52, height: 30, borderRadius: 999, position: "relative",
+          background: ligado ? "#3B82F6" : c.borda, transition: "background .15s",
+        }}>
+          <span style={{
+            position: "absolute", top: 3, left: ligado ? 25 : 3, width: 24, height: 24,
+            borderRadius: "50%", background: "#fff", transition: "left .15s",
+            boxShadow: "0 1px 4px rgba(0,0,0,.25)",
+          }} />
+        </span>
+        <span>
+          <span style={{ display: "block", fontWeight: 900, fontSize: "0.95rem", color: ligado ? "var(--azul-texto)" : c.texto, lineHeight: 1.35 }}>
+            Aceitar mensagens do EduPlay · {rotuloEstado}
+          </span>
+          <span style={{ display: "block", fontSize: "0.78rem", color: c.textoSub, lineHeight: 1.45 }}>
+            {ligado
+              ? "Toque para desligar e parar de receber, sem apagar sua conta."
+              : estado === "bloqueado"
+                ? "O navegador bloqueou este site. Libere nas permissões do site para poder ligar."
+                : "Toque para ligar neste aparelho. O navegador pede permissão uma vez."}
+          </span>
+        </span>
+      </button>
+      <p style={{ fontSize: "0.8rem", color: c.textoSub, margin: "10px 0 0", lineHeight: 1.5 }}>{texto}</p>
+      {ocupado && (
+        <p role="status" aria-live="polite" style={{ fontSize: "0.8rem", color: c.texto, fontWeight: 800, margin: "8px 0 0", lineHeight: 1.5 }}>
+          {ocupado === "ligando" ? "Ligando... confirme a permissão que o aparelho pedir."
+            : ocupado === "registrando" ? "Registrando este aparelho... confirme a permissão que o aparelho pedir."
+            : "Desligando as mensagens da sua conta..."}
+        </p>
+      )}
+      {estado === "erro-carga" && (
+        <button onClick={() => setRecarregar((v) => v + 1)}
+          style={{ width: "100%", minHeight: 48, marginTop: 12, padding: "12px", borderRadius: 12, border: `2px solid ${c.borda}`, background: "transparent", color: c.texto, fontWeight: 800, fontSize: "0.88rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", boxSizing: "border-box" }}>
+          Tentar de novo
         </button>
       )}
-      {estado === "ativado" && (
-        <button onClick={desativar}
-          style={{ width: "100%", minHeight: 48, marginTop: 12, padding: "12px", borderRadius: 12, border: `2px solid ${c.borda}`, background: "transparent", color: c.texto, fontWeight: 800, fontSize: "0.88rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", boxSizing: "border-box" }}>
-          Desativar avisos neste aparelho
+      {estado === "ligado-outro-aparelho" && (
+        <button onClick={() => ligar(true)} disabled={!!ocupado}
+          style={{ width: "100%", minHeight: 48, marginTop: 12, padding: "12px", borderRadius: 12, border: "none", background: "#2563EB", color: "#fff", fontWeight: 800, fontSize: "0.88rem", cursor: ocupado ? "wait" : "pointer", fontFamily: "'Nunito', sans-serif", boxSizing: "border-box", opacity: ocupado ? 0.65 : 1 }}>
+          Receber também neste aparelho
         </button>
       )}
       {mostrarTesteAdmin && (
         <div style={{ marginTop: 14, paddingTop: 14, borderTop: `1px solid ${c.borda}` }}>
           <p style={{ fontSize: "0.76rem", color: c.textoSub, margin: "0 0 8px", lineHeight: 1.5 }}>
-            Admin: dispare um aviso só para os seus aparelhos para conferir como ele aparece. Renovação do Pix e carência do cartão são simulações marcadas como teste, com dias simulados. Não agenda lembrete, não altera pagamento nem marca aviso real como enviado.
+            Admin: dispare um aviso só para os seus aparelhos para conferir como ele aparece. A chavinha precisa estar ligada e este aparelho registrado. Renovação do Pix e carência do cartão são simulações marcadas como teste, com dias simulados. Não agenda lembrete, não altera pagamento nem marca aviso real como enviado.
           </p>
           <label style={{ display: "block", fontSize: "0.76rem", fontWeight: 800, color: c.texto, marginBottom: 6 }}>
             Tipo do teste
@@ -415,7 +511,7 @@ export function AvisosPush({ c, uid, mostrarTesteAdmin = false }) {
         </div>
       )}
       {erro && (
-        <p role="alert" style={{ fontSize: "0.78rem", color: "#EF4444", fontWeight: 700, margin: "8px 0 0", lineHeight: 1.5 }}>{erro}</p>
+        <p role="alert" style={{ fontSize: "0.8rem", color: "#EF4444", fontWeight: 700, margin: "10px 0 0", lineHeight: 1.5 }}>{erro}</p>
       )}
     </div>
   );

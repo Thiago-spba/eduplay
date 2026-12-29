@@ -25,6 +25,30 @@
 
 const { cartaoAtivo, cartaoAgendado, pixValido, expiracaoPix, paraData } = require('./plano')
 
+
+/**
+ * Consentimento da chavinha "Aceitar mensagens do EduPlay".
+ * - Escolha explícita sempre vence, inclusive sobre token antigo.
+ * - Conta antiga sem o campo, mas com aparelho registrado, já tinha
+ *   ativado os avisos: continua ligada, sem novo pedido.
+ * - Sem campo e sem aparelho: desligado.
+ * Todo envio push (resumo, Pix, carência, repetição, manual e teste
+ * admin) passa por esta regra; desligar para todos sem apagar conta.
+ */
+function tokensPushValidos(responsavel) {
+  const tokens = Array.isArray(responsavel?.pushTokens)
+    ? responsavel.pushTokens : []
+  return [...new Set(tokens.filter(t =>
+    typeof t === 'string' && t.length >= 20 && t.length <= 300))].slice(0, 5)
+}
+
+function consentimentoMensagensAtivo(responsavel) {
+  if (typeof responsavel?.consentimentoMensagens === 'boolean') {
+    return responsavel.consentimentoMensagens
+  }
+  return tokensPushValidos(responsavel).length > 0
+}
+
 const TIPOS_PUSH = ['lembrete-quarta', 'resumo-sexta']
 const TIPO_PUSH_RENOVACAO_PIX = 'renovacao-pix'
 const TIPO_PUSH_CARENCIA_CARTAO = 'carencia-cartao'
@@ -478,4 +502,4 @@ function montarMensagemCarenciaCartao({ nome = null, diasRestantes } = {}) {
   }
 }
 
-module.exports = { IMAGENS_PUSH, TIPOS_PUSH, TIPO_PUSH_RENOVACAO_PIX, TIPO_PUSH_CARENCIA_CARTAO, HORAS_AVISO_CARENCIA, MAX_AVISOS_CARENCIA_DIA, MAX_AVISOS_CARENCIA_CICLO, decidirAvisoRenovacaoPix, montarMensagemRenovacaoPix, candidatoCarenciaCartao, decidirAvisoCarenciaCartao, montarMensagemCarenciaCartao, HORARIOS_PUSH, ADIAR_PUSH_HORAS, BANCO_PUSH, escolherVariacao, montarMensagemRepeticao, ajustarForaDoSono, validarPedidoAdiar, decidirPush, montarMensagemPush, montarApresentacaoPush, tokenMorto }
+module.exports = { tokensPushValidos, consentimentoMensagensAtivo, IMAGENS_PUSH, TIPOS_PUSH, TIPO_PUSH_RENOVACAO_PIX, TIPO_PUSH_CARENCIA_CARTAO, HORAS_AVISO_CARENCIA, MAX_AVISOS_CARENCIA_DIA, MAX_AVISOS_CARENCIA_CICLO, decidirAvisoRenovacaoPix, montarMensagemRenovacaoPix, candidatoCarenciaCartao, decidirAvisoCarenciaCartao, montarMensagemCarenciaCartao, HORARIOS_PUSH, ADIAR_PUSH_HORAS, BANCO_PUSH, escolherVariacao, montarMensagemRepeticao, ajustarForaDoSono, validarPedidoAdiar, decidirPush, montarMensagemPush, montarApresentacaoPush, tokenMorto }

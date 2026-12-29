@@ -16,6 +16,8 @@ const {
   montarMensagemRenovacaoPix,
   montarMensagemCarenciaCartao,
   montarApresentacaoPush,
+  tokensPushValidos,
+  consentimentoMensagensAtivo,
 } = require('./push')
 
 const TIPOS_PUSH_TESTE = [
@@ -169,14 +171,19 @@ async function executarPushTesteAdmin({
   if (!responsavel || responsavel.status === 'inativo') {
     throw criarErro('failed-precondition', 'Conta do administrador não encontrada ou inativa.')
   }
-  const tokens = [...new Set(
-    (Array.isArray(responsavel.pushTokens) ? responsavel.pushTokens : [])
-      .filter((t) => typeof t === 'string' && t.length >= 20),
-  )].slice(0, 5)
+  // Teste admin também respeita a chavinha: desligada, nada sai,
+  // mesmo se um token antigo ainda estiver guardado.
+  if (!consentimentoMensagensAtivo(responsavel)) {
+    throw criarErro(
+      'failed-precondition',
+      'A chavinha “Aceitar mensagens do EduPlay” está desligada nesta conta. Ligue em Config e tente de novo.',
+    )
+  }
+  const tokens = tokensPushValidos(responsavel)
   if (!tokens.length) {
     throw criarErro(
       'failed-precondition',
-      'Nenhum aparelho com avisos ativados nesta conta. Toque em “Ativar avisos neste aparelho” e tente de novo.',
+      'A chavinha está ligada, mas nenhum aparelho está registrado nesta conta. Toque em “Receber também neste aparelho” em Config e tente de novo.',
     )
   }
 

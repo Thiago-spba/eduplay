@@ -1,0 +1,67 @@
+import { test } from "node:test";
+import assert from "node:assert";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { estadoRecebimento } from "./estadoRecebimento.js";
+
+const repo = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+const ler = (p) => fs.readFileSync(path.join(repo, p), "utf8");
+
+test("quem recebe e por que não: consentimento, aparelho, limite, conta", () => {
+  const base = { id: "f1", tipo: "familia", status: "ativo", consentimentoMensagens: true, pushAtivado: true, aparelhosPush: 2 };
+  assert.equal(estadoRecebimento(base).recebe, true);
+  assert.match(estadoRecebimento({ ...base, consentimentoMensagens: false }).texto, /chavinha.*desligada/);
+  assert.match(estadoRecebimento({ ...base, pushAtivado: false, aparelhosPush: 0 }).texto, /nenhum aparelho registrado/);
+  assert.match(estadoRecebimento(base, ["f1"]).texto, /limite diário/);
+  assert.match(estadoRecebimento({ ...base, status: "inativo" }).texto, /desativada/);
+  assert.equal(estadoRecebimento({ tipo: "interessado" }).recebe, false);
+});
+
+test("admin simples: mensagem primeiro, 4 passos, Todos/Uma, aprovação", () => {
+  const admin = ler("src/components/AdminFamilias.jsx");
+  assert.ok(admin.indexOf('id="admin-mensagem"') < admin.indexOf('id="admin-familias"'));
+  assert.ok(admin.indexOf('id="admin-familias"') < admin.indexOf('id="admin-financeiro"'));
+  for (const trecho of [
+    "Quem vai receber?", "Qual card vai junto?", "Qual é o texto?",
+    "Confira a prévia, aprove e envie", "Uma família", "Todas as famílias",
+    "Li a prévia e aprovo enviar", "Para enviar:",
+    "Enviar mensagem para esta família",
+  ]) assert.match(admin, new RegExp(trecho.replace(/[?]/g, "\\?")));
+  // Seleção não mora mais escondida na sanfona da família.
+  assert.doesNotMatch(admin, /Selecionar todas visíveis|alternarSelecao/);
+  assert.match(admin, /<select aria-label="Escolha a família"/);
+});
+
+test("IA só rascunha: editável, aprovação humana, nunca envia sozinha", () => {
+  const admin = ler("src/components/AdminFamilias.jsx");
+  assert.match(admin, /Pedir para a IA/);
+  assert.match(admin, /Gerar 3 rascunhos com IA/);
+  assert.match(admin, /A IA nunca envia sozinha/);
+  const gerar = admin.slice(admin.indexOf("const gerarIA"), admin.indexOf("const usarRascunho"));
+  assert.doesNotMatch(gerar, /enviarMensagemManualAdmin/);
+  assert.match(admin, /usarRascunho/);
+  // Mudar texto/card/destinatário desfaz aprovação.
+  assert.match(admin, /setAprovado\(false\)/);
+});
+
+test("prévia com cara do EduPlay: logo, plantinha, imagem larga inteira", () => {
+  const admin = ler("src/components/AdminFamilias.jsx");
+  assert.match(admin, /\/icons\/icon-512\.png/);
+  assert.match(admin, /EduPlay 🌱/);
+  assert.match(admin, /aspectRatio: "2 \/ 1", objectFit: "cover"/);
+  assert.match(admin, /imagem larga\s+inteira \(sem corte\)/);
+  assert.match(admin, /Ver no EduPlay/);
+});
+
+test("resultado distingue aceito, parcial, recusado e exibido", () => {
+  const admin = ler("src/components/AdminFamilias.jsx");
+  assert.match(admin, /parcial_firebase/);
+  assert.match(admin, /diagnostico/);
+  assert.match(admin, /não confirma que apareceu na tela/);
+  assert.match(admin, /tokensMortosRemovidos/);
+  const servidor = ler("functions/index.js");
+  assert.match(servidor, /prepararRecebimentoPush|limparTokensMortos/);
+  assert.match(ler("src/pages/AdminPage.jsx"), /prepararRecebimentoPush/);
+  assert.match(ler("src/pages/PaisPage.jsx"), /prepararRecebimentoPush/);
+});

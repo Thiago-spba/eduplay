@@ -3,7 +3,10 @@ import assert from "node:assert";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { senderDoAppId, tokensComNovo, mensagemErroPush } from "./pushAtivacao.js";
+import {
+  senderDoAppId, tokensComNovo, mensagemErroPush,
+  consentimentoMensagensAtivo, estadoChaveMensagens, chaveMensagensLigada,
+} from "./pushAtivacao.js";
 
 const repo = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const ler = (p) => fs.readFileSync(path.join(repo, p), "utf8");
@@ -40,4 +43,58 @@ test("token pede registro explícito do SW de push", () => {
   assert.match(servico, /serviceWorkerRegistration/);
   assert.match(servico, /updateDoc/);
   assert.match(ler("src/components/ResumoPais.jsx"), /mensagemErroPush\(e\)/);
+});
+
+
+test("chavinha: escolha explícita vence; conta antiga com aparelho continua ligada", () => {
+  const token = "t".repeat(30);
+  assert.equal(consentimentoMensagensAtivo({ consentimentoMensagens: true }), true);
+  assert.equal(consentimentoMensagensAtivo({ consentimentoMensagens: false, pushTokens: [token] }), false);
+  assert.equal(consentimentoMensagensAtivo({ pushTokens: [token] }), true);
+  assert.equal(consentimentoMensagensAtivo({ pushTokens: [] }), false);
+  assert.equal(consentimentoMensagensAtivo({}), false);
+  assert.equal(consentimentoMensagensAtivo({ pushTokens: ["curto"] }), false);
+});
+
+test("chavinha: estado separa conta ligada de aparelho registrado/bloqueado", () => {
+  const token = "t".repeat(30);
+  assert.equal(estadoChaveMensagens({ dados: {}, permissao: "default" }), "desligado");
+  assert.equal(estadoChaveMensagens({ dados: {}, permissao: "denied" }), "bloqueado");
+  assert.equal(estadoChaveMensagens({
+    dados: { consentimentoMensagens: true, pushTokens: [token] },
+    permissao: "granted", aparelhoRegistrado: true,
+  }), "ligado");
+  assert.equal(estadoChaveMensagens({
+    dados: { consentimentoMensagens: true },
+    permissao: "default", aparelhoRegistrado: false,
+  }), "ligado-outro-aparelho");
+  assert.equal(estadoChaveMensagens({
+    dados: { consentimentoMensagens: true },
+    permissao: "denied", aparelhoRegistrado: false,
+  }), "ligado-bloqueado");
+  assert.equal(estadoChaveMensagens({
+    dados: { pushTokens: [token] }, suportado: false,
+  }), "ligado-nao-suportado");
+  assert.equal(chaveMensagensLigada("ligado-bloqueado"), true);
+  assert.equal(chaveMensagensLigada("bloqueado"), false);
+});
+
+test("ligar grava consentimento+token juntos; desligar limpa sem apagar conta", () => {
+  const servico = ler("src/services/push.js");
+  assert.match(servico, /Notification\.requestPermission\(\)/);
+  assert.match(servico, /consentimentoMensagens: true/);
+  assert.match(servico, /consentimentoMensagensEm: serverTimestamp\(\)/);
+  assert.match(servico, /pushTokens: tokensComNovo\(tokensAnteriores, token\)/);
+  // Conta explicitamente desligada não ressuscita aparelho antigo.
+  assert.match(servico, /dados\.consentimentoMensagens === false\s*\? \[\]/);
+  assert.match(servico, /consentimentoMensagens: false/);
+  assert.match(servico, /pushTokens: \[\]/);
+  assert.match(servico, /pushLembrar: null/);
+  assert.doesNotMatch(servico, /deleteDoc|status: "inativo"/);
+  const painel = ler("src/components/ResumoPais.jsx");
+  assert.match(painel, /role="switch"/);
+  assert.match(painel, /aria-checked=\{ligado\}/);
+  assert.match(painel, /Aceitar mensagens do EduPlay/);
+  assert.match(painel, /não consegue liberar isso por você|não consegue mudar essa permissão/);
+  assert.match(painel, /estado === "erro-carga"/);
 });

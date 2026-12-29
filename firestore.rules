@@ -94,6 +94,13 @@ service cloud.firestore {
         (!('plano' in campos) || d.plano == 'trial') &&
         (!('status' in campos) || d.status in ['ativo', 'inativo']) &&
         (!('emailMarketing' in campos) || d.emailMarketing is bool) &&
+        // Chavinha "Aceitar mensagens do EduPlay": só o próprio grava
+        // a escolha, com a data do servidor. Ligar grava junto o token
+        // do aparelho; desligar limpa tokens/lembrete (validado abaixo).
+        (!('consentimentoMensagens' in campos) ||
+          d.consentimentoMensagens is bool) &&
+        (!('consentimentoMensagensEm' in campos) ||
+          d.consentimentoMensagensEm == request.time) &&
         (!('serie' in campos) || serieValida(d.serie)) &&
         (!('tempoEstudo' in campos) || inteiroEntre(d.tempoEstudo, 30, 120)) &&
         (!('limiteMissoes' in campos) || inteiroEntre(d.limiteMissoes, 3, 7)) &&
@@ -135,7 +142,8 @@ service cloud.firestore {
       return (('uidMigradoDe' in d) ||
           (d.get('aceitouECA', false) == true &&
            d.get('aceitouTermos', false) == true &&
-           !d.keys().hasAny(['pushTokens', 'ultimoPushChave', 'ultimoPushEm',
+           !d.keys().hasAny(['pushTokens', 'consentimentoMensagens',
+             'consentimentoMensagensEm', 'ultimoPushChave', 'ultimoPushEm',
              'ultimoResumoChave', 'ultimoResumoEm', 'uidMigradoDe', 'migradoEm']))) &&
         d.keys().hasOnly([
           'email', 'nomeResponsavel', 'photoURL', 'aceitouTermos', 'aceitouECA',
@@ -143,7 +151,8 @@ service cloud.firestore {
           'limiteMissoes', 'autoMissoes', 'premio', 'premioImagemUrl',
           'resumoFrequencia', 'resumoFrequencias', 'uidMigradoDe', 'migradoEm', 'id',
           'ultimoResumoChave', 'ultimoResumoEm',
-          'pushTokens', 'ultimoPushChave', 'ultimoPushEm',
+          'pushTokens', 'consentimentoMensagens', 'consentimentoMensagensEm',
+          'ultimoPushChave', 'ultimoPushEm',
           'desativadoEm', 'reativadoEm', 'atualizadoEm'
         ]) && responsavelCamposValidos(d, d.keys());
     }
@@ -163,7 +172,8 @@ service cloud.firestore {
           'email', 'nomeResponsavel', 'photoURL', 'aceitouTermos', 'aceitouECA',
           'status', 'emailMarketing', 'serie', 'tempoEstudo', 'limiteMissoes',
           'autoMissoes', 'premio', 'premioImagemUrl', 'resumoFrequencia', 'resumoFrequencias',
-          'pushTokens', 'pushLembrar', 'ultimoAcessoPainelEm',
+          'pushTokens', 'consentimentoMensagens', 'consentimentoMensagensEm',
+          'pushLembrar', 'ultimoAcessoPainelEm',
           'desativadoEm', 'reativadoEm', 'atualizadoEm'
         ]) &&
         responsavelCamposValidos(request.resource.data,

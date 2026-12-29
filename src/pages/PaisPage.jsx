@@ -3472,6 +3472,16 @@ export default function PaisPage({ userPai, timer }) {
     })();
   }, [userPai?.uid]);
 
+  // Mensagem com o painel aberto: instala o ouvinte de primeiro plano
+  // em qualquer seção (não só em Config), se a chavinha estiver ligada
+  // e este aparelho registrado. Não pede permissão.
+  useEffect(() => {
+    if (!userPai?.uid) return;
+    import("../services/push")
+      .then((push) => push.prepararRecebimentoPush(userPai.uid))
+      .catch(() => {});
+  }, [userPai?.uid]);
+
   const [verDetalhesFilho, setVerDetalhesFilho] = useState(false);
   const [missoesExpandidas, setMissoesExpandidas] = useState({});
   const [config, setConfig] = useState({

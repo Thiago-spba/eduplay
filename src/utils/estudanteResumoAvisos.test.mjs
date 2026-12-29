@@ -23,8 +23,10 @@ test("data ao lado do resumo é a do período, não a de criação (backfill)", 
 
 test("card de avisos: sem chave do servidor, diz 'preparando' antes de culpar o aparelho", () => {
   const painel = ler("src/components/ResumoPais.jsx");
-  const iConfigurado = painel.indexOf('if (!push.pushConfigurado()) return setEstado("preparando")');
-  const iSuportado = painel.indexOf('if (!push.pushSuportado()) return setEstado("nao-suportado")');
+  assert.match(painel, /push\.estadoMensagens\(uid\)/);
+  const regras = ler("src/utils/pushAtivacao.js");
+  const iConfigurado = regras.indexOf('if (!configurado) return ligado ? "ligado-preparando" : "preparando"');
+  const iSuportado = regras.indexOf('if (!suportado) return ligado ? "ligado-nao-suportado" : "nao-suportado"');
   assert.ok(iConfigurado > -1 && iSuportado > -1);
   assert.ok(iConfigurado < iSuportado, "preparando precisa vir antes de nao-suportado");
   assert.doesNotMatch(painel, /Este aparelho ou navegador não recebe avisos/);

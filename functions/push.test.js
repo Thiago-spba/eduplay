@@ -1,6 +1,6 @@
 const { test } = require('node:test')
 const assert = require('node:assert')
-const { decidirPush, montarMensagemPush, tokenMorto } = require('./push')
+const { decidirPush, montarMensagemPush, tokenMorto, consentimentoMensagensAtivo, tokensPushValidos } = require('./push')
 
 test('sexta só com resumo semanal ligado; quarta com diário ou semanal', () => {
   assert.deepEqual(
@@ -412,4 +412,15 @@ test('carência: clique Assinar no cartão, ação Regularizar agora, 10h/18h', 
   assert.match(visual.icon, /icon-push-512\.png$/)
   assert.match(visual.badge, /badge-96\.png$/)
   assert.equal(HORARIOS_PUSH['carencia-cartao'], '0 10,18 * * *')
+})
+
+
+test('consentimento: explícito vence token; legado com aparelho segue ligado', () => {
+  const token = 't'.repeat(30)
+  assert.equal(consentimentoMensagensAtivo({ consentimentoMensagens: true }), true)
+  assert.equal(consentimentoMensagensAtivo({ consentimentoMensagens: false, pushTokens: [token] }), false)
+  assert.equal(consentimentoMensagensAtivo({ pushTokens: [token] }), true)
+  assert.equal(consentimentoMensagensAtivo({ pushTokens: [] }), false)
+  assert.equal(consentimentoMensagensAtivo({}), false)
+  assert.deepEqual(tokensPushValidos({ pushTokens: [token, token, 'curto', 42] }), [token])
 })

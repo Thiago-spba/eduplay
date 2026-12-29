@@ -22,7 +22,7 @@ const { exigirAppCheck } = require('./appcheck')
 const { estadoDescanso, ehFeriadoNacionalISO, ehSextaSP, hojeISO_SP, segundaDaSemanaISO, proximaSegundaISO, bimestreEfetivo, ehFeriasEscolaresISO, continuarNasFerias, serieEfetiva, serieAutomatica, serieManualValida, anoLetivoAtual, dadosVoltarAutomatico } = require('./calendario')
 const { escolherPontoFraco, temaRevisao, relatorioDiagnostico } = require('./pontosFracos')
 const { periodosDosResumos, periodoAnteriorDe, montarResumo, normalizarFrequencias } = require('./resumo')
-const { decidirPush, montarMensagemPush, montarMensagemRepeticao, decidirAvisoRenovacaoPix, montarMensagemRenovacaoPix, decidirAvisoCarenciaCartao, montarMensagemCarenciaCartao, ajustarForaDoSono, montarApresentacaoPush, tokenMorto, HORARIOS_PUSH, ADIAR_PUSH_HORAS, validarPedidoAdiar } = require('./push')
+const { tokensPushValidos, consentimentoMensagensAtivo, decidirPush, montarMensagemPush, montarMensagemRepeticao, decidirAvisoRenovacaoPix, montarMensagemRenovacaoPix, decidirAvisoCarenciaCartao, montarMensagemCarenciaCartao, ajustarForaDoSono, montarApresentacaoPush, tokenMorto, HORARIOS_PUSH, ADIAR_PUSH_HORAS, validarPedidoAdiar } = require('./push')
 const { executarPushTesteAdmin } = require('./pushTeste')
 const {
   CARDS_MENSAGEM_MANUAL, MODELOS_FINANCEIROS, resumirFamilia, resumirInteressado,
@@ -1938,7 +1938,10 @@ exports.enviarResumos = onSchedule(
 // enviarPushPais — avisos push para o responsável (quarta e sexta, 20h)
 // Sexta: aviso do resumo da semana (só com resumo semanal ligado).
 // Quarta: lembrete no meio da semana (resumo diário ou semanal ligado).
-// Só recebe quem ativou os avisos no painel (pushTokens no documento).
+// Só recebe quem ligou "Aceitar mensagens do EduPlay" (conta antiga
+// com aparelho registrado conta como ligada) e tem token guardado.
+// Desligar a chavinha barra também Pix, carência, repetição, manual
+// e teste admin, sem apagar a conta.
 //
 // TRAVA DE APROVAÇÃO (28/12/2026): sem config/push { ativado: true } no
 // Firestore, NADA é enviado. Os textos (functions/push.js) foram
@@ -1948,6 +1951,36 @@ exports.enviarResumos = onSchedule(
 // direto na seção do painel (Relatório na sexta, Visão na quarta).
 // Token inválido é removido do cadastro; nenhum dado novo além do token.
 // ═══════════════════════════════════════════════════════════════════════
+// Confere de novo, na hora de enviar, se a chavinha continua ligada:
+// desligar durante o processamento também para este envio. Devolve
+// só tokens que continuam registrados na conta.
+async function tokensConsentidosAtuais(ref, tokens) {
+  const snap = await ref.get()
+  if (!snap.exists) return []
+  const atual = snap.data()
+  if (atual.status === 'inativo' || atual.status === 'excluido') return []
+  if (!consentimentoMensagensAtivo(atual)) return []
+  const registrados = new Set(tokensPushValidos(atual))
+  return tokens.filter(t => registrados.has(t))
+}
+
+// Grava o resultado do envio sem ressuscitar token/lembrete se a
+// pessoa desligou a chavinha enquanto o FCM respondia. Se desligou,
+// só limpa a reserva (claim), quando houver.
+async function gravarResultadoPushSeConsentido(ref, atualizacao, limpar = {}) {
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref)
+    const atual = snap.exists ? snap.data() : {}
+    if (!consentimentoMensagensAtivo(atual) ||
+        atual.status === 'inativo' || atual.status === 'excluido') {
+      if (Object.keys(limpar).length) tx.set(ref, limpar, { merge: true })
+      return false
+    }
+    tx.set(ref, atualizacao, { merge: true })
+    return true
+  })
+}
+
 async function processarPushPais(agora = new Date()) {
   const cfgSnap = await db.collection('config').doc('push').get()
   if (!cfgSnap.exists || cfgSnap.data().ativado !== true) {
@@ -1962,10 +1995,9 @@ async function processarPushPais(agora = new Date()) {
   for (const respDoc of respSnap.docs) {
     try {
       const resp = respDoc.data()
-      if (resp.status === 'inativo') continue
-      const tokens = Array.isArray(resp.pushTokens)
-        ? resp.pushTokens.filter(t => typeof t === 'string' && t.length >= 20)
-        : []
+      if (resp.status === 'inativo' || resp.status === 'excluido') continue
+      if (!consentimentoMensagensAtivo(resp)) continue
+      const tokens = tokensPushValidos(resp)
       if (!tokens.length) continue
       const criancaSnap = await db.collection('criancas').where('parentId', '==', respDoc.id).limit(1).get()
       if (criancaSnap.empty) continue
@@ -2000,11 +2032,13 @@ async function processarPushPais(agora = new Date()) {
         responsavelId: respDoc.id, semanaISO: segundaISO,
       })
       const visual = montarApresentacaoPush(decisao.tipo)
+      const tokensAtuais = await tokensConsentidosAtuais(respDoc.ref, tokens)
+      if (!tokensAtuais.length) continue
       // Só dados (sem bloco notification): quem monta a notificação é o
       // service worker, com ícone/badge/imagem/vibração. Se mandássemos
       // os dois, o aparelho mostraria a notificação duplicada.
       const resultado = await admin.messaging().sendEachForMulticast({
-        tokens,
+        tokens: tokensAtuais,
         data: {
           title: msg.title, body: msg.body, tipo: decisao.tipo,
           url: visual.url, icon: visual.icon, badge: visual.badge,
@@ -2015,7 +2049,7 @@ async function processarPushPais(agora = new Date()) {
           fcmOptions: { link: visual.link },
         },
       })
-      const vivos = tokens.filter((_, i) =>
+      const vivos = tokensAtuais.filter((_, i) =>
         resultado.responses[i].success || !tokenMorto(resultado.responses[i].error?.code))
       const atualizacao = {
         ultimoPushChave: decisao.chave,
@@ -2027,8 +2061,8 @@ async function processarPushPais(agora = new Date()) {
             ajustarForaDoSono(new Date(Date.now() + ADIAR_PUSH_HORAS * 3600 * 1000))),
         },
       }
-      if (vivos.length !== tokens.length) atualizacao.pushTokens = vivos
-      await respDoc.ref.set(atualizacao, { merge: true })
+      if (vivos.length !== tokensAtuais.length) atualizacao.pushTokens = vivos
+      await gravarResultadoPushSeConsentido(respDoc.ref, atualizacao)
       enviados += resultado.successCount
     } catch (err) {
       console.error('[push] erro', refMascarada(respDoc.id), err.message)
@@ -2070,10 +2104,9 @@ async function processarAvisoRenovacaoPix(agora = new Date()) {
   for (const respDoc of respSnap.docs) {
     try {
       const resp = respDoc.data()
-      if (resp.status === 'inativo') continue
-      const tokens = Array.isArray(resp.pushTokens)
-        ? resp.pushTokens.filter(t => typeof t === 'string' && t.length >= 20)
-        : []
+      if (resp.status === 'inativo' || resp.status === 'excluido') continue
+      if (!consentimentoMensagensAtivo(resp)) continue
+      const tokens = tokensPushValidos(resp)
       if (!tokens.length) continue
       const criancasSnap = await db.collection('criancas')
         .where('parentId', '==', respDoc.id).get()
@@ -2089,6 +2122,7 @@ async function processarAvisoRenovacaoPix(agora = new Date()) {
       const reservou = await db.runTransaction(async (tx) => {
         const atualSnap = await tx.get(respDoc.ref)
         const atual = atualSnap.exists ? atualSnap.data() : {}
+        if (!consentimentoMensagensAtivo(atual)) return false
         if (atual.ultimoAvisoRenovacaoPixChave === decisao.chave) return false
         const claim = atual.avisoRenovacaoPixClaim
         const claimEm = claim?.em?.toMillis ? claim.em.toMillis() : 0
@@ -2107,10 +2141,17 @@ async function processarAvisoRenovacaoPix(agora = new Date()) {
         nome: decisao.nome, diasRestantes: decisao.diasRestantes,
       })
       const visual = montarApresentacaoPush(decisao.tipo)
+      const tokensAtuais = await tokensConsentidosAtuais(respDoc.ref, tokens)
+      if (!tokensAtuais.length) {
+        await respDoc.ref.set({
+          avisoRenovacaoPixClaim: admin.firestore.FieldValue.delete(),
+        }, { merge: true }).catch(() => {})
+        continue
+      }
       let resultado
       try {
         resultado = await admin.messaging().sendEachForMulticast({
-          tokens,
+          tokens: tokensAtuais,
           data: {
             title: msg.title, body: msg.body, tipo: decisao.tipo,
             url: visual.url, icon: visual.icon, badge: visual.badge,
@@ -2128,12 +2169,12 @@ async function processarAvisoRenovacaoPix(agora = new Date()) {
         }, { merge: true }).catch(() => {})
         throw err
       }
-      const vivos = tokens.filter((_, i) =>
+      const vivos = tokensAtuais.filter((_, i) =>
         resultado.responses[i].success || !tokenMorto(resultado.responses[i].error?.code))
       const atualizacao = {
         avisoRenovacaoPixClaim: admin.firestore.FieldValue.delete(),
       }
-      if (vivos.length !== tokens.length) atualizacao.pushTokens = vivos
+      if (vivos.length !== tokensAtuais.length) atualizacao.pushTokens = vivos
       // Só marca o ciclo como avisado após sucesso real de entrega
       // ao FCM em pelo menos um aparelho.
       if (resultado.successCount > 0) {
@@ -2142,7 +2183,9 @@ async function processarAvisoRenovacaoPix(agora = new Date()) {
           admin.firestore.FieldValue.serverTimestamp()
         enviados += resultado.successCount
       }
-      await respDoc.ref.set(atualizacao, { merge: true })
+      await gravarResultadoPushSeConsentido(respDoc.ref, atualizacao, {
+        avisoRenovacaoPixClaim: admin.firestore.FieldValue.delete(),
+      })
     } catch (err) {
       console.error('[push-renovacao] erro', refMascarada(respDoc.id), err.message)
     }
@@ -2176,10 +2219,9 @@ async function processarAvisoCarenciaCartao(agora = new Date()) {
   for (const respDoc of respSnap.docs) {
     try {
       const resp = respDoc.data()
-      if (resp.status === 'inativo') continue
-      const tokens = Array.isArray(resp.pushTokens)
-        ? resp.pushTokens.filter(t => typeof t === 'string' && t.length >= 20)
-        : []
+      if (resp.status === 'inativo' || resp.status === 'excluido') continue
+      if (!consentimentoMensagensAtivo(resp)) continue
+      const tokens = tokensPushValidos(resp)
       if (!tokens.length) continue
       const lerCriancas = async () => {
         const snap = await db.collection('criancas')
@@ -2194,6 +2236,7 @@ async function processarAvisoCarenciaCartao(agora = new Date()) {
       const reservou = await db.runTransaction(async (tx) => {
         const atualSnap = await tx.get(respDoc.ref)
         const atual = atualSnap.exists ? atualSnap.data() : {}
+        if (!consentimentoMensagensAtivo(atual)) return false
         const enviadosAntes = Array.isArray(atual.avisosCarenciaCartaoEnviados)
           ? atual.avisosCarenciaCartaoEnviados : []
         if (enviadosAntes.includes(decisao.chave)) return false
@@ -2226,10 +2269,17 @@ async function processarAvisoCarenciaCartao(agora = new Date()) {
         nome: decisaoFinal.nome, diasRestantes: decisaoFinal.diasRestantes,
       })
       const visual = montarApresentacaoPush(decisaoFinal.tipo)
+      const tokensAtuais = await tokensConsentidosAtuais(respDoc.ref, tokens)
+      if (!tokensAtuais.length) {
+        await respDoc.ref.set({
+          avisoCarenciaCartaoClaim: admin.firestore.FieldValue.delete(),
+        }, { merge: true }).catch(() => {})
+        continue
+      }
       let resultado
       try {
         resultado = await admin.messaging().sendEachForMulticast({
-          tokens,
+          tokens: tokensAtuais,
           data: {
             title: msg.title, body: msg.body, tipo: decisaoFinal.tipo,
             url: visual.url, icon: visual.icon, badge: visual.badge,
@@ -2247,12 +2297,12 @@ async function processarAvisoCarenciaCartao(agora = new Date()) {
         }, { merge: true }).catch(() => {})
         throw err
       }
-      const vivos = tokens.filter((_, i) =>
+      const vivos = tokensAtuais.filter((_, i) =>
         resultado.responses[i].success || !tokenMorto(resultado.responses[i].error?.code))
       const atualizacao = {
         avisoCarenciaCartaoClaim: admin.firestore.FieldValue.delete(),
       }
-      if (vivos.length !== tokens.length) atualizacao.pushTokens = vivos
+      if (vivos.length !== tokensAtuais.length) atualizacao.pushTokens = vivos
       // Só marca o horário como avisado após sucesso real no FCM.
       if (resultado.successCount > 0) {
         const anteriores = Array.isArray(resp.avisosCarenciaCartaoEnviados)
@@ -2264,7 +2314,9 @@ async function processarAvisoCarenciaCartao(agora = new Date()) {
           admin.firestore.FieldValue.serverTimestamp()
         enviados += resultado.successCount
       }
-      await respDoc.ref.set(atualizacao, { merge: true })
+      await gravarResultadoPushSeConsentido(respDoc.ref, atualizacao, {
+        avisoCarenciaCartaoClaim: admin.firestore.FieldValue.delete(),
+      })
     } catch (err) {
       console.error('[push-carencia] erro', refMascarada(respDoc.id), err.message)
     }
@@ -2288,6 +2340,9 @@ exports.adiarPush = onRequest({ region: 'us-central1', cors: true, invoker: 'pub
     const snap = await db.collection('responsaveis')
       .where('pushTokens', 'array-contains', pedido.token).limit(1).get()
     if (snap.empty) return res.status(404).json({ ok: false })
+    if (!consentimentoMensagensAtivo(snap.docs[0].data())) {
+      return res.status(403).json({ ok: false })
+    }
     const atual = snap.docs[0].data().pushLembrar
     await snap.docs[0].ref.set({
       pushLembrar: {
@@ -2317,6 +2372,10 @@ exports.enviarLembretesPush = onSchedule(
     for (const respDoc of snap.docs) {
       try {
         const resp = respDoc.data()
+        if (!consentimentoMensagensAtivo(resp)) {
+          await respDoc.ref.set({ pushLembrar: admin.firestore.FieldValue.delete() }, { merge: true })
+          continue
+        }
         const tipo = resp.pushLembrar?.tipo
         const etapa = Math.min(2, Math.max(1, Number(resp.pushLembrar?.etapa) || 1))
         // Abriu o painel depois do aviso: para de repetir.
@@ -2336,9 +2395,8 @@ exports.enviarLembretesPush = onSchedule(
         } else {
           await respDoc.ref.set({ pushLembrar: admin.firestore.FieldValue.delete() }, { merge: true })
         }
-        if (resp.status === 'inativo' || !tipo) continue
-        const tokens = Array.isArray(resp.pushTokens)
-          ? resp.pushTokens.filter(tk => typeof tk === 'string' && tk.length >= 20) : []
+        if (resp.status === 'inativo' || resp.status === 'excluido' || !tipo) continue
+        const tokens = tokensPushValidos(resp)
         if (!tokens.length) continue
         const criancaSnap = await db.collection('criancas').where('parentId', '==', respDoc.id).limit(1).get()
         if (criancaSnap.empty) continue
@@ -2357,8 +2415,13 @@ exports.enviarLembretesPush = onSchedule(
         }
         const msg = montarMensagemRepeticao({ tipo, etapa, nome, missoesSemana, responsavelId: respDoc.id, semanaISO: segundaISO })
         const visual = montarApresentacaoPush(tipo, { repeticao: true })
+        const tokensAtuais = await tokensConsentidosAtuais(respDoc.ref, tokens)
+        if (!tokensAtuais.length) {
+          await respDoc.ref.set({ pushLembrar: admin.firestore.FieldValue.delete() }, { merge: true })
+          continue
+        }
         await admin.messaging().sendEachForMulticast({
-          tokens,
+          tokens: tokensAtuais,
           data: { title: msg.title, body: msg.body, tipo, url: visual.url, icon: visual.icon, badge: visual.badge, image: visual.image, tag: visual.tag },
           webpush: { headers: { Urgency: 'normal', TTL: '86400' }, fcmOptions: { link: visual.link } },
         })
@@ -4561,10 +4624,14 @@ exports.listarFamiliasAdmin = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region
       filtro: request.data?.filtro,
       busca: request.data?.busca,
     })
-    const [auditoriaSnap, financeiroSnap, mensagensSnap] = await Promise.all([
+    const hojeSP = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
+    const [auditoriaSnap, financeiroSnap, mensagensSnap, cfgPushSnap, limitesSnap] = await Promise.all([
       db.collection('adminAuditoria').orderBy('criadoEm', 'desc').limit(50).get().catch(() => ({ docs: [] })),
       db.collection('adminSolicitacoesFinanceiras').orderBy('criadoEm', 'desc').limit(100).get().catch(() => ({ docs: [] })),
       db.collection('adminMensagens').orderBy('criadoEm', 'desc').limit(50).get().catch(() => ({ docs: [] })),
+      db.collection('config').doc('push').get().catch(() => null),
+      db.collection('adminMensagemLimites').where('dia', '==', hojeSP).get()
+        .catch(() => ({ docs: [] })),
     ])
     return {
       ok: true,
@@ -4576,6 +4643,10 @@ exports.listarFamiliasAdmin = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region
       auditoria: auditoriaSnap.docs.map(serializarRegistroAdmin),
       financeiro: financeiroSnap.docs.map(serializarRegistroAdmin),
       mensagens: mensagensSnap.docs.map(serializarRegistroAdmin),
+      // Estado sempre visível no fluxo de envio: servidor ligado?
+      // Quem já usou o limite de 1 manual hoje?
+      pushServidorAtivado: cfgPushSnap?.exists === true && cfgPushSnap.data().ativado === true,
+      limitesMensagemHoje: limitesSnap.docs.map(d => d.data().familiaId).filter(Boolean),
     }
   }
 )
@@ -4729,6 +4800,7 @@ exports.enviarMensagemManualAdmin = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, 
           if (snap.exists) return false
           tx.set(limiteRef, {
             familiaId: familia.id,
+            dia: chaveLimiteMensagem(familia.id).slice(-10),
             adminEmail: request.auth.token.email,
             criadoEm: admin.firestore.FieldValue.serverTimestamp(),
           })
@@ -4736,6 +4808,30 @@ exports.enviarMensagemManualAdmin = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, 
         })
       },
       liberarLimite: async (familia) => { await limites.get(familia.id)?.delete().catch(() => {}) },
+      confirmarConsentimentoAtual: async (familia, tokens) => {
+        const ref = db.collection('responsaveis').doc(familia.id)
+        const atuais = await tokensConsentidosAtuais(ref, tokens)
+        if (atuais.length) return { ok: true, tokens: atuais }
+        const snap = await ref.get().catch(() => null)
+        const dados = snap?.exists ? snap.data() : {}
+        return {
+          ok: false,
+          motivo: consentimentoMensagensAtivo(dados) ? 'sem_push' : 'sem_consentimento',
+        }
+      },
+      limparTokensMortos: async (familia, mortos) => {
+        const ref = db.collection('responsaveis').doc(familia.id)
+        return db.runTransaction(async (tx) => {
+          const snap = await tx.get(ref)
+          if (!snap.exists) return 0
+          const atuais = tokensPushValidos(snap.data())
+          const vivos = atuais.filter(t => !mortos.includes(t))
+          if (vivos.length !== atuais.length) {
+            tx.set(ref, { pushTokens: vivos }, { merge: true })
+          }
+          return atuais.length - vivos.length
+        })
+      },
       enviar: (payload) => admin.messaging().sendEachForMulticast(payload),
     })
     const registro = {
@@ -4753,6 +4849,8 @@ exports.enviarMensagemManualAdmin = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, 
       mensagemId: ref.id, cardId: validacao.card.id, titulo: validacao.titulo,
       selecionadas: selecionadas.length,
       aceitas: resultados.filter(r => r.status === 'aceito_firebase').length,
+      parciais: resultados.filter(r => r.status === 'parcial_firebase').length,
+      recusadas: resultados.filter(r => r.status === 'falhou').length,
     })
     return { ok: true, mensagemId: ref.id, resultados }
   }
