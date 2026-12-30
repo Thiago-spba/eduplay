@@ -101,7 +101,7 @@ export async function gerarMissaoIA({ disciplina, serie, bimestre, tema, isDemo,
       throw new Error("LIMITE_PENDENTES");
     }
 
-    if (String(error?.message || '').includes('IA_INDISPONIVEL')) {
+    if (String(error?.message || '').includes('IA_INDISPONIVEL') || String(error?.message || '').includes('LIMITE_GLOBAL_DIARIO')) {
       throw new Error('IA_INDISPONIVEL');
     }
     if (String(error?.message || '').includes('GERACAO_QUALIDADE')) {
