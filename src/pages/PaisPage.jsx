@@ -3329,6 +3329,15 @@ export default function PaisPage({ userPai, timer }) {
   const [avisoPreco, setAvisoPreco] = useState("");
   const [reativandoFilhoId, setReativandoFilhoId] = useState("");
   const [erroReativarFilho, setErroReativarFilho] = useState("");
+  // Excluir filho: discreto e com obstáculos (questionário, nome
+  // digitado, confirmação) — decisão Thiago 30/12/2026.
+  const [excluirFilhoId, setExcluirFilhoId] = useState("");
+  const [excluirMotivo, setExcluirMotivo] = useState("");
+  const [excluirMotivoTexto, setExcluirMotivoTexto] = useState("");
+  const [excluirNomeDigitado, setExcluirNomeDigitado] = useState("");
+  const [excluirEntendeu, setExcluirEntendeu] = useState(false);
+  const [excluindoFilho, setExcluindoFilho] = useState(false);
+  const [erroExcluirFilho, setErroExcluirFilho] = useState("");
   // Ao abrir o painel: trial do responsável sincronizado/espelhado e PIN
   // antigo migrado para fora do documento da criança (silencioso).
   useEffect(() => {
@@ -5083,6 +5092,109 @@ export default function PaisPage({ userPai, timer }) {
           <p style={{ margin: "10px 0 0", fontSize: "0.75rem", color: c.textoSub, lineHeight: 1.55 }}>
             Filho adicionado ou reativado entra no plano atual sem cobrança proporcional agora. No cartão, o valor ajusta na próxima cobrança; no Pix, na renovação. Filho inativo não entra no preço.
           </p>
+          {qtdFilhosAtivos > 1 && (
+            <div style={{ marginTop: 12 }}>
+              {!excluirFilhoId ? (
+                <button
+                  onClick={() => setExcluirFilhoId(filhosAtivos[filhosAtivos.length - 1]?.id || "")}
+                  style={{ background: "none", border: "none", padding: 0, color: c.textoSub, fontWeight: 700, fontSize: "0.75rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", textDecoration: "underline" }}
+                >
+                  Excluir um filho
+                </button>
+              ) : (() => {
+                const alvo = filhos.find((f) => f.id === excluirFilhoId);
+                const nomeAlvo = alvo?.nome || "";
+                const podeExcluir = excluirMotivo && excluirMotivoTexto.trim().length >= 20 &&
+                  excluirNomeDigitado.trim().toLowerCase() === nomeAlvo.trim().toLowerCase() &&
+                  excluirEntendeu && !excluindoFilho;
+                return (
+                  <div style={{ border: `1.5px solid ${c.borda}`, borderRadius: 12, padding: 12, display: "flex", flexDirection: "column", gap: 10 }}>
+                    <p style={{ margin: 0, fontSize: "0.85rem", fontWeight: 800, color: c.texto }}>
+                      Excluir um filho — leia antes
+                    </p>
+                    <p style={{ margin: 0, fontSize: "0.78rem", color: c.textoSub, lineHeight: 1.55 }}>
+                      Isso apaga o acesso, as missões e todo o progresso da criança excluída, sem volta.
+                      O teste grátis é do responsável: excluir e criar outro filho não devolve os 5 dias grátis.
+                      O preço passa a ser de {rotuloFilhos(qtdFilhosAtivos - 1)} (R$ {precoFamilia(qtdFilhosAtivos - 1)}/mês),
+                      ajustado na próxima cobrança do cartão ou na renovação do Pix.
+                    </p>
+                    <label style={{ fontSize: "0.78rem", fontWeight: 700, color: c.texto }}>
+                      Qual filho?
+                      <select value={excluirFilhoId} onChange={(ev) => setExcluirFilhoId(ev.target.value)}
+                        style={{ display: "block", width: "100%", marginTop: 4, padding: 10, borderRadius: 10, border: `1.5px solid ${c.borda}`, background: c.card, color: c.texto, fontFamily: "'Nunito', sans-serif" }}>
+                        {filhosAtivos.map((f) => (
+                          <option key={f.id} value={f.id}>{f.nome}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label style={{ fontSize: "0.78rem", fontWeight: 700, color: c.texto }}>
+                      Por que excluir?
+                      <select value={excluirMotivo} onChange={(ev) => setExcluirMotivo(ev.target.value)}
+                        style={{ display: "block", width: "100%", marginTop: 4, padding: 10, borderRadius: 10, border: `1.5px solid ${c.borda}`, background: c.card, color: c.texto, fontFamily: "'Nunito', sans-serif" }}>
+                        <option value="">Escolha um motivo</option>
+                        <option value="nao_usa_mais">Não usa mais</option>
+                        <option value="preco">Preço</option>
+                        <option value="mudou_escola">Mudou de escola/rotina</option>
+                        <option value="criado_por_engano">Perfil criado por engano/teste</option>
+                        <option value="outro">Outro</option>
+                      </select>
+                    </label>
+                    <label style={{ fontSize: "0.78rem", fontWeight: 700, color: c.texto }}>
+                      Conte com suas palavras (mínimo 20 letras)
+                      <textarea value={excluirMotivoTexto} onChange={(ev) => setExcluirMotivoTexto(ev.target.value)} rows={3}
+                        style={{ display: "block", width: "100%", boxSizing: "border-box", marginTop: 4, padding: 10, borderRadius: 10, border: `1.5px solid ${c.borda}`, background: c.card, color: c.texto, fontFamily: "'Nunito', sans-serif" }} />
+                      <span style={{ fontWeight: 600, color: c.textoSub }}>{excluirMotivoTexto.trim().length}/20</span>
+                    </label>
+                    <label style={{ fontSize: "0.78rem", fontWeight: 700, color: c.texto }}>
+                      Digite o nome da criança para confirmar: {nomeAlvo}
+                      <input value={excluirNomeDigitado} onChange={(ev) => setExcluirNomeDigitado(ev.target.value)}
+                        style={{ display: "block", width: "100%", boxSizing: "border-box", marginTop: 4, padding: 10, borderRadius: 10, border: `1.5px solid ${c.borda}`, background: c.card, color: c.texto, fontFamily: "'Nunito', sans-serif" }} />
+                    </label>
+                    <label style={{ fontSize: "0.78rem", color: c.texto, lineHeight: 1.5, display: "flex", gap: 8 }}>
+                      <input type="checkbox" checked={excluirEntendeu} onChange={(ev) => setExcluirEntendeu(ev.target.checked)} />
+                      Entendi que apaga acesso, missões e progresso de {nomeAlvo}, sem volta, e que o teste grátis não volta.
+                    </label>
+                    {erroExcluirFilho && <p role="alert" style={{ margin: 0, fontSize: "0.8rem", fontWeight: 700, color: "#DC2626" }}>{erroExcluirFilho}</p>}
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      <button
+                        disabled={!podeExcluir}
+                        onClick={async () => {
+                          setErroExcluirFilho("");
+                          setExcluindoFilho(true);
+                          try {
+                            await httpsCallable(functions, "excluirFilho")({
+                              codigoAcesso: excluirFilhoId,
+                              motivo: excluirMotivo,
+                              motivoTexto: excluirMotivoTexto,
+                              nomeDigitado: excluirNomeDigitado,
+                              entendeuApagaTudo: excluirEntendeu,
+                            });
+                            // Ajusta preço da próxima cobrança/renovação.
+                            await sincronizarTrialComAparelho().catch(() => null);
+                            const restante = filhosAtivos.find((f) => f.id !== excluirFilhoId);
+                            if (restante) localStorage.setItem("eduplay_filho_selecionado", restante.id);
+                            window.location.reload();
+                          } catch (err) {
+                            setErroExcluirFilho("Não consegui excluir agora. Confira as respostas e tente de novo.");
+                            setExcluindoFilho(false);
+                          }
+                        }}
+                        style={{ padding: "10px 14px", borderRadius: 10, border: "none", background: podeExcluir ? "#DC2626" : c.borda, color: "#fff", fontWeight: 800, fontSize: "0.82rem", cursor: podeExcluir ? "pointer" : "not-allowed", fontFamily: "'Nunito', sans-serif" }}
+                      >
+                        {excluindoFilho ? "Excluindo…" : `Excluir ${nomeAlvo} definitivamente`}
+                      </button>
+                      <button
+                        onClick={() => { setExcluirFilhoId(""); setErroExcluirFilho(""); }}
+                        style={{ padding: "10px 14px", borderRadius: 10, border: `1.5px solid ${c.borda}`, background: "transparent", color: c.texto, fontWeight: 800, fontSize: "0.82rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif" }}
+                      >
+                        Voltar, não excluir
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+          )}
         </div>
         )}
 
@@ -7568,7 +7680,10 @@ export default function PaisPage({ userPai, timer }) {
                       : "Limite diário atingido"
                     : (() => {
                         const n = Math.min(limiteMissoes - missoesHoje, limiteMissoes - pendentes);
-                        return `${n} ${n === 1 ? "missão disponível" : "missões disponíveis"} hoje`;
+                        // Vaga para GERAR, não missão pronta: dizer
+                        // "disponíveis" fazia parecer que já existiam
+                        // 3 missões esperando a criança (Riel 30/12).
+                        return `${n} ${n === 1 ? "vaga" : "vagas"} para gerar missão hoje`;
                       })()}
                 </p>
                 <p
@@ -7664,7 +7779,7 @@ export default function PaisPage({ userPai, timer }) {
                   >
                     {mensagem.tipo === "sucesso"
                       ? `✅ ${mensagem.titulo}`
-                      : "❌ Erro ao gerar missão."}
+                      : `❌ Erro ao gerar missão. ${mensagem.titulo || ""}`}
                   </p>
                 </div>
               </div>

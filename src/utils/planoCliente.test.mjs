@@ -122,3 +122,9 @@ test("cartão agendado durante o trial: ponte trial com dias, nunca null", () =>
   assert.equal(typeof r.diasRestantes, "number");
   assert.ok(r.diasRestantes > 0);
 });
+
+test("ponte acessoAte futura libera criança nova; reembolso não", () => {
+  const agora = new Date("2026-12-30T12:00:00Z");
+  assert.equal(planoAtivoCliente({ acessoAte: "2027-12-23T12:00:00Z" }, agora).ativo, true);
+  assert.equal(planoAtivoCliente({ acessoAte: "2027-12-23T12:00:00Z", pixStatus: "refunded" }, agora).ativo, false);
+});

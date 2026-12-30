@@ -18,6 +18,7 @@ const { MAX_TOKENS_DEMO, montarPromptDemo, problemaDaMissaoDemo, chaveAmostraDem
 const { validarEmailDemo, estruturaVerificacaoEmailFutura } = require('./emailDemo')
 const { chaveTrialEmail, decidirRegistroTrial, chaveTrialAparelho, decidirRegistrosTrial } = require('./trialEmail')
 const { ehAdminToken, idFilaRevisao, montarItemFila, itemParaTela } = require('./revisao')
+const { validarExclusaoFilho } = require('./excluirFilho')
 const { exigirAppCheck } = require('./appcheck')
 const { estadoDescanso, ehFeriadoNacionalISO, ehSextaSP, hojeISO_SP, segundaDaSemanaISO, proximaSegundaISO, bimestreEfetivo, ehFeriasEscolaresISO, continuarNasFerias, serieEfetiva, serieAutomatica, serieManualValida, anoLetivoAtual, dadosVoltarAutomatico } = require('./calendario')
 const { escolherPontoFraco, temaRevisao, relatorioDiagnostico } = require('./pontosFracos')
@@ -392,11 +393,24 @@ async function exigirAcessoValido(uid, codigoAcesso, emailToken) {
   if (!snap.exists) {
     throw new HttpsError('not-found', 'Perfil não encontrado.')
   }
-  const dados = snap.data()
+  let dados = snap.data()
   if (dados.parentId !== uid) {
     throw new HttpsError('permission-denied', 'Este perfil não pertence a esta conta.')
   }
   const trialResp = await trialInicioDoResponsavel(uid, emailToken)
+  if (!planoValido(dados, new Date(), { trialInicioResponsavel: trialResp })) {
+    // Criança nova em família já pagante: o espelho do plano depende
+    // da sincronização ao cadastrar; se ela falhou (silenciosa no
+    // cliente), a criança nascia sem plano e gerar missão recusava
+    // com erro genérico (caso Riel, 30/12/2026). Espelha do irmão
+    // ativo mais forte aqui e confere de novo — sem dar trial novo.
+    const irmaos = await db.collection('criancas').where('parentId', '==', uid).get()
+    const camposPlano = camposPlanoFamilia(irmaos.docs.map(d => d.data()), new Date())
+    if (camposPlano && dados.status !== 'inativo') {
+      await snap.ref.set(camposPlano, { merge: true })
+      dados = { ...dados, ...camposPlano }
+    }
+  }
   if (!planoValido(dados, new Date(), { trialInicioResponsavel: trialResp })) {
     throw new HttpsError('permission-denied', 'ASSINATURA_EXPIRADA')
   }
@@ -5162,6 +5176,77 @@ exports.sincronizarTrialResponsavel = onCall({ enforceAppCheck: EXIGIR_APP_CHECK
       trialJaUsado: !!inicio && diasUteisTrial(inicio, new Date()) >= 5,
       jaUsouNesteEmail,
       jaUsouNesteAparelho,
+    }
+  }
+)
+
+// Excluir um filho (decisão Thiago 30/12/2026): obstáculos no
+// servidor — motivo + texto digitado + nome digitado + confirmação
+// de que apaga acesso/missões/progresso. Apaga criança, missões,
+// progresso e sessões dela; NÃO apaga o registro do teste grátis do
+// responsável/e-mail/aparelho, então criar outro filho não devolve
+// os 5 dias. Preço: quem chama sincroniza depois (cartão ajusta na
+// próxima cobrança, Pix na renovação) — retorno traz a nova qtd.
+exports.excluirFilho = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 60 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
+    if (ehAnonimo(request)) throw new HttpsError('permission-denied', 'Acesso restrito ao responsável.')
+    const { codigoAcesso } = request.data || {}
+    if (!codigoAcesso || typeof codigoAcesso !== 'string' || codigoAcesso.includes('/')) {
+      throw new HttpsError('invalid-argument', 'Código inválido.')
+    }
+    const codigo = codigoAcesso.trim()
+    const ref = db.collection('criancas').doc(codigo)
+    const [snap, irmaos] = await Promise.all([
+      ref.get(),
+      db.collection('criancas').where('parentId', '==', request.auth.uid).get(),
+    ])
+    if (!snap.exists || snap.data().parentId !== request.auth.uid) {
+      throw new HttpsError('permission-denied', 'Este perfil não pertence a esta conta.')
+    }
+    const ativos = irmaos.docs.filter(d => d.data().status !== 'inativo')
+    if (ativos.length <= 1) {
+      throw new HttpsError('failed-precondition', 'ULTIMO_FILHO')
+    }
+    const validacao = validarExclusaoFilho(request.data, snap.data().nome)
+    if (!validacao.ok) throw new HttpsError('invalid-argument', validacao.codigo)
+
+    const apagarColecao = async (colecaoRef) => {
+      let total = 0
+      for (;;) {
+        const lote = await colecaoRef.limit(400).get()
+        if (lote.empty) return total
+        const batch = db.batch()
+        lote.docs.forEach(d => batch.delete(d.ref))
+        await batch.commit()
+        total += lote.size
+      }
+    }
+    const missoesApagadas = await apagarColecao(
+      db.collection('missoes').doc(codigo).collection('geradas'))
+    const sessoesApagadas = await apagarColecao(
+      db.collection('quizSessions').where('codigoAcesso', '==', codigo))
+    const batch = db.batch()
+    batch.delete(db.collection('progresso').doc(codigo))
+    batch.delete(db.collection('missoes').doc(codigo))
+    batch.delete(ref)
+    // Auditoria sem o código de acesso em texto: hash, como no resto.
+    batch.set(db.collection('exclusoesFilhos').doc(), {
+      responsavelId: request.auth.uid,
+      criancaHash: hashCodigo(codigo),
+      nome: snap.data().nome || '',
+      motivo: request.data.motivo,
+      motivoTexto: request.data.motivoTexto.trim(),
+      missoesApagadas, sessoesApagadas,
+      excluidoEm: admin.firestore.FieldValue.serverTimestamp(),
+    })
+    await batch.commit()
+    const restantes = ativos.length - 1
+    return {
+      ok: true,
+      filhosRestantes: restantes,
+      precoMensal: precoFamilia(restantes, 'mensal'),
+      precoAnual: precoFamilia(restantes, 'anual'),
     }
   }
 )
