@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTema } from "../context/ThemeContext";
 import ModalPremiacao from "../components/ModalPremiacao";
+import PopupMissoesPausa from "../components/PopupMissoesPausa";
 import { logout } from "../services/auth";
 import { gerarMissaoIA } from "../services/ia";
 import { httpsCallable } from "firebase/functions";
@@ -3538,6 +3539,7 @@ export default function PaisPage({ userPai, timer }) {
   const [gerando, setGerando] = useState(null);
   const gerandoRef = useRef(null);
   const [mensagem, setMensagem] = useState(null);
+  const [popupPausa, setPopupPausa] = useState(false);
   const [fraseLoading, setFraseLoading] = useState(0);
   const [premio, setPremio] = useState("");
   const [premioImagemUrl, setPremioImagemUrl] = useState(null);
@@ -4076,6 +4078,7 @@ export default function PaisPage({ userPai, timer }) {
         topicos,
       });
     } catch (err) {
+      if (err?.message === "IA_INDISPONIVEL") setPopupPausa(true);
       setMensagem({
         tipo: "erro",
         titulo:
@@ -10226,6 +10229,7 @@ export default function PaisPage({ userPai, timer }) {
               </div>
             )}
 
+            <PopupMissoesPausa aberto={popupPausa} fechar={() => setPopupPausa(false)} />
             <ModalPremiacao
               isOpen={mostrarPreviewPremio}
               fechar={() => setMostrarPreviewPremio(false)}

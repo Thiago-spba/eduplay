@@ -22,6 +22,7 @@ const { validarExclusaoFilho, validarPrazoExclusao } = require('./excluirFilho')
 const { validarEdicaoFilho } = require('./editarFilho')
 const { primeiroPagamentoDe, avaliarGarantia } = require('./garantia')
 const { exigirAppCheck } = require('./appcheck')
+const { iaIndisponivel } = require('./iaIndisponivel')
 const { estadoDescanso, ehFeriadoNacionalISO, ehSextaSP, hojeISO_SP, segundaDaSemanaISO, proximaSegundaISO, bimestreEfetivo, ehFeriasEscolaresISO, continuarNasFerias, serieEfetiva, serieAutomatica, serieManualValida, anoLetivoAtual, ancoraSerieAutomatica, dadosVoltarAutomatico } = require('./calendario')
 const { escolherPontoFraco, temaRevisao, relatorioDiagnostico } = require('./pontosFracos')
 const { periodosDosResumos, periodoAnteriorDe, montarResumo, normalizarFrequencias } = require('./resumo')
@@ -967,6 +968,9 @@ async function gerarMissaoDemo({ disciplina, serie, bimestre, temaSanitizado }) 
       candidata = JSON.parse(texto.substring(texto.indexOf('{'), texto.lastIndexOf('}') + 1))
     } catch (err) {
       console.error(`[demo] geracao falhou (tentativa ${tentativa}):`, err.message)
+      // IA indisponivel (ex.: credito): nao adianta repetir nem expor o
+      // motivo; a tela mostra o pop-up de pausa aprovado.
+      if (iaIndisponivel(err)) throw new HttpsError('unavailable', 'IA_INDISPONIVEL')
       continue
     }
     // Mini-aula "como fazer" que entrega a resposta é descartada, como
@@ -1413,7 +1417,8 @@ REGRAS INVIOLÁVEIS:
         resposta = msg.content[0].text
       } catch (err) {
         console.error(`[gerarMissao] erro Anthropic (tentativa ${tentativa}):`, err.message)
-        ultimoProblema = `falha de comunicacao com a IA: ${err.message}`
+        if (iaIndisponivel(err)) throw new HttpsError('unavailable', 'IA_INDISPONIVEL')
+        ultimoProblema = 'falha de comunicacao com a IA'
         continue
       }
       let candidata

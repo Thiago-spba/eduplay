@@ -4,6 +4,7 @@ import { useTema } from "../context/ThemeContext";
 import { gerarMissaoIA } from "../services/ia";
 import { garantirSessaoCrianca } from "../services/auth";
 import EsperaMissao from "../components/EsperaMissao";
+import PopupMissoesPausa from "../components/PopupMissoesPausa";
 import { AtividadeExtra, Explique, INFO_ATIVIDADE } from "../components/AtividadesMissao";
 import VideoAula from "../components/VideoAula";
 import { notaFinalMissao, mensagemResultado } from "../utils/notaMissao";
@@ -653,6 +654,7 @@ export default function DemoPage() {
   const [notaExplique, setNotaExplique] = useState(null);
   const [resultado, setResultado] = useState(null);
   const [avisoDemo, setAvisoDemo] = useState("");
+  const [popupPausa, setPopupPausa] = useState(false);
   const [avisoEmail, setAvisoEmail] = useState("");
   const avisoDemoRef = useRef(null);
   const avisoEmailRef = useRef(null);
@@ -769,6 +771,8 @@ export default function DemoPage() {
           : "Ainda não há uma mini-missão de exemplo pronta para esta série, bimestre e disciplina, e hoje não é possível preparar outra nesta conexão. Escolha outra opção ou tente esta amanhã.");
       } else if (codigo === "DEMO_GERANDO") {
         setAvisoDemo("Esta amostra está sendo preparada agora para todo mundo. Aguarde alguns instantes e toque de novo.");
+      } else if (codigo === "IA_INDISPONIVEL") {
+        setPopupPausa(true);
       } else if (codigo === "DEMO_QUALIDADE") {
         setAvisoDemo(modo === "nova_email"
           ? "A mini-missão gerada não ficou boa o bastante para usar, e seu e-mail não foi usado. Toque em gerar de novo ou faça a mini-missão de exemplo."
@@ -893,6 +897,8 @@ export default function DemoPage() {
   // ══ ESCOLHA ══
   if (etapa === "escolha") {
     return (
+      <>
+      <PopupMissoesPausa aberto={popupPausa} fechar={() => setPopupPausa(false)} />
       <div
         style={{
           minHeight: "100dvh",
@@ -1316,6 +1322,7 @@ export default function DemoPage() {
           @keyframes fadeIn { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: translateY(0); } }
         `}</style>
       </div>
+      </>
     );
   }
 
