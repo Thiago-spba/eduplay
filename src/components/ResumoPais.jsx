@@ -36,7 +36,7 @@ export function ConfigResumo({ c, uid }) {
       // família: tocar num interruptor gravaria por cima com base errada.
       .catch(() => { if (vivo) { setFreqs(null); setErroCarga(true); } });
     return () => { vivo = false; };
-  }, [uid, recarregar]);
+  }, [uid, filhoId, recarregar]);
 
   const alternar = async (id) => {
     if (!freqs) return;
@@ -345,7 +345,7 @@ export function CardFlutuanteNotificacoes({ c, uid }) {
 }
 
 /** Visão: últimos resumos recebidos */
-export function CaixaResumos({ c, uid, continuarNasFerias = false }) {
+export function CaixaResumos({ c, uid, filhoId = null, filhoNome = '', totalFilhos = 1, continuarNasFerias = false }) {
   const [itens, setItens] = useState(null);
   const [freqs, setFreqs] = useState(null);
   const [erro, setErro] = useState("");
@@ -365,7 +365,7 @@ export function CaixaResumos({ c, uid, continuarNasFerias = false }) {
         // Não apaga nada do banco: só não lista uma pilha de resumos
         // vazios seguidos (conta sem estudo). Fica o vazio mais recente;
         // resumos com estudo aparecem todos.
-        const todos = s.docs.map((d) => ({ id: d.id, ...d.data() }));
+        const todos = s.docs.map((d) => ({ id: d.id, ...d.data() })).filter((r) => !filhoId || r.criancaId === filhoId || (!r.criancaId && totalFilhos <= 1));
         let jaMostrouVazio = false;
         setItens(todos.filter((r) => {
           const vazio = Array.isArray(r.linhas) && r.linhas.some((l) => typeof l === "string" && l.includes("não concluiu missões"));
@@ -392,7 +392,7 @@ export function CaixaResumos({ c, uid, continuarNasFerias = false }) {
     <CardFlutuanteNotificacoes c={c} uid={uid} />
     <div style={{ background: c.card, border: `1.5px solid ${c.borda}`, borderRadius: 16, padding: "14px 16px", boxSizing: "border-box" }}>
       <p style={{ margin: "0 0 6px", fontSize: "0.75rem", fontWeight: 800, color: c.textoSub, textTransform: "uppercase", letterSpacing: 1 }}>
-        📬 Seus resumos
+        📬 Resumos{filhoNome ? ` de ${filhoNome.split(' ')[0]}` : ''}
       </p>
       {todosDesligados ? (
         <p style={{ margin: "0 0 10px", fontSize: "0.82rem", color: c.textoSub, lineHeight: 1.55 }}>

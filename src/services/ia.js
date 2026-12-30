@@ -101,6 +101,12 @@ export async function gerarMissaoIA({ disciplina, serie, bimestre, tema, isDemo,
       throw new Error("LIMITE_PENDENTES");
     }
 
+    if (String(error?.message || '').includes('GERACAO_QUALIDADE')) {
+      throw new Error(error.message);
+    }
+    if (error?.code === 'resource-exhausted') {
+      throw new Error(error.message || 'LIMITE_DIARIO');
+    }
     if (error?.code === 'internal') {
       throw new Error("Ocorreu uma falha no motor de Inteligência. Tente novamente em alguns segundos.");
     }
