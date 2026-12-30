@@ -20,11 +20,10 @@ test("card de carência: aparece na janela com selo, título e texto aprovados",
   assert.equal(aviso.dias, 3);
   assert.equal(aviso.selo, "Carência até 13/01/2027");
   assert.equal(aviso.titulo, "Onze continua no ritmo");
-  assert.equal(aviso.texto,
-    "A renovação no cartão não passou desta vez, mas o acesso está garantido por mais 3 dias. Atualize o pagamento quando puder e ele segue sem interrupção.");
-  assert.equal(aviso.botao, "Atualizar pagamento");
-  assert.equal(aviso.nota,
-    "Sem multa e sem constrangimento. Se preferir, você também pode renovar no Pix.");
+  assert.match(aviso.texto, /garantido por mais 3 dias/);
+  assert.match(aviso.texto, /progresso já salvo/);
+  assert.match(aviso.texto, /constância é o que faz a educação avançar/);
+  assert.equal(aviso.botao, "Regularizar pagamento");
 });
 
 test("card de carência: gramática de 1 dia e último dia some depois do fim", () => {
@@ -73,4 +72,14 @@ test("card de carência: nome dinâmico; vários filhos, título neutro", () => 
   });
   assert.equal(familia.titulo, "As missões continuam no ritmo");
   assert.doesNotMatch(JSON.stringify(familia), /Onze|Outra/);
+});
+
+test("carência: aprendizagem real entra, zero não inventa", () => {
+  const com = avisoCarenciaCartao({ filhos: [filhoCarencia()], agora: AGORA,
+    aprendizagem: { missoesConcluidas: 12, diasEstudo: 5, media: 80, sessoes: 10 } });
+  assert.match(com.texto, /concluiu 12 missões em 5 dias/);
+  assert.match(com.texto, /média de 80% em 10 sessões/);
+  const sem = avisoCarenciaCartao({ filhos: [filhoCarencia()], agora: AGORA,
+    aprendizagem: { missoesConcluidas: 0 } });
+  assert.doesNotMatch(sem.texto, /concluiu/);
 });

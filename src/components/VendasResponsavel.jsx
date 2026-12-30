@@ -53,7 +53,7 @@ const linha = (cor, w = "100%") => <div style={{ height: 5, width: w, background
 const PERGUNTAS = [
   ["Para qual série é o EduPlay?", "Do 6º ao 9º ano do Ensino Fundamental, seguindo o Currículo Paulista de cada série e bimestre — o bimestre muda sozinho pelo calendário escolar."],
   ["Quanto tempo por dia?", "Cerca de 30 minutos por dia de aula: 3 missões de aproximadamente 10 minutos. Na sexta, uma delas revisa os pontos fracos da semana. A partir das 18h de sexta, no fim de semana e em feriados nacionais, o EduPlay pausa para descanso e volta às 6h do próximo dia de aula."],
-  ["Preciso montar as missões?", "Não. As missões são geradas automaticamente em cada dia de aula. Você também pode gerar outras pelo painel do responsável."],
+  ["Preciso montar as missões?", "Não. As você gera as missões no painel ou liga as missões automáticas em Configurações para gerar em cada dia de aula. Você também pode gerar outras pelo painel do responsável."],
   ["Como acompanho se meu filho está aprendendo?", "Além do quiz, ele explica o conteúdo escrevendo ou falando, e a inteligência artificial (IA) avalia essa explicação. No painel, você vê o tempo, as tentativas, a nota e o que ele escreveu ou falou."],
   ["Funciona no celular?", "Sim. Funciona no navegador do celular, do tablet ou do computador. Também dá para colocar um atalho na tela inicial, como um aplicativo, sem baixar de uma loja de aplicativos."],
   ["Tenho mais de um filho. E agora?", `O plano é da família para até 3 filhos ativos: ${tabelaPrecosTexto()}. Cada um recebe o próprio link, num painel só. Filho adicionado ou reativado depois entra no plano atual sem cobrança proporcional agora: no cartão o valor ajusta na próxima cobrança e no Pix na renovação. Filho inativo não entra no preço.`],

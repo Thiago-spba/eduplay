@@ -165,6 +165,17 @@ function planoValido(dados, agora = new Date(), opcoes = {}) {
 
   // 2. Pix: pago e dentro do período comprado (com empilhamento).
   if (pixValido(dados, agora)) return true
+  // 2b. Ponte de período já pago (acessoAte, só o servidor grava —
+  // rules bloqueiam o cliente): liberação manual/período pago
+  // espelhado do irmão para a criança nova vale até essa data.
+  // Sem isto, camposPlanoFamilia espelhava acessoAte mas gerarMissao
+  // recusava a criança nova (caso Riel, 30/12/2026). Reembolso/
+  // chargeback não ressuscita pela ponte.
+  if (!['refunded', 'charged_back', 'in_mediation'].includes(dados.pixStatus) &&
+      !['recusada', 'reembolsada', 'chargeback', 'mediacao'].includes(dados.cartaoCobrancaStatus)) {
+    const ponte = paraData(dados.acessoAte)
+    if (ponte && ponte.getTime() > agora.getTime()) return true
+  }
   // Pix comprado durante o trial pode começar só no fim do trial:
   // antes disso quem libera é o próprio trial, sem sobreposição.
   const pixFuturo = dados.plano === 'pix' && dados.pixStatus === 'pago' &&

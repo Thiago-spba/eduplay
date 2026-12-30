@@ -10,7 +10,7 @@ const servidor = ler("functions/index.js");
 const validador = ler("functions/adminFamilias.js");
 
 test("cancelar/reembolsar só com plano pago ativo ou cartão agendado", () => {
-  assert.match(pais, /const familiaTemPlanoParaCancelar = filhos\.some/);
+  assert.match(pais, /const familiaTemPlanoParaCancelar = dentroJanelaGarantia \|\| filhos\.some/);
   assert.match(pais, /return p\.ativo \|\| p\.cartaoAgendado;/);
   assert.match(pais, /podePedir=\{familiaTemPlanoParaCancelar\}/);
   // Sem plano e sem pedido anterior, a opção nem aparece;

@@ -125,3 +125,9 @@ test('cartão pago vencido sem webhook só tem 3 dias de carência', () => {
   assert.equal(planoValido(dados, agora), true)
   assert.equal(planoValido(dados, new Date('2027-01-01T12:00:00Z')), false)
 })
+
+test('ponte acessoAte futura (espelho do irmão) vale; vencida/reembolsada não', () => {
+  assert.equal(planoValido({ acessoAte: ts(dias(SEG, 30)) }, SEG), true)
+  assert.equal(planoValido({ acessoAte: ts(dias(SEG, -1)) }, SEG), false)
+  assert.equal(planoValido({ acessoAte: ts(dias(SEG, 30)), pixStatus: 'refunded' }, SEG), false)
+})

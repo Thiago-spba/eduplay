@@ -36,7 +36,7 @@ function pixValido(dados, agora) {
     agora.getTime() >= inicio.getTime() && agora.getTime() < expira.getTime();
 }
 
-export function avisoCarenciaCartao({ filhos = [], agora = new Date() } = {}) {
+export function avisoCarenciaCartao({ filhos = [], agora = new Date(), aprendizagem = null } = {}) {
   const ativas = (Array.isArray(filhos) ? filhos : [])
     .filter((c) => c && c.status !== "inativo");
   if (!ativas.length) return null;
@@ -77,13 +77,22 @@ export function avisoCarenciaCartao({ filhos = [], agora = new Date() } = {}) {
   });
   const prazo = dias === 1 ? "1 dia" : `${dias} dias`;
 
+  // Aprendizagem real, sem inventar (Thiago 30/12): só entra número
+  // que existe; sem missão concluída, nenhuma dedicação é afirmada.
+  const missoes = Number(aprendizagem?.missoesConcluidas) || 0;
+  const diasEstudo = Number(aprendizagem?.diasEstudo) || 0;
+  const media = Number(aprendizagem?.media);
+  const sessoes = Number(aprendizagem?.sessoes) || 0;
+  const fato = missoes > 0
+    ? ` Até aqui, ${nome || "sua família"} concluiu ${missoes} ${missoes === 1 ? "missão" : "missões"}${diasEstudo > 0 ? ` em ${diasEstudo} ${diasEstudo === 1 ? "dia" : "dias"} de estudo` : ""}${sessoes > 0 && Number.isFinite(media) ? `, com média de ${Math.round(media)}% em ${sessoes} ${sessoes === 1 ? "sessão avaliada" : "sessões avaliadas"}` : ""}.`
+    : " O progresso já salvo continua guardado.";
   return {
     dias,
     fimCarencia,
     selo: `Carência até ${dataFim}`,
     titulo: nome ? `${nome} continua no ritmo` : "As missões continuam no ritmo",
-    texto: `A renovação no cartão não passou desta vez, mas o acesso está garantido por mais ${prazo}. Atualize o pagamento quando puder e ele segue sem interrupção.`,
-    botao: "Atualizar pagamento",
-    nota: "Sem multa e sem constrangimento. Se preferir, você também pode renovar no Pix.",
+    texto: `A renovação no cartão não passou desta vez, mas o acesso está garantido por mais ${prazo}.${fato} Regularize para não interromper essa dedicação: a constância é o que faz a educação avançar, um dia de estudo de cada vez.`,
+    botao: "Regularizar pagamento",
+    nota: "Sem multa e sem constrangimento. Você pode atualizar o cartão ou renovar no Pix.",
   };
 }

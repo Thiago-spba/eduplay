@@ -153,6 +153,19 @@ export function planoAtivoCliente(dados, agora = new Date()) {
       };
   }
 
+  // Ponte de período já pago (acessoAte, só servidor grava): espelho
+  // do irmão para criança nova — mesma régua de functions/plano.js.
+  if (!["refunded", "charged_back", "in_mediation"].includes(dados.pixStatus) &&
+      !["recusada", "reembolsada", "chargeback", "mediacao"].includes(dados.cartaoCobrancaStatus)) {
+    const ponte = paraDataCliente(dados.acessoAte);
+    if (ponte && ponte.getTime() > agora.getTime())
+      return {
+        ativo: true, tipo: "cartao",
+        diasRestantes: Math.ceil((ponte.getTime() - agora.getTime()) / (24 * 60 * 60 * 1000)),
+        expiraEm: ponte, ...extra,
+      };
+  }
+
   if (dados.plano === "pix" && dados.pixStatus === "pago") {
     const inicio = paraDataCliente(dados.assinaturaInicio);
     if (!inicio) return { ...vazio, ...extra };

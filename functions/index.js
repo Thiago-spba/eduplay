@@ -18,8 +18,11 @@ const { MAX_TOKENS_DEMO, montarPromptDemo, problemaDaMissaoDemo, chaveAmostraDem
 const { validarEmailDemo, estruturaVerificacaoEmailFutura } = require('./emailDemo')
 const { chaveTrialEmail, decidirRegistroTrial, chaveTrialAparelho, decidirRegistrosTrial } = require('./trialEmail')
 const { ehAdminToken, idFilaRevisao, montarItemFila, itemParaTela } = require('./revisao')
+const { validarExclusaoFilho, validarPrazoExclusao } = require('./excluirFilho')
+const { validarEdicaoFilho } = require('./editarFilho')
+const { primeiroPagamentoDe, avaliarGarantia } = require('./garantia')
 const { exigirAppCheck } = require('./appcheck')
-const { estadoDescanso, ehFeriadoNacionalISO, ehSextaSP, hojeISO_SP, segundaDaSemanaISO, proximaSegundaISO, bimestreEfetivo, ehFeriasEscolaresISO, continuarNasFerias, serieEfetiva, serieAutomatica, serieManualValida, anoLetivoAtual, dadosVoltarAutomatico } = require('./calendario')
+const { estadoDescanso, ehFeriadoNacionalISO, ehSextaSP, hojeISO_SP, segundaDaSemanaISO, proximaSegundaISO, bimestreEfetivo, ehFeriasEscolaresISO, continuarNasFerias, serieEfetiva, serieAutomatica, serieManualValida, anoLetivoAtual, ancoraSerieAutomatica, dadosVoltarAutomatico } = require('./calendario')
 const { escolherPontoFraco, temaRevisao, relatorioDiagnostico } = require('./pontosFracos')
 const { periodosDosResumos, periodoAnteriorDe, montarResumo, normalizarFrequencias } = require('./resumo')
 const { tokensPushValidos, consentimentoMensagensAtivo, decidirPush, montarMensagemPush, montarMensagemRepeticao, decidirAvisoRenovacaoPix, montarMensagemRenovacaoPix, decidirAvisoCarenciaCartao, montarMensagemCarenciaCartao, ajustarForaDoSono, montarApresentacaoPush, tokenMorto, HORARIOS_PUSH, ADIAR_PUSH_HORAS, validarPedidoAdiar } = require('./push')
@@ -392,11 +395,24 @@ async function exigirAcessoValido(uid, codigoAcesso, emailToken) {
   if (!snap.exists) {
     throw new HttpsError('not-found', 'Perfil não encontrado.')
   }
-  const dados = snap.data()
+  let dados = snap.data()
   if (dados.parentId !== uid) {
     throw new HttpsError('permission-denied', 'Este perfil não pertence a esta conta.')
   }
   const trialResp = await trialInicioDoResponsavel(uid, emailToken)
+  if (!planoValido(dados, new Date(), { trialInicioResponsavel: trialResp })) {
+    // Criança nova em família já pagante: o espelho do plano depende
+    // da sincronização ao cadastrar; se ela falhou (silenciosa no
+    // cliente), a criança nascia sem plano e gerar missão recusava
+    // com erro genérico (caso Riel, 30/12/2026). Espelha do irmão
+    // ativo mais forte aqui e confere de novo — sem dar trial novo.
+    const irmaos = await db.collection('criancas').where('parentId', '==', uid).get()
+    const camposPlano = camposPlanoFamilia(irmaos.docs.map(d => d.data()), new Date())
+    if (camposPlano && dados.status !== 'inativo') {
+      await snap.ref.set(camposPlano, { merge: true })
+      dados = { ...dados, ...camposPlano }
+    }
+  }
   if (!planoValido(dados, new Date(), { trialInicioResponsavel: trialResp })) {
     throw new HttpsError('permission-denied', 'ASSINATURA_EXPIRADA')
   }
@@ -553,6 +569,11 @@ async function resolverTrialResponsavel(uid, emailToken, aparelho) {
   // registro é antigo). Nunca cria documento de responsável parcial:
   // quem ainda não fez o cadastro não pode pular o aceite dos termos
   // por causa deste carimbo — o registro sozinho já segura o relógio.
+  // Bloqueio só pelo aparelho compartilhado NÃO carimba a conta:
+  // senão a pessoa fica bloqueada para sempre, até no aparelho dela.
+  if (decisao.jaUsouNesteAparelho && !decisao.jaUsouNesteEmail) {
+    return { inicio, jaUsouNesteEmail: false, jaUsouNesteAparelho: true }
+  }
   const ts = admin.firestore.Timestamp.fromDate(inicio)
   const batch = db.batch()
   let escreveu = false
@@ -2409,6 +2430,7 @@ exports.enviarLembretesPush = onSchedule(
         const criancaSnap = await db.collection('criancas').where('parentId', '==', respDoc.id).limit(1).get()
         if (criancaSnap.empty) continue
         const crianca = criancaSnap.docs[0]
+        if (!planoValido(crianca.data(), new Date())) continue
         const nome = (crianca.data().nome || 'Seu filho').split(' ')[0]
         const hojeISO = fmtDataSPServ(new Date())
         const segundaISO = segundaDaSemanaISO(hojeISO)
@@ -2828,6 +2850,7 @@ async function estadoPagamentoFamilia(parentId, agora = new Date()) {
     qtdFilhos: Math.max(1, contarFilhosAtivos(criancas)),
     temCartaoAtivo: criancas.some(c => cartaoAtivo(c, agora)),
     temCartaoAgendado: criancas.some(c => cartaoAgendado(c, agora)),
+    temCartaoRecusadoEmCarencia: criancas.some(c => c.cartaoCobrancaStatus === 'recusada' && c.assinaturaStatus === 'ativa' && cartaoAtivo(c, agora)),
     primeiraCobrancaEm: primeiraCobrancaCartao({ criancas, agora }),
   }
 }
@@ -2853,13 +2876,14 @@ exports.criarAssinatura = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [
     try {
     const agoraCheckout = new Date()
     const familia = await estadoPagamentoFamilia(request.auth.uid, agoraCheckout)
-    if (familia.temCartaoAtivo || familia.temCartaoAgendado) {
+    if ((familia.temCartaoAtivo && !familia.temCartaoRecusadoEmCarencia) || familia.temCartaoAgendado) {
       throw new HttpsError('failed-precondition',
         familia.temCartaoAgendado
           ? 'Você já tem uma assinatura no cartão agendada para quando terminar o período atual (teste grátis, Pix ou período já pago). Não é preciso assinar de novo.'
           : 'Você já tem uma assinatura no cartão ativa. Não é preciso assinar de novo.')
     }
     const qtdFilhos = familia.qtdFilhos
+    if (qtdFilhos > 3) throw new HttpsError('failed-precondition', 'O plano família cobre até 3 filhos. Fale com a equipe EduPlay.')
     const valor = precoFamilia(qtdFilhos, anual ? 'anual' : 'mensal')
     // Anti-cobrança dupla: com Pix vigente, a primeira cobrança do
     // cartão é agendada para o fim do Pix (start_date futuro).
@@ -2951,7 +2975,7 @@ exports.criarPagamentoPix = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets:
     const liberarTravaCheckout = await reivindicarCriacaoCheckout(request.auth.uid)
     try {
     const familiaPix = await estadoPagamentoFamilia(request.auth.uid)
-    if (familiaPix.temCartaoAtivo || familiaPix.temCartaoAgendado) {
+    if ((familiaPix.temCartaoAtivo && !familiaPix.temCartaoRecusadoEmCarencia) || familiaPix.temCartaoAgendado) {
       throw new HttpsError('failed-precondition',
         familiaPix.temCartaoAgendado
           ? 'Você já tem uma assinatura no cartão agendada para quando o Pix acabar. Não precisa pagar outro Pix agora.'
@@ -4872,7 +4896,7 @@ exports.solicitarCancelamentoReembolso = onCall({ enforceAppCheck: EXIGIR_APP_CH
       respRef.get(),
       db.collection('criancas').where('parentId', '==', familiaId).get(),
       db.collection('adminSolicitacoesFinanceiras')
-        .where('familiaId', '==', familiaId).where('status', '==', 'pendente').get(),
+        .where('familiaId', '==', familiaId).where('status', 'in', ['pendente', 'executando', 'falhou']).get(),
     ])
     if (!respSnap.exists && criancasSnap.empty) throw new HttpsError('not-found', 'Conta não encontrada.')
     const responsavel = respSnap.exists ? respSnap.data() : {}
@@ -4888,7 +4912,36 @@ exports.solicitarCancelamentoReembolso = onCall({ enforceAppCheck: EXIGIR_APP_CH
           : 'Não encontramos plano pago ou agendado nesta conta para cancelar.')
     }
     const existente = pendentesSnap.docs.find(d => d.data().tipo === validacao.tipo)
-    if (existente) return { ok: true, id: existente.id, jaExistia: true, status: 'pendente' }
+    if (existente) return { ok: true, id: existente.id, jaExistia: true, status: existente.data().status }
+    // Garantia conferida no servidor (Thiago 30/12): janela 30+7 e
+    // 3 missões/dia útil. Arrependimento CDC 7 dias nunca é barrado.
+    let garantiaSnapshot = null
+    if (validacao.garantia30Dias) {
+      const primeiroPag = primeiroPagamentoDe({ responsavel, criancas })
+      const missoesGarantia = []
+      for (const doc of criancasSnap.docs) {
+        const ms = await db.collection('missoes').doc(doc.id).collection('geradas')
+          .where('feita', '==', true).limit(500).get().catch(() => null)
+        if (ms) ms.docs.forEach(m => missoesGarantia.push({ criancaId: doc.id, feita: true, feitaEm: m.data().feitaEm }))
+      }
+      const aval = avaliarGarantia({
+        primeiroPagamentoEm: primeiroPag, agora: new Date(),
+        missoes: missoesGarantia, criancaIds: criancasSnap.docs.map(d => d.id),
+      })
+      garantiaSnapshot = {
+        elegivel: aval.elegivel, motivo: aval.motivo,
+        arrependimento7Dias: aval.arrependimento7Dias,
+        primeiroPagamentoEm: aval.primeiroPagamentoEm ? aval.primeiroPagamentoEm.toISOString() : null,
+        diasExigidos: aval.diasExigidos || null,
+        porCrianca: Object.fromEntries(Object.entries(aval.porCrianca || {}).map(([k, v]) => [hashCodigo(k), v])),
+      }
+      if (!aval.elegivel && !aval.arrependimento7Dias) {
+        throw new HttpsError('failed-precondition',
+          aval.motivo === 'fora_da_janela'
+            ? 'A garantia de 30 dias pede o reembolso até 7 dias depois dos primeiros 30 dias do primeiro pagamento. Esse prazo já passou; você ainda pode pedir cancelamento ou reembolso comum, sem a garantia.'
+            : 'A garantia de 30 dias exige 3 missões concluídas em todos os dias úteis dos primeiros 30 dias, e o registro não mostra isso. Você ainda pode pedir cancelamento ou reembolso comum, sem a garantia.')
+      }
+    }
     const email = emailVerificadoDoToken(request) || responsavel.email || ''
     const solicitante = String(responsavel.nomeResponsavel || responsavel.nome || request.auth.token.name || email || 'Responsável').slice(0, 160)
     const agora = new Date()
@@ -4902,6 +4955,7 @@ exports.solicitarCancelamentoReembolso = onCall({ enforceAppCheck: EXIGIR_APP_CH
       motivo: validacao.motivo,
       questionario: validacao.questionario,
       garantia30Dias: validacao.garantia30Dias,
+      garantiaSnapshot,
       // Valor real é conferido no Mercado Pago na execução; o
       // responsável não digita valor e o admin não inventa.
       valor: null,
@@ -4954,6 +5008,10 @@ exports.recusarSolicitacaoFinanceiraAdmin = onCall({ enforceAppCheck: EXIGIR_APP
     await registrarAuditoriaAdmin(request, `financeiro_${solicitacao.tipo}_recusado`, solicitacao.familiaId, {
       solicitacaoId: id, motivoRecusa,
     })
+    await db.collection('responsaveis').doc(solicitacao.familiaId).collection('mensagens').add({
+      titulo: 'Seu pedido foi analisado', corpo: `Seu pedido de ${solicitacao.tipo === 'estorno' ? 'reembolso' : 'cancelamento'} foi recusado. Motivo: ${motivoRecusa}`,
+      lidaEm: null, criadoEm: admin.firestore.FieldValue.serverTimestamp(), origem: 'financeiro',
+    }).catch(() => {})
     return { ok: true, id, status: 'recusado' }
   }
 )
@@ -4985,7 +5043,9 @@ exports.executarSolicitacaoFinanceiraAdmin = onCall({ enforceAppCheck: EXIGIR_AP
     const snap = await ref.get()
     if (!snap.exists) throw new HttpsError('not-found', 'Solicitação não encontrada.')
     const solicitacao = snap.data()
-    if (!['pendente', 'falhou'].includes(solicitacao.status)) {
+    const executandoPreso = solicitacao.status === 'executando' &&
+      solicitacao.aprovadoEm?.toMillis && Date.now() - solicitacao.aprovadoEm.toMillis() > 15 * 60000
+    if (!['pendente', 'falhou'].includes(solicitacao.status) && !executandoPreso) {
       throw new HttpsError('failed-precondition', 'Esta solicitação já foi processada.')
     }
     const respRef = db.collection('responsaveis').doc(solicitacao.familiaId)
@@ -5048,6 +5108,10 @@ exports.executarSolicitacaoFinanceiraAdmin = onCall({ enforceAppCheck: EXIGIR_AP
       await registrarAuditoriaAdmin(request, `financeiro_${solicitacao.tipo}_executado`, solicitacao.familiaId, {
         solicitacaoId: id, valor: solicitacao.valor, metodo: solicitacao.metodo,
       })
+      await db.collection('responsaveis').doc(solicitacao.familiaId).collection('mensagens').add({
+        titulo: 'Seu pedido foi concluído', corpo: `Seu pedido de ${solicitacao.tipo === 'estorno' ? 'reembolso' : 'cancelamento'} foi executado. Confira em Assinar, em Meus pedidos.`,
+        lidaEm: null, criadoEm: admin.firestore.FieldValue.serverTimestamp(), origem: 'financeiro',
+      }).catch(() => {})
       return { ok: true, id, resultadoMP }
     } catch (err) {
       await ref.set({
@@ -5163,6 +5227,140 @@ exports.sincronizarTrialResponsavel = onCall({ enforceAppCheck: EXIGIR_APP_CHECK
       jaUsouNesteEmail,
       jaUsouNesteAparelho,
     }
+  }
+)
+
+// Excluir um filho (decisão Thiago 30/12/2026): obstáculos no
+// servidor — motivo + texto digitado + nome digitado + confirmação
+// de que apaga acesso/missões/progresso. Apaga criança, missões,
+// progresso e sessões dela; NÃO apaga o registro do teste grátis do
+// responsável/e-mail/aparelho, então criar outro filho não devolve
+// os 5 dias. Preço: quem chama sincroniza depois (cartão ajusta na
+// próxima cobrança, Pix na renovação) — retorno traz a nova qtd.
+exports.excluirFilho = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 60 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
+    if (ehAnonimo(request)) throw new HttpsError('permission-denied', 'Acesso restrito ao responsável.')
+    const { codigoAcesso } = request.data || {}
+    if (!codigoAcesso || typeof codigoAcesso !== 'string' || codigoAcesso.includes('/')) {
+      throw new HttpsError('invalid-argument', 'Código inválido.')
+    }
+    const codigo = codigoAcesso.trim()
+    const ref = db.collection('criancas').doc(codigo)
+    const [snap, irmaos] = await Promise.all([
+      ref.get(),
+      db.collection('criancas').where('parentId', '==', request.auth.uid).get(),
+    ])
+    if (!snap.exists || snap.data().parentId !== request.auth.uid) {
+      throw new HttpsError('permission-denied', 'Este perfil não pertence a esta conta.')
+    }
+    const ativos = irmaos.docs.filter(d => d.data().status !== 'inativo')
+    if (ativos.length <= 1) {
+      throw new HttpsError('failed-precondition', 'ULTIMO_FILHO')
+    }
+    const validacao = validarExclusaoFilho(request.data, snap.data().nome)
+    if (!validacao.ok) throw new HttpsError('invalid-argument', validacao.codigo)
+    const respSnapExcl = await db.collection('responsaveis').doc(request.auth.uid).get()
+    const primeiroPag = primeiroPagamentoDe({
+      responsavel: respSnapExcl.exists ? respSnapExcl.data() : {},
+      criancas: irmaos.docs.map(d => d.data()),
+    })
+    const prazo = validarPrazoExclusao({ primeiroPagamentoEm: primeiroPag })
+    if (!prazo.ok) {
+      throw new HttpsError('failed-precondition',
+        prazo.liberaEm
+          ? `PRAZO_1_MES:${prazo.liberaEm.toISOString()}`
+          : 'SEM_PAGAMENTO_1_MES')
+    }
+
+    const apagarColecao = async (colecaoRef) => {
+      let total = 0
+      for (;;) {
+        const lote = await colecaoRef.limit(400).get()
+        if (lote.empty) return total
+        const batch = db.batch()
+        lote.docs.forEach(d => batch.delete(d.ref))
+        await batch.commit()
+        total += lote.size
+      }
+    }
+    const missoesApagadas = await apagarColecao(
+      db.collection('missoes').doc(codigo).collection('geradas'))
+    const sessoesApagadas = await apagarColecao(
+      db.collection('quizSessions').where('codigoAcesso', '==', codigo))
+    const batch = db.batch()
+    batch.delete(db.collection('progresso').doc(codigo))
+    batch.delete(db.collection('missoes').doc(codigo))
+    batch.delete(ref)
+    // Auditoria sem o código de acesso em texto: hash, como no resto.
+    batch.set(db.collection('exclusoesFilhos').doc(), {
+      responsavelId: request.auth.uid,
+      criancaHash: hashCodigo(codigo),
+      nome: snap.data().nome || '',
+      motivo: request.data.motivo,
+      motivoTexto: request.data.motivoTexto.trim(),
+      missoesApagadas, sessoesApagadas,
+      excluidoEm: admin.firestore.FieldValue.serverTimestamp(),
+    })
+    await batch.commit()
+    const restantes = ativos.length - 1
+    return {
+      ok: true,
+      filhosRestantes: restantes,
+      precoMensal: precoFamilia(restantes, 'mensal'),
+      precoAnual: precoFamilia(restantes, 'anual'),
+    }
+  }
+)
+
+// Editar nome/série de um filho: só o responsável pagante (plano
+// pago vigente na família), só filho dele e ativo. Corrigir nome/
+// série não apaga acesso, missões nem progresso, não muda preço e
+// não devolve teste grátis. Excluir continua com a trava de 1 mês.
+exports.editarFilho = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
+    if (ehAnonimo(request)) throw new HttpsError('permission-denied', 'Acesso restrito ao responsável.')
+    const { codigoAcesso } = request.data || {}
+    if (!codigoAcesso || typeof codigoAcesso !== 'string' || codigoAcesso.includes('/')) {
+      throw new HttpsError('invalid-argument', 'Código inválido.')
+    }
+    const validacao = validarEdicaoFilho(request.data)
+    if (!validacao.ok) throw new HttpsError('invalid-argument', validacao.codigo)
+    const codigo = codigoAcesso.trim()
+    const ref = db.collection('criancas').doc(codigo)
+    const [snap, irmaos, respSnap] = await Promise.all([
+      ref.get(),
+      db.collection('criancas').where('parentId', '==', request.auth.uid).get(),
+      db.collection('responsaveis').doc(request.auth.uid).get(),
+    ])
+    if (!snap.exists || snap.data().parentId !== request.auth.uid) {
+      throw new HttpsError('permission-denied', 'Este perfil não pertence a esta conta.')
+    }
+    if (snap.data().status === 'inativo') {
+      throw new HttpsError('failed-precondition', 'FILHO_INATIVO')
+    }
+    const primeiroPag = primeiroPagamentoDe({
+      responsavel: respSnap.exists ? respSnap.data() : {},
+      criancas: irmaos.docs.map(d => d.data()),
+    })
+    const familiaPagante = !!primeiroPag && irmaos.docs.some(d =>
+      d.data().status !== 'inativo' && planoValido(d.data(), new Date()))
+    if (!familiaPagante) {
+      throw new HttpsError('failed-precondition', 'SOMENTE_PAGANTE')
+    }
+    const ancora = ancoraSerieAutomatica(snap.data())
+    const dados = {
+      nome: validacao.nome,
+      serie: validacao.serie,
+      serieAno: anoLetivoAtual(),
+      serieManual: validacao.serie,
+      serieAutomaticaBase: ancora.serie,
+      serieAutomaticaAno: ancora.serieAno,
+      atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+    }
+    await ref.update(dados)
+    return { ok: true, nome: dados.nome, serie: dados.serie, serieAno: dados.serieAno }
   }
 )
 

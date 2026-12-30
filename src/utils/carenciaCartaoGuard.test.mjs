@@ -31,7 +31,7 @@ test("push de carência: trava config/push, dedupe só após sucesso, sem depend
 
 test("card de carência no painel: plantinha animada e Assinar no cartão", () => {
   const painel = ler("src/pages/PaisPage.jsx");
-  assert.match(painel, /avisoCarenciaCartao\(\{ filhos \}\)/);
+  assert.match(painel, /avisoCarenciaCartao\(\{ filhos, aprendizagem:/);
   assert.match(painel, /avisoCarencia\.selo/);
   assert.match(painel, /avisoCarencia\.titulo/);
   assert.match(painel, /animation: "flutuar 2\.4s ease-in-out infinite"/);

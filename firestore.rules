@@ -132,6 +132,7 @@ service cloud.firestore {
         (!('ultimoPushEm' in campos) || d.ultimoPushEm is timestamp) &&
         (!('ultimoAcessoPainelEm' in campos) || d.ultimoAcessoPainelEm == request.time) &&
         (!('pushLembrar' in campos) || d.pushLembrar == null) &&
+        (!('alertaPagamento' in campos) || d.alertaPagamento == null) &&
         (!('migradoEm' in campos) || d.migradoEm is timestamp) &&
         (!('ultimoResumoEm' in campos) || d.ultimoResumoEm is timestamp) &&
         (!('desativadoEm' in campos) || d.desativadoEm is timestamp) &&
@@ -173,7 +174,7 @@ service cloud.firestore {
           'status', 'emailMarketing', 'serie', 'tempoEstudo', 'limiteMissoes',
           'autoMissoes', 'premio', 'premioImagemUrl', 'resumoFrequencia', 'resumoFrequencias',
           'pushTokens', 'consentimentoMensagens', 'consentimentoMensagensEm',
-          'pushLembrar', 'ultimoAcessoPainelEm',
+          'pushLembrar', 'ultimoAcessoPainelEm', 'alertaPagamento',
           'desativadoEm', 'reativadoEm', 'atualizadoEm'
         ]) &&
         responsavelCamposValidos(request.resource.data,
@@ -268,7 +269,7 @@ service cloud.firestore {
           'acessoLiberado', 'atualizadoEm',
           'bloqueioTempoAtivo', 'tempoEstudoMin', 'limiteMissoes',
           'serie', 'bimestreManual', 'serieAno', 'serieManual',
-          'serieAutomaticaBase', 'serieAutomaticaAno', 'feriasContinuarMissoes'
+          'serieAutomaticaBase', 'serieAutomaticaAno', 'feriasContinuarMissoes', 'alertaPagamento'
         ] &&
         (campo != 'avatar' || textoEntre(d.avatar, 1, 32)) &&
         (campo != 'fotoUrl' || imagemValida(d.fotoUrl, 120000)) &&
@@ -295,7 +296,8 @@ service cloud.firestore {
         (campo != 'serieManual' || d.serieManual == null || serieValida(d.serieManual)) &&
         (campo != 'serieAutomaticaBase' || d.serieAutomaticaBase == null || serieValida(d.serieAutomaticaBase)) &&
         (campo != 'serieAutomaticaAno' || d.serieAutomaticaAno == null || inteiroEntre(d.serieAutomaticaAno, 2020, 2100)) &&
-        (campo != 'feriasContinuarMissoes' || d.feriasContinuarMissoes is bool);
+        (campo != 'feriasContinuarMissoes' || d.feriasContinuarMissoes is bool) &&
+        (campo != 'alertaPagamento' || d.alertaPagamento == null);
         // pinParentalHash saiu daqui: o hash mora em pinCriancas (servidor),
         // via definirPinParental. No documento da criança só pinDefinido,
         // gravado pelo servidor.
@@ -330,7 +332,7 @@ service cloud.firestore {
            'pausaMotivo', 'autoPausadaPorInatividade', 'retomadaEm',
            'status', 'acessoLiberado', 'atualizadoEm',
            'bloqueioTempoAtivo', 'tempoEstudoMin', 'limiteMissoes', 'serie', 'bimestreManual', 'serieAno',
-           'serieManual', 'serieAutomaticaBase', 'serieAutomaticaAno', 'feriasContinuarMissoes'
+           'serieManual', 'serieAutomaticaBase', 'serieAutomaticaAno', 'feriasContinuarMissoes', 'alertaPagamento'
          ]) &&
          (!('avatar' in request.resource.data.diff(resource.data).affectedKeys()) ||
           criancaCampoPaiValido(request.resource.data, 'avatar')) &&
