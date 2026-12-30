@@ -27,3 +27,11 @@ test("pop-up aparece no painel e na amostra gratis", () => {
   assert.match(demo, /PopupMissoesPausa/);
   assert.match(demo, /IA_INDISPONIVEL/);
 });
+test("pop-up do painel fica fora das abas (missao gera em Missoes, nao em Config)", () => {
+  const popupIdx = pais.indexOf("<PopupMissoesPausa");
+  const visaoIdx = pais.indexOf('{secao === "visao"');
+  const configIdx = pais.indexOf('{secao === "config"');
+  assert.ok(popupIdx > -1 && popupIdx < visaoIdx, "pop-up precisa estar na raiz do painel, antes das secoes");
+  assert.ok(popupIdx < configIdx);
+  assert.equal(pais.split("<PopupMissoesPausa").length - 1, 1);
+});
