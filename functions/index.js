@@ -19,9 +19,10 @@ const { validarEmailDemo, estruturaVerificacaoEmailFutura } = require('./emailDe
 const { chaveTrialEmail, decidirRegistroTrial, chaveTrialAparelho, decidirRegistrosTrial } = require('./trialEmail')
 const { ehAdminToken, idFilaRevisao, montarItemFila, itemParaTela } = require('./revisao')
 const { validarExclusaoFilho, validarPrazoExclusao } = require('./excluirFilho')
+const { validarEdicaoFilho } = require('./editarFilho')
 const { primeiroPagamentoDe, avaliarGarantia } = require('./garantia')
 const { exigirAppCheck } = require('./appcheck')
-const { estadoDescanso, ehFeriadoNacionalISO, ehSextaSP, hojeISO_SP, segundaDaSemanaISO, proximaSegundaISO, bimestreEfetivo, ehFeriasEscolaresISO, continuarNasFerias, serieEfetiva, serieAutomatica, serieManualValida, anoLetivoAtual, dadosVoltarAutomatico } = require('./calendario')
+const { estadoDescanso, ehFeriadoNacionalISO, ehSextaSP, hojeISO_SP, segundaDaSemanaISO, proximaSegundaISO, bimestreEfetivo, ehFeriasEscolaresISO, continuarNasFerias, serieEfetiva, serieAutomatica, serieManualValida, anoLetivoAtual, ancoraSerieAutomatica, dadosVoltarAutomatico } = require('./calendario')
 const { escolherPontoFraco, temaRevisao, relatorioDiagnostico } = require('./pontosFracos')
 const { periodosDosResumos, periodoAnteriorDe, montarResumo, normalizarFrequencias } = require('./resumo')
 const { tokensPushValidos, consentimentoMensagensAtivo, decidirPush, montarMensagemPush, montarMensagemRepeticao, decidirAvisoRenovacaoPix, montarMensagemRenovacaoPix, decidirAvisoCarenciaCartao, montarMensagemCarenciaCartao, ajustarForaDoSono, montarApresentacaoPush, tokenMorto, HORARIOS_PUSH, ADIAR_PUSH_HORAS, validarPedidoAdiar } = require('./push')
@@ -5309,6 +5310,57 @@ exports.excluirFilho = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region: 'us-c
       precoMensal: precoFamilia(restantes, 'mensal'),
       precoAnual: precoFamilia(restantes, 'anual'),
     }
+  }
+)
+
+// Editar nome/série de um filho: só o responsável pagante (plano
+// pago vigente na família), só filho dele e ativo. Corrigir nome/
+// série não apaga acesso, missões nem progresso, não muda preço e
+// não devolve teste grátis. Excluir continua com a trava de 1 mês.
+exports.editarFilho = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
+    if (ehAnonimo(request)) throw new HttpsError('permission-denied', 'Acesso restrito ao responsável.')
+    const { codigoAcesso } = request.data || {}
+    if (!codigoAcesso || typeof codigoAcesso !== 'string' || codigoAcesso.includes('/')) {
+      throw new HttpsError('invalid-argument', 'Código inválido.')
+    }
+    const validacao = validarEdicaoFilho(request.data)
+    if (!validacao.ok) throw new HttpsError('invalid-argument', validacao.codigo)
+    const codigo = codigoAcesso.trim()
+    const ref = db.collection('criancas').doc(codigo)
+    const [snap, irmaos, respSnap] = await Promise.all([
+      ref.get(),
+      db.collection('criancas').where('parentId', '==', request.auth.uid).get(),
+      db.collection('responsaveis').doc(request.auth.uid).get(),
+    ])
+    if (!snap.exists || snap.data().parentId !== request.auth.uid) {
+      throw new HttpsError('permission-denied', 'Este perfil não pertence a esta conta.')
+    }
+    if (snap.data().status === 'inativo') {
+      throw new HttpsError('failed-precondition', 'FILHO_INATIVO')
+    }
+    const primeiroPag = primeiroPagamentoDe({
+      responsavel: respSnap.exists ? respSnap.data() : {},
+      criancas: irmaos.docs.map(d => d.data()),
+    })
+    const familiaPagante = !!primeiroPag && irmaos.docs.some(d =>
+      d.data().status !== 'inativo' && planoValido(d.data(), new Date()))
+    if (!familiaPagante) {
+      throw new HttpsError('failed-precondition', 'SOMENTE_PAGANTE')
+    }
+    const ancora = ancoraSerieAutomatica(snap.data())
+    const dados = {
+      nome: validacao.nome,
+      serie: validacao.serie,
+      serieAno: anoLetivoAtual(),
+      serieManual: validacao.serie,
+      serieAutomaticaBase: ancora.serie,
+      serieAutomaticaAno: ancora.serieAno,
+      atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+    }
+    await ref.update(dados)
+    return { ok: true, nome: dados.nome, serie: dados.serie, serieAno: dados.serieAno }
   }
 )
 

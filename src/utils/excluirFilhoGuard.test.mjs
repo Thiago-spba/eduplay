@@ -27,3 +27,13 @@ test("criança nova sem espelho: gerar missão espelha do irmão e confere de no
   assert.match(trecho, /camposPlanoFamilia\(irmaos/);
   assert.match(trecho, /ASSINATURA_EXPIRADA/);
 });
+
+test("editar filho: pagante corrige nome/série no servidor, sem apagar nada", () => {
+  assert.match(pais, /Editar nome ou série de um filho/);
+  assert.match(pais, /httpsCallable\(functions, "editarFilho"\)/);
+  const trecho = index.slice(index.indexOf("exports.editarFilho"), index.indexOf("exports.definirPinParental"));
+  assert.match(trecho, /validarEdicaoFilho/);
+  assert.match(trecho, /SOMENTE_PAGANTE/);
+  assert.match(trecho, /parentId !== request\.auth\.uid/);
+  assert.doesNotMatch(trecho, /\.delete\(|testesGratisUsados|trialInicio/);
+});

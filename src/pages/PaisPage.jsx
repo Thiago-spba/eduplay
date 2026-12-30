@@ -3338,6 +3338,13 @@ export default function PaisPage({ userPai, timer }) {
   const [excluirEntendeu, setExcluirEntendeu] = useState(false);
   const [excluindoFilho, setExcluindoFilho] = useState(false);
   const [erroExcluirFilho, setErroExcluirFilho] = useState("");
+  // Editar nome/série (pagante): corrige erro sem excluir o perfil.
+  const [editarFilhoId, setEditarFilhoId] = useState("");
+  const [editarNome, setEditarNome] = useState("");
+  const [editarSerie, setEditarSerie] = useState("6ano");
+  const [salvandoEdicaoFilho, setSalvandoEdicaoFilho] = useState(false);
+  const [erroEditarFilho, setErroEditarFilho] = useState("");
+  const [msgEditarFilho, setMsgEditarFilho] = useState("");
   // Ao abrir o painel: trial do responsável sincronizado/espelhado e PIN
   // antigo migrado para fora do documento da criança (silencioso).
   useEffect(() => {
@@ -5104,6 +5111,88 @@ export default function PaisPage({ userPai, timer }) {
           <p style={{ margin: "10px 0 0", fontSize: "0.75rem", color: c.textoSub, lineHeight: 1.55 }}>
             Filho adicionado ou reativado entra no plano atual sem cobrança proporcional agora. No cartão, o valor ajusta na próxima cobrança; no Pix, na renovação. Filho inativo não entra no preço.
           </p>
+          {filhosAtivos.some((f) => planoAtivoCliente(f).ativo) && (
+            <div style={{ marginTop: 12 }}>
+              {!editarFilhoId ? (
+                <button
+                  onClick={() => {
+                    const alvo = filhosAtivos.find((f) => f.id === filho?.id) || filhosAtivos[0];
+                    setEditarFilhoId(alvo?.id || "");
+                    setEditarNome(alvo?.nome || "");
+                    setEditarSerie(serieEfetiva(alvo) || "6ano");
+                    setErroEditarFilho(""); setMsgEditarFilho("");
+                  }}
+                  style={{ background: "none", border: "none", padding: 0, color: c.textoSub, fontWeight: 700, fontSize: "0.75rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", textDecoration: "underline" }}
+                >
+                  Editar nome ou série de um filho
+                </button>
+              ) : (
+                <div style={{ border: `1.5px solid ${c.borda}`, borderRadius: 12, padding: 12, display: "flex", flexDirection: "column", gap: 10 }}>
+                  <p style={{ margin: 0, fontSize: "0.85rem", fontWeight: 800, color: c.texto }}>Editar nome ou série</p>
+                  <p style={{ margin: 0, fontSize: "0.78rem", color: c.textoSub, lineHeight: 1.55 }}>
+                    Corrige nome ou série errados. Não apaga acesso, missões nem progresso, e não muda o preço.
+                  </p>
+                  <label style={{ fontSize: "0.78rem", fontWeight: 700, color: c.texto }}>
+                    Qual filho?
+                    <select value={editarFilhoId} onChange={(ev) => {
+                      const alvo = filhosAtivos.find((f) => f.id === ev.target.value);
+                      setEditarFilhoId(ev.target.value);
+                      setEditarNome(alvo?.nome || "");
+                      setEditarSerie(serieEfetiva(alvo) || "6ano");
+                    }} style={{ display: "block", width: "100%", marginTop: 4, padding: 10, borderRadius: 10, border: `1.5px solid ${c.borda}`, background: c.card, color: c.texto, fontFamily: "'Nunito', sans-serif" }}>
+                      {filhosAtivos.map((f) => <option key={f.id} value={f.id}>{f.nome}</option>)}
+                    </select>
+                  </label>
+                  <label style={{ fontSize: "0.78rem", fontWeight: 700, color: c.texto }}>
+                    Nome
+                    <input value={editarNome} maxLength={60} onChange={(ev) => setEditarNome(ev.target.value)}
+                      style={{ display: "block", width: "100%", boxSizing: "border-box", marginTop: 4, padding: 10, borderRadius: 10, border: `1.5px solid ${c.borda}`, background: c.card, color: c.texto, fontFamily: "'Nunito', sans-serif" }} />
+                  </label>
+                  <label style={{ fontSize: "0.78rem", fontWeight: 700, color: c.texto }}>
+                    Série
+                    <select value={editarSerie} onChange={(ev) => setEditarSerie(ev.target.value)}
+                      style={{ display: "block", width: "100%", marginTop: 4, padding: 10, borderRadius: 10, border: `1.5px solid ${c.borda}`, background: c.card, color: c.texto, fontFamily: "'Nunito', sans-serif" }}>
+                      {SERIES.map((serie) => <option key={serie.id} value={serie.id}>{serie.label}</option>)}
+                    </select>
+                  </label>
+                  {erroEditarFilho && <p role="alert" style={{ margin: 0, fontSize: "0.8rem", fontWeight: 700, color: "#DC2626" }}>{erroEditarFilho}</p>}
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                    <button
+                      disabled={salvandoEdicaoFilho || editarNome.trim().length < 2}
+                      onClick={async () => {
+                        setErroEditarFilho(""); setSalvandoEdicaoFilho(true);
+                        try {
+                          const res = await httpsCallable(functions, "editarFilho")({
+                            codigoAcesso: editarFilhoId, nome: editarNome, serie: editarSerie,
+                          });
+                          const dados = { nome: res.data.nome, serie: res.data.serie, serieAno: res.data.serieAno, serieManual: res.data.serie };
+                          setFilhos((prev) => prev.map((f) => (f.id === editarFilhoId ? { ...f, ...dados } : f)));
+                          if (filho?.id === editarFilhoId) {
+                            setFilho((f) => (f ? { ...f, ...dados } : f));
+                            setConfig((prev) => ({ ...prev, serie: res.data.serie, serieManual: res.data.serie }));
+                          }
+                          setEditarFilhoId("");
+                          setMsgEditarFilho("Nome e série salvos.");
+                        } catch (err) {
+                          setErroEditarFilho(String(err?.message || "").includes("SOMENTE_PAGANTE")
+                            ? "Editar nome ou série é para quem tem plano pago ativo."
+                            : "Não consegui salvar agora. Confira o nome e tente de novo.");
+                        } finally { setSalvandoEdicaoFilho(false); }
+                      }}
+                      style={{ padding: "10px 14px", borderRadius: 10, border: "none", background: c.accent, color: "#fff", fontWeight: 800, fontSize: "0.82rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif" }}
+                    >
+                      {salvandoEdicaoFilho ? "Salvando…" : "Salvar nome e série"}
+                    </button>
+                    <button onClick={() => { setEditarFilhoId(""); setErroEditarFilho(""); }}
+                      style={{ padding: "10px 14px", borderRadius: 10, border: `1.5px solid ${c.borda}`, background: "transparent", color: c.texto, fontWeight: 800, fontSize: "0.82rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif" }}>
+                      Voltar, não editar
+                    </button>
+                  </div>
+                </div>
+              )}
+              {msgEditarFilho && <p style={{ margin: "8px 0 0", fontSize: "0.8rem", fontWeight: 700, color: c.accent }}>{msgEditarFilho}</p>}
+            </div>
+          )}
           {qtdFilhosAtivos > 1 && (
             <div style={{ marginTop: 12 }}>
               {!excluirFilhoId ? (
