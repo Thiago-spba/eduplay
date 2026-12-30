@@ -665,6 +665,23 @@ async function consumirRateLimit(nome, chave, limite) {
 }
 const consumirRateLimitCrianca = (nome, codigoAcesso, limite) =>
   consumirRateLimit(nome, 'c' + hashCodigo(codigoAcesso.trim()).slice(0, 24), limite)
+const refRateLimit = (nome, chave) => db.collection('rateLimits').doc(`${nome}_${chave}_${hojeSP()}`)
+const refRateLimitCrianca = (nome, codigoAcesso) =>
+  refRateLimit(nome, 'c' + hashCodigo(codigoAcesso.trim()).slice(0, 24))
+// Devolve contadores quando a geracao nao entregou missao (IA
+// indisponivel/qualidade): tentativa falha nao pode virar "limite de
+// hoje atingido" com vagas livres (caso Riel, 30/12/2026).
+async function devolverContadores(refs) {
+  const lista = (refs || []).filter(Boolean)
+  if (!lista.length) return
+  await db.runTransaction(async (tx) => {
+    const snaps = await Promise.all(lista.map((ref) => tx.get(ref)))
+    const agora = admin.firestore.FieldValue.serverTimestamp()
+    snaps.forEach((snap, i) => {
+      if (snap.exists) tx.set(lista[i], { total: Math.max(0, (Number(snap.data().total) || 0) - 1), atualizadoEm: agora }, { merge: true })
+    })
+  }).catch((err) => console.error('[limite] falha ao devolver contador:', err.message))
+}
 
 // ── Tetos globais diários (auditoria pós-publicação) ──────────────────
 // Contas anônimas descartáveis furam limite por usuário; o teto global
@@ -686,6 +703,7 @@ async function consumirTetoGlobal(nome, limite) {
     throw new HttpsError('resource-exhausted', 'LIMITE_GLOBAL_DIARIO')
   }
 }
+const refTetoGlobal = (nome) => db.collection('limitesGlobais').doc(`${nome}_${hojeSP()}`)
 
 // Orientação: reserva limite do responsável + teto global numa transação
 // só. Se a IA falhar/devolver vazio/cortado, devolve os dois: limite só
@@ -1140,6 +1158,7 @@ exports.gerarMissao = onCall(
     if (temaSanitizado.length < 3) throw new HttpsError('invalid-argument', 'Tema muito curto.')
 
     const uidMissao = request.auth.uid
+    const contadoresMissao = []
     if (isDemo === true) {
       const combinacao = { disciplina, serie, bimestre }
       const ipHash = hashIpDemo(request)
@@ -1241,6 +1260,7 @@ exports.gerarMissao = onCall(
       // configuracao do responsavel permite (7/dia), so pra barrar abuso.
       // Por uid E por criança (hash do código): trocar de login não zera.
       await consumirRateLimit('gerarMissao', uidMissao, 10)
+      contadoresMissao.push(refRateLimit('gerarMissao', uidMissao))
       // Fora da demo gratuita, só gera missão pra quem tem um filho com
       // trial ativo ou assinatura em dia — ver planoValido() acima.
       const criancaMissao = await exigirAcessoValido(uidMissao, codigoAcesso, emailVerificadoDoToken(request))
@@ -1273,9 +1293,11 @@ exports.gerarMissao = onCall(
         }, { merge: true })
       }
       await consumirRateLimitCrianca('gerarMissaoCrianca', codigoAcesso, 10)
+      contadoresMissao.push(refRateLimitCrianca('gerarMissaoCrianca', codigoAcesso))
       await exigirVagaDeMissao(uidMissao, codigoAcesso.trim())
       // Teto global de custo de IA do dia (missões manuais + automáticas).
       await consumirTetoGlobal('iaMissoes', TETO_IA_MISSOES_DIA)
+      contadoresMissao.push(refTetoGlobal('iaMissoes'))
     }
 
 const curriculoEspecifico = CURRICULO[disciplina]?.[serie]?.[bimestre] || ''
@@ -1417,7 +1439,7 @@ REGRAS INVIOLÁVEIS:
         resposta = msg.content[0].text
       } catch (err) {
         console.error(`[gerarMissao] erro Anthropic (tentativa ${tentativa}):`, err.message)
-        if (iaIndisponivel(err)) throw new HttpsError('unavailable', 'IA_INDISPONIVEL')
+        if (iaIndisponivel(err)) { await devolverContadores(contadoresMissao); throw new HttpsError('unavailable', 'IA_INDISPONIVEL') }
         ultimoProblema = 'falha de comunicacao com a IA'
         continue
       }
@@ -1443,6 +1465,7 @@ REGRAS INVIOLÁVEIS:
       missao = candidata
     }
     if (!missao) {
+      await devolverContadores(contadoresMissao)
       throw new HttpsError('internal', `GERACAO_QUALIDADE: ${ultimoProblema || 'sem detalhe'}`)
     }
     if (missao.revisaoPendente && codigoAcesso) {
