@@ -3478,7 +3478,12 @@ export default function PaisPage({ userPai, timer }) {
   // Cancelar/reembolsar só existe para quem tem plano pago ativo ou
   // cartão agendado. Conta pendente e trial sem plano não veem a
   // opção: não há plano para cancelar nem pagamento para devolver.
-  const familiaTemPlanoParaCancelar = filhos.some((f) => {
+  const dentroJanelaGarantia = filhos.some((f) => {
+    const pp = f.primeiroPagamentoEm?.toDate ? f.primeiroPagamentoEm.toDate()
+      : f.primeiroPagamentoEm ? new Date(f.primeiroPagamentoEm) : null;
+    return pp && Date.now() <= pp.getTime() + 37 * 86400000;
+  });
+  const familiaTemPlanoParaCancelar = dentroJanelaGarantia || filhos.some((f) => {
     const p = planoAtivoCliente(f);
     return p.ativo || p.cartaoAgendado;
   });
@@ -3626,7 +3631,7 @@ export default function PaisPage({ userPai, timer }) {
         // ── Reativação automática se conta estava inativa ──
         if (resp.status === "inativo") {
           const todas = await getCriancasPorPai(userPai.uid);
-          await reativarConta(userPai.uid, todas.map((f) => f.id));
+          await reativarConta(userPai.uid, []);
           resp = await getResponsavel(userPai.uid);
         }
 
@@ -4901,7 +4906,14 @@ export default function PaisPage({ userPai, timer }) {
     nome: filho?.nome,
     familiaTemCartao,
   });
-  const avisoCarencia = avisoCarenciaCartao({ filhos });
+  const sessoesValidasCarencia = (sessoesQuiz || []).filter((x) => Number.isFinite(Number(x.percentual)));
+  const avisoCarencia = avisoCarenciaCartao({ filhos, aprendizagem: {
+    missoesConcluidas: totalConcluidas,
+    diasEstudo: totalDiasAtivosProgresso(progresso, { missoes: missoesTodas, sessoes: sessoesQuiz }),
+    media: sessoesValidasCarencia.length
+      ? sessoesValidasCarencia.reduce((a, x) => a + Number(x.percentual), 0) / sessoesValidasCarencia.length : null,
+    sessoes: sessoesValidasCarencia.length,
+  } });
 
   return (
     <div
@@ -5114,7 +5126,7 @@ export default function PaisPage({ userPai, timer }) {
                     </p>
                     <p style={{ margin: 0, fontSize: "0.78rem", color: c.textoSub, lineHeight: 1.55 }}>
                       Isso apaga o acesso, as missões e todo o progresso da criança excluída, sem volta.
-                      O teste grátis é do responsável: excluir e criar outro filho não devolve os 5 dias grátis.
+                      O teste grátis é do responsável: excluir e criar outro filho não devolve os 5 dias grátis. Excluir só é possível depois de 1 mês pagante.
                       O preço passa a ser de {rotuloFilhos(qtdFilhosAtivos - 1)} (R$ {precoFamilia(qtdFilhosAtivos - 1)}/mês),
                       ajustado na próxima cobrança do cartão ou na renovação do Pix.
                     </p>
@@ -5175,7 +5187,12 @@ export default function PaisPage({ userPai, timer }) {
                             if (restante) localStorage.setItem("eduplay_filho_selecionado", restante.id);
                             window.location.reload();
                           } catch (err) {
-                            setErroExcluirFilho("Não consegui excluir agora. Confira as respostas e tente de novo.");
+                            const msgExcl = String(err?.message || "");
+                            setErroExcluirFilho(msgExcl.includes("PRAZO_1_MES:")
+                              ? `Excluir um filho só é possível depois de 1 mês pagante. Libera em ${new Date(msgExcl.split("PRAZO_1_MES:")[1]).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}.`
+                              : msgExcl.includes("SEM_PAGAMENTO_1_MES")
+                                ? "Excluir um filho só é possível depois de 1 mês pagante."
+                                : "Não consegui excluir agora. Confira as respostas e tente de novo.");
                             setExcluindoFilho(false);
                           }
                         }}
@@ -8223,7 +8240,7 @@ export default function PaisPage({ userPai, timer }) {
         {/* Já assinante: mostra o status em vez da oferta (evita assinar duas vezes).
             Pix na última semana, sem cartão ativo/agendado, volta a
             mostrar a oferta para renovar sem interrupção. */}
-        {secao === "assinar" && ((planoFilhoAtual.ativo &&
+        {secao === "assinar" && ((planoFilhoAtual.ativo && !avisoCarencia &&
         !planoFilhoAtual.cancelada && !avisoRenovacao &&
         !(planoFilhoAtual.tipo === "pix" && !planoFilhoAtual.cartaoAgendado)) ||
         (!planoFilhoAtual.ativo && planoFilhoAtual.cartaoAgendado)) ? (
@@ -9576,9 +9593,8 @@ export default function PaisPage({ userPai, timer }) {
                       const { doc, setDoc } = await import("firebase/firestore");
                       if (!userPai?.uid) throw new Error("sem sessao");
                       await setDoc(doc(db, "responsaveis", userPai.uid), { premio: "" }, { merge: true });
-                      if (filho?.id) {
-                        await setDoc(doc(db, "criancas", filho.id), { premio: "" }, { merge: true });
-                      }
+                      await Promise.all(filhos.map((f) =>
+                        setDoc(doc(db, "criancas", f.id), { premio: "" }, { merge: true })));
                       setPremioEditando(false);
                       setMsgPremio("Premiação desligada e salva. A foto guardada continua aqui se você religar.");
                     } catch (_) {
@@ -9722,16 +9738,11 @@ export default function PaisPage({ userPai, timer }) {
                       );
                       // O espelho na criança é o que ela vê: se falhar,
                       // nada de dizer que salvou.
-                      if (filho?.id) {
-                        await setDoc(
-                          doc(db, "criancas", filho.id),
-                          {
-                            premio: premio,
-                            premioImagemUrl: premioImagemUrl || null,
-                          },
-                          { merge: true },
-                        );
-                      }
+                      await Promise.all(filhos.map((f) => setDoc(
+                        doc(db, "criancas", f.id),
+                        { premio: premio, premioImagemUrl: premioImagemUrl || null },
+                        { merge: true },
+                      )));
                       setPremioEditando(false);
                       setMsgPremio("Prêmio e regras salvos! " + (filho?.nome?.split(" ")[0] || "Seu filho") + " já vê o prêmio e o progresso na tela dele.");
                     } catch (err) {

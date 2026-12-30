@@ -318,11 +318,9 @@ export default function TermosPage() {
             os dias &#250;teis desse per&#237;odo e o respons&#225;vel n&#227;o
             notar evolu&#231;&#227;o, ele pode pedir o reembolso integral do
             valor pago nesse per&#237;odo. O pedido deve ser feito em
-            at&#233; 7 dias corridos ap&#243;s o fim dos 30 dias, pelo e-mail{" "}
-            <a href="mailto:contato@olloapp.com.br" style={{ color: cor.link }}>
-              contato@olloapp.com.br
-            </a>
-            , informando o e-mail da conta. A conclus&#227;o das miss&#245;es
+            at&#233; 7 dias corridos ap&#243;s o fim dos 30 dias, no painel
+            do respons&#225;vel, em Assinar (cancelar plano ou pedir
+            reembolso), marcando a garantia de 30 dias. A conclus&#227;o das miss&#245;es
             &#233; conferida nos registros da plataforma. Confirmadas as
             condi&#231;&#245;es, o reembolso &#233; feito pelo mesmo meio de
             pagamento, em at&#233; 10 dias &#250;teis, e a assinatura &#233;
@@ -477,7 +475,7 @@ export default function TermosPage() {
         <Section titulo="10. Altera&#231;&#245;es nos termos">
           <P>
             Estes termos podem ser atualizados. O respons&#225;vel ser&#225;
-            notificado por e-mail em caso de altera&#231;&#245;es relevantes. A
+            notificado no painel do responsável, em Assinar em caso de altera&#231;&#245;es relevantes. A
             data ser&#225; sempre indicada no topo desta p&#225;gina.
           </P>
         </Section>

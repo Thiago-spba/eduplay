@@ -34,4 +34,14 @@ function validarExclusaoFilho(dados, nomeCrianca) {
   return { ok: true }
 }
 
-module.exports = { MOTIVOS_EXCLUSAO, validarExclusaoFilho, normalizarNome }
+// Trava Thiago 30/12: 2º/3º filho só exclui depois de 1 mês
+// pagante (mês calendário do 1º pagamento da família).
+const { somarMesesClamp, paraData } = require('./garantia')
+function validarPrazoExclusao({ primeiroPagamentoEm, agora = new Date() } = {}) {
+  const primeiro = paraData(primeiroPagamentoEm)
+  if (!primeiro) return { ok: false, codigo: 'SEM_PAGAMENTO_1_MES', liberaEm: null }
+  const liberaEm = somarMesesClamp(primeiro, 1)
+  if (agora < liberaEm) return { ok: false, codigo: 'PRAZO_1_MES', liberaEm }
+  return { ok: true, liberaEm }
+}
+module.exports = { MOTIVOS_EXCLUSAO, validarExclusaoFilho, normalizarNome, validarPrazoExclusao }
