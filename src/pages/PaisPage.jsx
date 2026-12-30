@@ -4078,7 +4078,7 @@ export default function PaisPage({ userPai, timer }) {
         topicos,
       });
     } catch (err) {
-      if (err?.message === "IA_INDISPONIVEL") setPopupPausa(true);
+      if (err?.message === "IA_INDISPONIVEL") { setPopupPausa(true); return; }
       setMensagem({
         tipo: "erro",
         titulo:
@@ -5716,6 +5716,7 @@ export default function PaisPage({ userPai, timer }) {
           ))}
         </div>
 
+        <PopupMissoesPausa aberto={popupPausa} fechar={() => setPopupPausa(false)} />
         {secao === "visao" && !contaPendente && (
           <div
             style={{
@@ -10229,7 +10230,6 @@ export default function PaisPage({ userPai, timer }) {
               </div>
             )}
 
-            <PopupMissoesPausa aberto={popupPausa} fechar={() => setPopupPausa(false)} />
             <ModalPremiacao
               isOpen={mostrarPreviewPremio}
               fechar={() => setMostrarPreviewPremio(false)}
