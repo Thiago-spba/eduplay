@@ -7549,7 +7549,7 @@ export default function PaisPage({ userPai, timer }) {
           </div>
         )}
 
-        {secao === "visao" && !contaPendente && <CaixaResumos c={c} uid={userPai?.uid} continuarNasFerias={feriasContinuar} />}
+        {secao === "visao" && !contaPendente && <CaixaResumos c={c} uid={userPai?.uid} filhoId={filho?.id} filhoNome={filho?.nome} totalFilhos={filhosAtivos.length} continuarNasFerias={feriasContinuar} />}
         {secao === "visao" && contaPendente && <CaixaMensagens c={c} uid={userPai?.uid} />}
         {secao === "visao" && contaPendente && <CardFlutuanteNotificacoes c={c} uid={userPai?.uid} />}
         {secao === "visao" && !contaPendente && <NovidadesPainel c={c} />}

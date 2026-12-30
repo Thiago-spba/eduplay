@@ -1875,9 +1875,9 @@ async function processarResumos(agora = new Date()) {
       // Períodos devidos com reposição, de cada frequência ligada: se uma
       // sexta 20h falhou, a semana entra na execução seguinte em vez de se
       // perder para sempre. Ligar uma frequência repõe os recentes dela.
-      const criancaSnap = await db.collection('criancas').where('parentId', '==', respDoc.id).limit(1).get()
+      const criancaSnap = await db.collection('criancas').where('parentId', '==', respDoc.id).get()
       if (criancaSnap.empty) continue
-      const crianca = criancaSnap.docs[0]
+      for (const crianca of criancaSnap.docs.filter(d=>d.data().status!=='inativo')) {
       // Sem plano válido (trial vencido e sem assinatura) não gera resumo:
       // antes gerava toda semana para sempre, mesmo sem nenhum estudo, e o
       // painel acumulava resumos vazios de conta pendente.
@@ -1909,10 +1909,9 @@ async function processarResumos(agora = new Date()) {
       const progSnap = await db.collection('progresso').doc(crianca.id).get()
 
       for (const periodo of periodos) {
-        if (resp.ultimoResumoChave === periodo.chave) continue
         // Já existe (execução anterior gravou e falhou depois): não duplica.
         const jaTem = await db.collection('resumos').doc(respDoc.id).collection('itens')
-          .where('chave', '==', periodo.chave).limit(1).get()
+          .where('chave', '==', `${periodo.chave}:${crianca.id}`).limit(1).get()
         if (!jaTem.empty) continue
         const missoes = todasMissoes.filter(m => m.dia && m.dia >= periodo.inicio && m.dia <= periodo.fim)
         const sessoes = todasSessoes.filter(x => x.dia >= periodo.inicio && x.dia <= periodo.fim)
@@ -1931,7 +1930,7 @@ async function processarResumos(agora = new Date()) {
         }
         const linhas = montarResumo({ nome, periodo, missoes, sessoes, progresso: progSnap.data(), nomesDisciplina: NOMES.disciplina, anterior })
         await db.collection('resumos').doc(respDoc.id).collection('itens').add({
-          tipo: periodo.tipo, chave: periodo.chave, titulo: `${periodo.titulo} — ${nome}`, linhas,
+          tipo: periodo.tipo, chave: `${periodo.chave}:${crianca.id}`, criancaId: crianca.id, nomeCrianca: nome, titulo: `${periodo.titulo} — ${nome}`, linhas,
           criadoEm: admin.firestore.FieldValue.serverTimestamp(),
         })
         gerados++
@@ -1952,8 +1951,8 @@ async function processarResumos(agora = new Date()) {
           }
         }
       }
-      const ultimo = periodos[periodos.length - 1]
-      await respDoc.ref.set({ ultimoResumoChave: ultimo.chave, ultimoResumoEm: admin.firestore.FieldValue.serverTimestamp() }, { merge: true })
+      }
+      await respDoc.ref.set({ ultimoResumoEm: admin.firestore.FieldValue.serverTimestamp() }, { merge: true })
     } catch (err) {
       console.error('[resumos] erro', refMascarada(respDoc.id), err.message)
     }
