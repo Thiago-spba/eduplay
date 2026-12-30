@@ -36,7 +36,7 @@ export function ConfigResumo({ c, uid }) {
       // família: tocar num interruptor gravaria por cima com base errada.
       .catch(() => { if (vivo) { setFreqs(null); setErroCarga(true); } });
     return () => { vivo = false; };
-  }, [uid, filhoId, recarregar]);
+  }, [uid, recarregar]);
 
   const alternar = async (id) => {
     if (!freqs) return;
