@@ -52,5 +52,5 @@ test("caixa de resumos explica frequência, desligado e quando chega", () => {
 
 test("servidor repõe períodos perdidos sem duplicar", () => {
   assert.ok(functions.includes("periodosDosResumos(frequencias, agora"));
-  assert.ok(functions.includes("where('chave', '==', periodo.chave)"));
+  assert.ok(functions.includes("where('chave', '==', `${periodo.chave}:${crianca.id}`)"));
 });
