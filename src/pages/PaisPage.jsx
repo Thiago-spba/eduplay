@@ -4085,6 +4085,10 @@ export default function PaisPage({ userPai, timer }) {
               ? "Fim de semana e feriado são de descanso: as missões voltam no próximo dia de aula, às 6h."
               : err?.message === "LIMITE_PENDENTES"
               ? "Seu filho ainda tem missões pendentes. Novas missões são liberadas quando ele concluir as atuais com pelo menos 60% de acertos."
+              : String(err?.message || "").includes("GERACAO_QUALIDADE")
+              ? `Não consegui gerar a missão agora. Motivo: ${String(err.message).split("GERACAO_QUALIDADE:")[1]?.trim() || "controle de qualidade"}. Toque para tentar de novo.`
+              : String(err?.message || "").includes("LIMITE")
+              ? "Limite de geração de missões de hoje atingido. Tente amanhã."
               : "Não consegui gerar a missão agora. Confira a conexão e tente de novo.",
         topicos: [],
       });

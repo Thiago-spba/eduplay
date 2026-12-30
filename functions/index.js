@@ -1393,21 +1393,28 @@ REGRAS INVIOLÁVEIS:
     const client = new Anthropic({ apiKey: ANTHROPIC_KEY.value() })
     // Atividade variada desta missão (pares, fake news, ordem ou ache o erro)
     const tipoExtra = escolherTipoExtra(disciplina)
-    // Ate 2 tentativas: se a IA devolver algo que nao passa no controle de
-    // qualidade (quiz, forca, textos), tenta de novo antes de incomodar o responsavel
+    // Ate 3 tentativas (caso Riel, Historia 9o, 30/12/2026: 2 chamadas
+    // seguidas falharam). Repetir o MESMO prompt tende a repetir o mesmo
+    // defeito: da 2a tentativa em diante a IA recebe o motivo exato da
+    // recusa para corrigir. Erro de comunicacao tambem tenta de novo em
+    // vez de abortar na primeira falha.
     let missao = null
-    for (let tentativa = 1; tentativa <= 2 && !missao; tentativa++) {
+    let ultimoProblema = ''
+    for (let tentativa = 1; tentativa <= 3 && !missao; tentativa++) {
       let resposta
       try {
-        // 🛠️ CORREÇÃO DA REGRA INVIOLÁVEL: Modelo atualizado para a infraestrutura estável de 2026
+        const correcao = ultimoProblema
+          ? `\n\nATENCAO: a tentativa anterior foi recusada pelo controle de qualidade por: ${ultimoProblema}. Corrija exatamente isso e confira titulo, quiz (3 perguntas, opcao 0 correta, explicacoes completas, opcoes de tamanho parecido), forca (palavra unica curta com 3 dicas), resumo (90 a 130 palavras) e roteiroPodcast (150 a 200 palavras) antes de responder.`
+          : ''
         const msg = await client.messages.create({
           model: 'claude-haiku-4-5-20251001', max_tokens: 12000, temperature: 0.5,
-          messages: [{ role: 'user', content: prompt + blocoExtras(tipoExtra) }],
+          messages: [{ role: 'user', content: prompt + blocoExtras(tipoExtra) + correcao }],
         })
         resposta = msg.content[0].text
       } catch (err) {
-        console.error('[gerarMissao] erro Anthropic:', err.message)
-        throw new HttpsError('internal', `Falha de comunicação com a IA: ${err.message}`)
+        console.error(`[gerarMissao] erro Anthropic (tentativa ${tentativa}):`, err.message)
+        ultimoProblema = `falha de comunicacao com a IA: ${err.message}`
+        continue
       }
       let candidata
       try {
@@ -1415,13 +1422,13 @@ REGRAS INVIOLÁVEIS:
         candidata = JSON.parse(jsonStr)
       } catch (err) {
         console.error(`[gerarMissao] parse JSON falhou (tentativa ${tentativa}), ${resposta?.length || 0} chars`)
+        ultimoProblema = 'resposta da IA nao veio em JSON valido'
         continue
       }
-      // Validacao de conteudo — garante que quiz, forca e textos fazem sentido
-      // antes de mostrar pra crianca (a IA pode "alucinar" gabarito, palavra longa etc.)
       const problema = problemaDaMissao(candidata, serie)
       if (problema) {
         console.warn(`[gerarMissao] missao descartada (tentativa ${tentativa}): ${problema}`)
+        ultimoProblema = problema
         continue
       }
       limparExtras(candidata, 'gerarMissao')
@@ -1431,7 +1438,7 @@ REGRAS INVIOLÁVEIS:
       missao = candidata
     }
     if (!missao) {
-      throw new HttpsError('internal', 'A missão gerada não passou no controle de qualidade. Tente novamente.')
+      throw new HttpsError('internal', `GERACAO_QUALIDADE: ${ultimoProblema || 'sem detalhe'}`)
     }
     if (missao.revisaoPendente && codigoAcesso) {
       const criancaSnap = await db.collection('criancas').doc(codigoAcesso.trim()).get().catch(() => null)
