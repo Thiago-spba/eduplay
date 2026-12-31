@@ -5207,7 +5207,7 @@ export default function PaisPage({ userPai, timer }) {
                   onClick={() => setExcluirFilhoId(filhosAtivos[filhosAtivos.length - 1]?.id || "")}
                   style={{ background: "none", border: "none", padding: 0, color: c.textoSub, fontWeight: 700, fontSize: "0.75rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", textDecoration: "underline" }}
                 >
-                  Excluir um filho
+                  Remover o perfil de um filho
                 </button>
               ) : (() => {
                 const alvo = filhos.find((f) => f.id === excluirFilhoId);
@@ -5218,16 +5218,16 @@ export default function PaisPage({ userPai, timer }) {
                 return (
                   <div style={{ border: `1.5px solid ${c.borda}`, borderRadius: 12, padding: 12, display: "flex", flexDirection: "column", gap: 10 }}>
                     <p style={{ margin: 0, fontSize: "0.85rem", fontWeight: 800, color: c.texto }}>
-                      Excluir um filho — leia antes
+                      Remover o perfil de um filho — leia antes
                     </p>
                     <p style={{ margin: 0, fontSize: "0.78rem", color: c.textoSub, lineHeight: 1.55 }}>
-                      Isso apaga o acesso, as missões e todo o progresso da criança excluída, sem volta.
-                      O teste grátis é do responsável: excluir e criar outro filho não devolve os 5 dias grátis. Excluir só é possível depois de 1 mês pagante.
+                      Isso apaga o acesso, as missões e todo o progresso do perfil removido, sem volta.
+                      O teste grátis é do responsável: remover um perfil e criar outro não devolve os 5 dias grátis. Remover só é possível depois de 1 mês pagante.
                       O preço passa a ser de {rotuloFilhos(qtdFilhosAtivos - 1)} (R$ {precoFamilia(qtdFilhosAtivos - 1)}/mês),
                       ajustado na próxima cobrança do cartão ou na renovação do Pix.
                     </p>
                     <label style={{ fontSize: "0.78rem", fontWeight: 700, color: c.texto }}>
-                      Qual filho?
+                      Qual perfil será removido?
                       <select value={excluirFilhoId} onChange={(ev) => setExcluirFilhoId(ev.target.value)}
                         style={{ display: "block", width: "100%", marginTop: 4, padding: 10, borderRadius: 10, border: `1.5px solid ${c.borda}`, background: c.card, color: c.texto, fontFamily: "'Nunito', sans-serif" }}>
                         {filhosAtivos.map((f) => (
@@ -5236,7 +5236,7 @@ export default function PaisPage({ userPai, timer }) {
                       </select>
                     </label>
                     <label style={{ fontSize: "0.78rem", fontWeight: 700, color: c.texto }}>
-                      Por que excluir?
+                      Por que remover este perfil?
                       <select value={excluirMotivo} onChange={(ev) => setExcluirMotivo(ev.target.value)}
                         style={{ display: "block", width: "100%", marginTop: 4, padding: 10, borderRadius: 10, border: `1.5px solid ${c.borda}`, background: c.card, color: c.texto, fontFamily: "'Nunito', sans-serif" }}>
                         <option value="">Escolha um motivo</option>
@@ -5285,22 +5285,22 @@ export default function PaisPage({ userPai, timer }) {
                           } catch (err) {
                             const msgExcl = String(err?.message || "");
                             setErroExcluirFilho(msgExcl.includes("PRAZO_1_MES:")
-                              ? `Excluir um filho só é possível depois de 1 mês pagante. Libera em ${new Date(msgExcl.split("PRAZO_1_MES:")[1]).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}.`
+                              ? `Remover o perfil de um filho só é possível depois de 1 mês pagante. Libera em ${new Date(msgExcl.split("PRAZO_1_MES:")[1]).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}.`
                               : msgExcl.includes("SEM_PAGAMENTO_1_MES")
-                                ? "Excluir um filho só é possível depois de 1 mês pagante."
-                                : "Não consegui excluir agora. Confira as respostas e tente de novo.");
+                                ? "Remover o perfil de um filho só é possível depois de 1 mês pagante."
+                                : "Não consegui remover o perfil agora. Confira as respostas e tente de novo.");
                             setExcluindoFilho(false);
                           }
                         }}
                         style={{ padding: "10px 14px", borderRadius: 10, border: "none", background: podeExcluir ? "#DC2626" : c.borda, color: "#fff", fontWeight: 800, fontSize: "0.82rem", cursor: podeExcluir ? "pointer" : "not-allowed", fontFamily: "'Nunito', sans-serif" }}
                       >
-                        {excluindoFilho ? "Excluindo…" : `Excluir ${nomeAlvo} definitivamente`}
+                        {excluindoFilho ? "Removendo perfil…" : `Remover o perfil de ${nomeAlvo} definitivamente`}
                       </button>
                       <button
                         onClick={() => { setExcluirFilhoId(""); setErroExcluirFilho(""); }}
                         style={{ padding: "10px 14px", borderRadius: 10, border: `1.5px solid ${c.borda}`, background: "transparent", color: c.texto, fontWeight: 800, fontSize: "0.82rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif" }}
                       >
-                        Voltar, não excluir
+                        Voltar, não remover
                       </button>
                     </div>
                   </div>

@@ -11,8 +11,11 @@ test("gerar missão: erro mostra a causa, vagas não fingem missão pronta", () 
   assert.doesNotMatch(pais, /missões disponíveis.*hoje/);
 });
 
-test("excluir filho: obstáculos na tela e no servidor, trial não apaga", () => {
-  assert.match(pais, /Excluir um filho — leia antes/);
+test("remover perfil de filho: obstáculos na tela e no servidor, trial não apaga", () => {
+  assert.match(pais, /Remover o perfil de um filho/);
+  assert.match(pais, /Remover o perfil de um filho — leia antes/);
+  assert.match(pais, /Remover o perfil de \$\{nomeAlvo\} definitivamente/);
+  assert.doesNotMatch(pais, /Excluir um filho|Por que excluir\?|Voltar, não excluir/);
   assert.match(pais, /teste grátis não volta/);
   assert.match(pais, /httpsCallable\(functions, "excluirFilho"\)/);
   const trecho = index.slice(index.indexOf("exports.excluirFilho"), index.indexOf("exports.definirPinParental"));
