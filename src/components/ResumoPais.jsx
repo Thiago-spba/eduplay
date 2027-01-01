@@ -4,6 +4,11 @@ import { db } from "../services/firebaseDb";
 import { proximosResumos } from "../utils/datas";
 import { normalizarFrequencias, algumaFrequenciaLigada } from "../utils/resumoFrequencias";
 import { mensagemErroPush, chaveMensagensLigada } from "../utils/pushAtivacao";
+import {
+  marcarMensagemLidaLocal, desfazerLeituraLocal,
+  removerMensagemLocal, restaurarMensagemLocal,
+} from "../utils/mensagensCaixa";
+import { selecionarResumosDoFilho } from "../utils/resumosFilho";
 
 // ─────────────────────────────────────────────────────────────
 // Resumo para os pais: escolha da frequência (Config) e caixa de resumos (Visão).
@@ -182,9 +187,27 @@ export function CaixaMensagens({ c, uid }) {
   const [aberta, setAberta] = useState("");
   const [confirmarExcluirId, setConfirmarExcluirId] = useState("");
   const [erroExcluir, setErroExcluir] = useState("");
+  const [erro, setErro] = useState("");
+  const [recarregar, setRecarregar] = useState(0);
+
+  // Marca como lida na tela e no servidor. Se o servidor recusar,
+  // desfaz na tela e avisa: nada de fingir que leu.
+  const marcarLida = async (m) => {
+    if (m.lidaEm) return;
+    setItens((lista) => marcarMensagemLidaLocal(lista, m.id));
+    try {
+      await updateDoc(doc(db, "responsaveis", uid, "mensagens", m.id), { lidaEm: serverTimestamp() });
+    } catch (_) {
+      setItens((lista) => desfazerLeituraLocal(lista, m.id));
+      setErro("Não consegui marcar a mensagem como lida agora. Ela continua como nova; confira a conexão e toque nela de novo.");
+    }
+    window.dispatchEvent(new Event("eduplay-mensagens-mudaram"));
+  };
+
   useEffect(() => {
     if (!uid) return;
     let vivo = true;
+    setErro("");
     getDocs(query(collection(db, "responsaveis", uid, "mensagens"), orderBy("criadoEm", "desc"), limit(50)))
       .then((snap) => {
         if (!vivo) return;
@@ -197,60 +220,49 @@ export function CaixaMensagens({ c, uid }) {
         if (pedida && lista.length) {
           const alvo = pedida === "ultima" ? lista[0] : lista.find((m) => m.id === pedida) || lista[0];
           setAberta(alvo.id);
-          if (!alvo.lidaEm) {
-            setItens((l) => l.map((x) => x.id === alvo.id ? { ...x, lidaEm: new Date() } : x));
-            updateDoc(doc(db, "responsaveis", uid, "mensagens", alvo.id), { lidaEm: serverTimestamp() }).catch(() => {});
-            window.dispatchEvent(new Event("eduplay-mensagens-mudaram"));
-          }
+          marcarLida(alvo);
           setTimeout(() => document.getElementById("caixa-mensagens-eduplay")?.scrollIntoView({ behavior: "smooth", block: "start" }), 350);
         }
       })
-      .catch(() => { if (vivo) setItens([]); });
+      // Erro de carga não é "sem mensagens": mostra o erro com retry,
+      // senão a família acha que a caixa esvaziou.
+      .catch(() => {
+        if (vivo) setErro("Não consegui carregar suas mensagens agora. Elas continuam guardadas; confira a conexão e tente de novo.");
+      });
     return () => { vivo = false; };
-  }, [uid]);
+    // marcarLida usa uid/itens atuais; recarregar força nova leitura.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [uid, recarregar]);
   useEffect(() => {
     const abrir = () => {
       const alvo = itens.find((m) => !m.lidaEm); if (!alvo) return;
-      if (alvo) {
-        setAberta(alvo.id);
-        if (!alvo.lidaEm) {
-          setItens((l) => l.map((x) => x.id === alvo.id ? { ...x, lidaEm: new Date() } : x));
-          updateDoc(doc(db, "responsaveis", uid, "mensagens", alvo.id), { lidaEm: serverTimestamp() }).catch(() => {});
-          window.dispatchEvent(new Event("eduplay-mensagens-mudaram"));
-        }
-      }
+      setAberta(alvo.id);
+      marcarLida(alvo);
       setTimeout(() => document.getElementById("caixa-mensagens-eduplay")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
     };
     window.addEventListener("eduplay-abrir-mensagens", abrir);
     return () => window.removeEventListener("eduplay-abrir-mensagens", abrir);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [itens, uid]);
-  if (!itens.length) return null;
+  if (!itens.length && !erro) return null;
   const novas = itens.filter((m) => !m.lidaEm).length;
-  const alternar = async (m) => {
+  const alternar = (m) => {
     const vaiAbrir = aberta !== m.id;
     setAberta(vaiAbrir ? m.id : "");
-    if (vaiAbrir && !m.lidaEm) {
-      setItens((lista) => lista.map((x) => x.id === m.id ? { ...x, lidaEm: new Date() } : x));
-      await updateDoc(doc(db, "responsaveis", uid, "mensagens", m.id), { lidaEm: serverTimestamp() })
-        .catch(() => {});
-      window.dispatchEvent(new Event("eduplay-mensagens-mudaram"));
-    }
+    if (vaiAbrir) marcarLida(m);
   };
   const excluir = async (m) => {
-    // Confirmação na própria tela: confirm() nativo pode não aparecer
-    // no navegador do aparelho. Falha ao excluir volta a mensagem e
-    // mostra o erro — nunca some em silêncio.
     if (confirmarExcluirId !== m.id) { setConfirmarExcluirId(m.id); setErroExcluir(""); return; }
     setConfirmarExcluirId("");
-    const anteriores = itens;
-    setItens((lista) => lista.filter((x) => x.id !== m.id));
+    const { itens: semEla, removida, indice } = removerMensagemLocal(itens, m.id);
+    setItens(semEla);
     try {
       await deleteDoc(doc(db, "responsaveis", uid, "mensagens", m.id));
-      window.dispatchEvent(new Event("eduplay-mensagens-mudaram"));
-    } catch {
-      setItens(anteriores);
-      setErroExcluir("Não foi possível excluir esta mensagem agora. Confira a conexão e tente de novo.");
+    } catch (_) {
+      setItens((lista) => restaurarMensagemLocal(lista, removida, indice));
+      setErroExcluir("Não consegui excluir a mensagem agora. Não foi possível excluir esta mensagem agora; ela continua no seu histórico; confira a conexão e tente de novo.");
     }
+    window.dispatchEvent(new Event("eduplay-mensagens-mudaram"));
   };
   return (
     <div id="caixa-mensagens-eduplay" style={{ background: c.card, border: `1.5px solid ${c.borda}`, borderRadius: 16, padding: "14px 16px", boxSizing: "border-box", marginBottom: 16, scrollMarginTop: 80 }}>
@@ -261,6 +273,15 @@ export function CaixaMensagens({ c, uid }) {
         <p role="alert" style={{ margin: "0 0 10px", color: "var(--danger-text)", fontWeight: 800, fontSize: "0.86rem", lineHeight: 1.5 }}>
           ⚠️ {erroExcluir}
         </p>
+      )}
+      {erro && (
+        <div style={{ marginBottom: itens.length ? 10 : 0 }}>
+          <p role="alert" style={{ margin: "0 0 10px", fontSize: "0.82rem", color: "#EF4444", fontWeight: 700, lineHeight: 1.5 }}>{erro}</p>
+          <button onClick={() => setRecarregar((v) => v + 1)}
+            style={{ width: "100%", padding: "11px", borderRadius: 12, border: `2px solid ${c.borda}`, background: "transparent", color: c.texto, fontWeight: 800, fontSize: "0.85rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", boxSizing: "border-box" }}>
+            Tentar de novo
+          </button>
+        </div>
       )}
       {itens.map((m, i) => (
         <div key={m.id} style={{ borderTop: i ? `1px solid ${c.borda}` : "none" }}>
@@ -379,28 +400,21 @@ export function CaixaResumos({ c, uid, filhoId = null, filhoNome = '', totalFilh
     let vivo = true;
     setErro("");
     Promise.all([
-      getDocs(query(collection(db, "resumos", uid, "itens"), orderBy("criadoEm", "desc"), limit(8))),
+      // Janela maior da família: o corte por filho acontece depois
+      // do filtro (selecionarResumosDoFilho), para o irmão não
+      // ocupar a janela e esconder os resumos deste filho.
+      getDocs(query(collection(db, "resumos", uid, "itens"), orderBy("criadoEm", "desc"), limit(90))),
       getDoc(doc(db, "responsaveis", uid)).catch(() => null),
     ])
       .then(([s, resp]) => {
         if (!vivo) return;
-        // Não apaga nada do banco: só não lista uma pilha de resumos
-        // vazios seguidos (conta sem estudo). Fica o vazio mais recente;
-        // resumos com estudo aparecem todos.
-        const todos = s.docs.map((d) => ({ id: d.id, ...d.data() })).filter((r) => !filhoId || r.criancaId === filhoId || (!r.criancaId && totalFilhos <= 1));
-        let jaMostrouVazio = false;
-        setItens(todos.filter((r) => {
-          const vazio = Array.isArray(r.linhas) && r.linhas.some((l) => typeof l === "string" && l.includes("não concluiu missões"));
-          if (!vazio) return true;
-          if (jaMostrouVazio) return false;
-          jaMostrouVazio = true;
-          return true;
-        }));
+        const todos = s.docs.map((d) => ({ id: d.id, ...d.data() }));
+        setItens(selecionarResumosDoFilho(todos, { filhoId, totalFilhos, limite: 8 }));
         setFreqs(normalizarFrequencias(resp?.data() || {}));
       })
       .catch(() => { if (vivo) { setItens([]); setErro("Não consegui carregar seus resumos agora."); } });
     return () => { vivo = false; };
-  }, [uid, recarregar]);
+  }, [uid, recarregar, filhoId, totalFilhos]);
 
   // Datas concretas dos próximos de cada frequência ligada (diário,
   // semanal e mensal podem estar juntos). Mesma regra do servidor.

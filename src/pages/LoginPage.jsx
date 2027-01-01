@@ -2,6 +2,9 @@ import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTema } from "../context/ThemeContext";
 import { loginComGoogle } from "../services/auth";
+import { obterMarcaAparelho } from "../utils/marcaAparelho";
+import { podeTerSessaoResponsavel } from "../utils/sessaoResponsavel";
+import { deveOferecerTrialNoLogin } from "../utils/avisoTrialCadastro";
 
 function PlantaLogin() {
   const rastro = Array.from({ length: 8 });
@@ -180,6 +183,23 @@ export default function LoginPage() {
   const e = tema === "escuro";
   const [erro, setErro] = useState("");
   const [carregando, setCarregando] = useState(false);
+  // Retorno neste aparelho (teste já usado aqui ou sessão salva):
+  // não reoferece os 5 dias grátis como se fosse conta nova.
+  const [oferecerTrial, setOferecerTrial] = useState(true);
+  useEffect(() => {
+    let vivo = true;
+    Promise.all([
+      obterMarcaAparelho().catch(() => null),
+      podeTerSessaoResponsavel().catch(() => null),
+    ]).then(([marca, sessao]) => {
+      if (!vivo) return;
+      setOferecerTrial(deveOferecerTrialNoLogin({
+        testeUsadoNesteAparelho: !!marca?.testeUsadoEm,
+        sessaoResponsavelSalva: sessao === true,
+      }));
+    });
+    return () => { vivo = false; };
+  }, []);
 
   const c = {
     bg: e
@@ -301,7 +321,7 @@ export default function LoginPage() {
               fontWeight: 600,
             }}
           >
-            Área do responsável · 5 dias úteis grátis, sem cartão para testar
+            {oferecerTrial ? "Área do responsável · 5 dias úteis grátis, sem cartão para testar" : "Área do responsável"}
           </p>
         </div>
 

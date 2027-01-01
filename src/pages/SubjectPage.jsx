@@ -27,6 +27,7 @@ import { buscaVideos, linkBuscaVideos } from "../utils/videos";
 import { gerarMissaoIA } from "../services/ia";
 import { garantirSessaoCrianca } from "../services/auth";
 import { serieEfetiva } from "../utils/datas";
+import { selecionarMissaoAberta } from "../utils/missaoAberta";
 
 function useCores(tema) {
   const e = tema === "escuro";
@@ -927,7 +928,9 @@ export default function SubjectPage() {
   const dadosConclusaoRef = useRef(null);
   const [gerandoAuto, setGerandoAuto] = useState(false);
   const [erroAutoGerar, setErroAutoGerar] = useState(false);
-  const [moduloAtivo, setModuloAtivo] = useState(null);
+  // Missão aberta pelo ID (não pelo índice): a lista muda em tempo
+  // real e o índice passaria a apontar para outra missão.
+  const [moduloAtivoId, setModuloAtivoId] = useState(null);
   const [atividade, setAtividade] = useState(null);
   const [resultado, setResultado] = useState(null);
   const [missaoConcluida, setMissaoConcluida] = useState(null);
@@ -1052,10 +1055,10 @@ export default function SubjectPage() {
 
   const cor = disciplinaBase.cor;
   // Na tela de resultado usamos a missão "congelada": assim que a conclusão é salva, a missão sai da lista
-  // (listener em tempo real) e o índice passaria a apontar para OUTRA missão.
+  // (listener em tempo real) e ela sairia da lista de pendentes.
   const moduloSelecionado = resultado && missaoConcluida
     ? missaoConcluida
-    : moduloAtivo !== null ? missoes[moduloAtivo] : null;
+    : selecionarMissaoAberta(missoes, moduloAtivoId);
 
   // Atividade do 3º card: a variada (pares, fake news, ordem, ache o erro) ou a forca nas missões antigas
   const extraMissao = moduloSelecionado?.atividades?.extra;
@@ -1255,7 +1258,7 @@ export default function SubjectPage() {
   const fecharArquivo = () => {
     setArquivoAberto(false);
     setResultado(null);
-    setModuloAtivo(null);
+    setModuloAtivoId(null);
   };
 
   const enviarChatArquivo = async (texto) => {
@@ -1316,7 +1319,7 @@ export default function SubjectPage() {
     return (
       <div style={{ minHeight: "100dvh", background: c.bg, paddingBottom: 90, fontFamily: "'Nunito', sans-serif" }}>
         <PageHeader titulo="Missão Concluída" subtitulo={moduloSelecionado?.titulo} cor={cor}
-          onVoltar={() => { setResultado(null); setModuloAtivo(null); }} tema={tema} c={c} alternarTema={alternarTema} />
+          onVoltar={() => { setResultado(null); setModuloAtivoId(null); }} tema={tema} c={c} alternarTema={alternarTema} />
 
         <main style={{ maxWidth: 480, margin: "0 auto", padding: "20px 16px", display: "flex", flexDirection: "column", gap: 16 }}>
 
@@ -1697,13 +1700,13 @@ export default function SubjectPage() {
   }
 
   // ── Detalhes da missão ──
-  if (moduloAtivo !== null && moduloSelecionado) {
+  if (moduloAtivoId && moduloSelecionado) {
     return (
       <div style={{ minHeight: "100dvh", background: c.bg, paddingBottom: 90 }}>
         {atividade === "audio" && (
           <AudioLesson
             disciplinaId={disciplinaId}
-            moduloId={moduloAtivo}
+            moduloId={moduloAtivoId}
             missao={moduloSelecionado}
             onFechar={(leituraCompleta) => {
               if (leituraCompleta) {
@@ -1724,7 +1727,7 @@ export default function SubjectPage() {
           titulo={moduloSelecionado.titulo || "Missão"}
           subtitulo="Sua missão de hoje"
           cor={cor}
-          onVoltar={() => setModuloAtivo(null)}
+          onVoltar={() => setModuloAtivoId(null)}
           tema={tema}
           c={c}
           alternarTema={alternarTema}
@@ -2289,7 +2292,7 @@ export default function SubjectPage() {
                   setUsarReserva(salvas.tentativas.reserva);
                   setNotaParaConcluir(null);
                   setXpGanho(null);
-                  setModuloAtivo(idx);
+                  setModuloAtivoId(m.id);
                 }}
                 onMouseEnter={(e) => {
                   e.currentTarget.style.transform = "translateY(-3px)";

@@ -10,7 +10,9 @@ test("servidor não gera resumo sem plano válido", () => {
 
 test("painel não lista pilha de resumos vazios e não cobra pendentes sem plano", () => {
   const rp = readFileSync(new URL("../components/ResumoPais.jsx", import.meta.url), "utf8");
-  assert.match(rp, /jaMostrouVazio/);
+  assert.match(rp, /selecionarResumosDoFilho/);
+  const rf = readFileSync(new URL("./resumosFilho.js", import.meta.url), "utf8");
+  assert.match(rf, /jaMostrouVazio/);
   const pp = readFileSync(new URL("../pages/PaisPage.jsx", import.meta.url), "utf8");
   assert.match(pp, /diasTrial === 0 && !planoAtivoCliente\(filho\)\.ativo/);
 });

@@ -211,7 +211,7 @@ export default function PrivacidadePage() {
         {/* ── SEÇÃO 1 — ATUALIZADA ── */}
         <Section titulo="1. Quem somos">
           <P>
-            O EduPlay &#233; uma plataforma educacional gamificada do Instituto
+            O EduPlay &#233; uma plataforma educacional de miss&#245;es de estudo do Instituto
             do Saber. As miss&#245;es s&#227;o criadas com ajuda de Intelig&#234;ncia Artificial, a partir do Curr&#237;culo Paulista, e os itens sinalizados pela valida&#231;&#227;o autom&#225;tica s&#227;o revisados por
             professores especialistas e pedagogos, nas disciplinas de{" "}
             <strong style={{ color: cor.titulo }}>
@@ -259,6 +259,13 @@ Thiago Fernando, respons&#225;vel pelo EduPlay (eduplay.olloapp.com.br)
             <Li>
               <strong style={{ color: cor.titulo }}>Nome completo</strong>{" "}
               &#8212; identifica&#231;&#227;o do titular da conta.
+            </Li>
+            <Li>
+              <strong style={{ color: cor.titulo }}>Foto de perfil do Google</strong>{" "}
+              &#8212; se a sua conta Google tiver foto, o endereço dela pode
+              ficar guardado para mostrar no painel. O login é feito pelo
+              Google/Firebase: o EduPlay não recebe nem guarda sua senha do
+              Google.
             </Li>
             <Li>
               <strong style={{ color: cor.titulo }}>CPF e dados do cart&#227;o</strong> &#8212; o EduPlay
@@ -313,7 +320,27 @@ Thiago Fernando, respons&#225;vel pelo EduPlay (eduplay.olloapp.com.br)
               &#8212; processados exclusivamente pelo{" "}
               <strong style={{ color: cor.titulo }}>Mercado Pago</strong>. O
               EduPlay n&#227;o armazena n&#250;meros de cart&#227;o ou dados
-              banc&#225;rios.
+              banc&#225;rios. Para liberar e conferir o plano, guardamos os
+              identificadores que o Mercado Pago devolve (assinatura e
+              pagamento), o valor, o período, as datas e a situação
+              (ativo, agendado, recusado, cancelado ou reembolsado). O
+              EduPlay não envia recibo de compra por e-mail; qualquer
+              e-mail do Mercado Pago é enviado por ele, nas regras dele.
+            </Li>
+            <Li>
+              <strong style={{ color: cor.titulo }}>Mensagens, resumos e pedidos</strong>{" "}
+              &#8212; as mensagens do EduPlay na caixa do painel (e se foram
+              lidas), os resumos gerados por filho, suas escolhas de
+              frequência de resumo e de mensagens, e — se você pedir
+              cancelamento ou reembolso — suas respostas ao questionário
+              desse pedido e a situação da análise.
+            </Li>
+            <Li>
+              <strong style={{ color: cor.titulo }}>Configurações da família</strong>{" "}
+              &#8212; série/bimestre escolhidos, missões automáticas,
+              continuar nas férias, limite de missões, bloqueio por tempo
+              (o PIN fica guardado só de forma codificada, nunca o número
+              em si), premiação combinada e foto do prêmio que você enviar.
             </Li>
           </ul>
           <P>
@@ -359,29 +386,64 @@ Thiago Fernando, respons&#225;vel pelo EduPlay (eduplay.olloapp.com.br)
           </P>
           <ul style={{ paddingLeft: "20px", marginBottom: "12px" }}>
             <Li>
-              <strong style={{ color: cor.titulo }}>Nome ou apelido</strong>{" "}
-              &#8212; identifica&#231;&#227;o dentro da plataforma.
+              <strong style={{ color: cor.titulo }}>Nome ou apelido, série e bimestre</strong>{" "}
+              &#8212; identificação dentro da plataforma e escolha do
+              conteúdo. Cada filho tem um código de acesso próprio, que
+              funciona como chave de entrada dele.
             </Li>
             <Li>
-              <strong style={{ color: cor.titulo }}>
-                Progresso nas miss&#245;es
-              </strong>{" "}
-              &#8212; armazenado com seguran&#231;a na nuvem (
-              <strong style={{ color: cor.titulo }}>Firebase Firestore</strong>
-              ), vinculado &#224; conta do respons&#225;vel legal.
+              <strong style={{ color: cor.titulo }}>Avatar e fotos enviadas pelo responsável</strong>{" "}
+              &#8212; o avatar escolhido e, se o responsável quiser, a foto
+              da criança e a foto do prêmio. O EduPlay não pede foto
+              diretamente à criança.
             </Li>
             <Li>
-              <strong style={{ color: cor.titulo }}>
-                Dados de uso sem identifica&#231;&#227;o
-              </strong>{" "}
-              &#8212; quais partes da plataforma foram acessadas, sem identifica&#231;&#227;o
-              pessoal.
+              <strong style={{ color: cor.titulo }}>Missões, respostas e progresso</strong>{" "}
+              &#8212; missões geradas e concluídas, respostas do quiz e das
+              atividades, acertos, notas, tentativas, tempo, dias de
+              estudo, sequência, XP, medalhas, avaliação diagnóstica e o
+              texto da explicação com as próprias palavras (escrito ou
+              falado e transcrito — veja o item de voz abaixo), guardados
+              na nuvem (<strong style={{ color: cor.titulo }}>Firebase Firestore</strong>),
+              vinculados à conta do responsável legal, para o painel, os
+              resumos e o relatório.
+            </Li>
+            <Li>
+              <strong style={{ color: cor.titulo }}>Perguntas ao assistente da missão</strong>{" "}
+              &#8212; a pergunta (escrita ou falada e transcrita), junto do
+              tema e de um trecho do conteúdo da missão, é enviada ao
+              provedor de IA para gerar a resposta. A conversa do assistente
+              não fica guardada como histórico no EduPlay; contadores de
+              uso por dia podem ser registrados para limitar abuso e custo.
+            </Li>
+            <Li>
+              <strong style={{ color: cor.titulo }}>Voz e transcrição</strong>{" "}
+              &#8212; em algumas atividades a criança pode responder falando,
+              se o aparelho permitir e o microfone for autorizado. Quem
+              reconhece a voz é o navegador/aparelho, não o EduPlay: conforme
+              o navegador, o áudio pode ser processado no aparelho ou enviado
+              ao serviço de reconhecimento do fornecedor do navegador para
+              virar texto, nas regras desse fornecedor. O EduPlay recebe só
+              o texto transcrito — não recebe nem guarda a gravação da voz.
+              Esse texto pode ser enviado ao provedor de IA para avaliação e
+              fica guardado junto da sessão da missão, marcado como
+              explicação por voz, para o responsável ver no painel. Escrever
+              continua sempre possível, sem usar o microfone.
+            </Li>
+            <Li>
+              <strong style={{ color: cor.titulo }}>Registros técnicos e de uso</strong>{" "}
+              &#8212; datas e horários de acesso e de conclusão, contadores
+              de limite de uso e, na demonstração, um código derivado do
+              endereço de internet (hash do IP) para limitar gerações
+              repetidas. Não usamos localização precisa nem publicidade
+              direcionada à criança.
             </Li>
           </ul>
           <P>
-            <strong style={{ color: cor.titulo }}>N&#227;o coletamos</strong> do
-            aluno: e-mail, localiza&#231;&#227;o, voz ou dados
-            biom&#233;tricos. A &#250;nica imagem &#233; a foto que o respons&#225;vel pode enviar, se quiser, para aparecer como avatar da crian&#231;a.
+            <strong style={{ color: cor.titulo }}>Não pedimos</strong> ao aluno:
+            e-mail, telefone, endereço, documento ou localização. A voz só é
+            usada se a criança tocar no microfone e o aparelho autorizar, do
+            jeito explicado acima; o EduPlay não guarda gravação de voz.
           </P>
         </Section>
 
@@ -474,6 +536,37 @@ Thiago Fernando, respons&#225;vel pelo EduPlay (eduplay.olloapp.com.br)
             comportamental.
           </P>
           <P>
+            Para funcionar, o EduPlay usa estes provedores, cada um recebendo
+            só o necessário para a sua parte:{" "}
+            <strong style={{ color: cor.titulo }}>Google/Firebase</strong>{" "}
+            (login do responsável, banco de dados, arquivos, funções do
+            servidor, notificações push, voz gerada por computador para
+            ouvir a explicação e vídeos do YouTube exibidos dentro da
+            missão);{" "}
+            <strong style={{ color: cor.titulo }}>Anthropic</strong>{" "}
+            (inteligência artificial que cria missões, avalia a explicação
+            escrita ou transcrita, responde ao assistente da missão e à
+            Orientação Familiar — recebe o conteúdo da missão/pergunta e,
+            na Orientação, a pergunta como você escreveu e um resumo
+            agregado de matérias, médias e quantidade de sessões, que não
+            inclui o nome da criança);{" "}
+            <strong style={{ color: cor.titulo }}>Mercado Pago</strong>{" "}
+            (pagamentos Pix e cartão); e, somente se o envio de e-mail
+            estiver configurado, um provedor de e-mail para os resumos que
+            você ligar. Ao abrir o site, o navegador também busca as fontes
+            de letra no Google Fonts. Não vendemos dados nem compartilhamos
+            dados do aluno com terceiros para fins comerciais.
+          </P>
+          <P>
+            Neste aparelho, o navegador guarda preferências e o funcionamento
+            do site (tema, tamanho da letra, código de acesso da criança,
+            filho selecionado e a marca do teste grátis explicada abaixo),
+            além da sessão de login do Firebase. Isso fica no aparelho e pode
+            ser apagado nas configurações do navegador; apagar pode exigir
+            entrar de novo e pode apagar a marca local do teste grátis, mas a
+            trava por e-mail no servidor continua valendo.
+          </P>
+          <P>
             Se, antes do primeiro pagamento aprovado, o responsável
             escolher manter apenas parte dos filhos no plano pago, o
             perfil não mantido é inativado e guardado após a confirmação
@@ -506,7 +599,10 @@ Thiago Fernando, respons&#225;vel pelo EduPlay (eduplay.olloapp.com.br)
               Revogar o consentimento para tratamento de dados do aluno a
               qualquer momento;
             </Li>
-            <Li>Cancelar a assinatura sem necessidade de justificativa;</Li>
+            <Li>
+              Pedir o cancelamento da assinatura no painel, em Assinar,
+              respondendo às perguntas do pedido (sem fidelidade nem multa);
+            </Li>
             <Li>
               Solicitar a exclus&#227;o completa da conta e dados associados.
             </Li>
@@ -528,7 +624,7 @@ Thiago Fernando, respons&#225;vel pelo EduPlay (eduplay.olloapp.com.br)
         <Section titulo="9. Altera&#231;&#245;es nesta Pol&#237;tica">
           <P>
             Esta pol&#237;tica pode ser atualizada. O respons&#225;vel ser&#225;
-            notificado por e-mail em caso de altera&#231;&#245;es relevantes. A
+            avisado no painel do respons&#225;vel ou nesta p&#225;gina em caso de altera&#231;&#245;es relevantes. A
             data de atualiza&#231;&#227;o ser&#225; sempre indicada no topo
             desta p&#225;gina.
           </P>
