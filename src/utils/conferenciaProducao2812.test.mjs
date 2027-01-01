@@ -34,8 +34,8 @@ test("Aa inteiro na tela e na posição que cobre menos texto", () => {
     textos: [], retangulo: retangulo(altura),
   }), null);
   const fonte = ler("components/ControleFonte.jsx");
-  assert.ok(fonte.includes('left: "max(12px, env(safe-area-inset-left))"'));
-  assert.ok(fonte.includes('maxWidth: "calc(100vw - 24px)"'));
+  assert.ok(fonte.includes('left: "max(8px, env(safe-area-inset-left))"'));
+  assert.ok(fonte.includes('maxWidth: "calc(100vw - 16px)"'));
   assert.ok(fonte.includes("escolherPosicaoControle"));
   assert.ok(fonte.includes('"scroll", esconder')); // some ao rolar
   assert.ok(fonte.includes("setTimeout(conferirVisibilidade, 700)")); // volta ao parar

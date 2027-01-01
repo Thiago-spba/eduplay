@@ -161,6 +161,33 @@ export function progressoConstancia({
   }
 }
 
+// Prévia somente visual ao trocar a meta antes de salvar: usa os
+// dias reais já estudados e o máximo possível calculado pelo
+// servidor, sem alterar progresso/configuração salvos.
+export function previaProgressoPremiacao(progresso, metaSelecionada) {
+  if (!progresso || typeof progresso !== 'object') return null
+  const metaEscolhida = METAS_DIAS.includes(Number(metaSelecionada))
+    ? Number(metaSelecionada) : META_PADRAO
+  const diasEstudo = Math.max(0, Number(progresso.diasEstudo) || 0)
+  const maximoInformado = Number(progresso.maximoPossivel)
+  const maximoPossivel = Number.isFinite(maximoInformado)
+    ? Math.max(0, maximoInformado)
+    : (progresso.metaAjustada
+      ? Math.max(0, Number(progresso.metaEfetiva) || 0)
+      : metaEscolhida)
+  const metaEfetiva = Math.min(metaEscolhida, maximoPossivel)
+  return {
+    diasEstudo,
+    metaEscolhida,
+    metaEfetiva,
+    metaAjustada: metaEfetiva < metaEscolhida,
+    maximoPossivel,
+    faltam: Math.max(0, metaEfetiva - diasEstudo),
+    atingiu: metaEfetiva > 0 && diasEstudo >= metaEfetiva,
+    alterada: metaEscolhida !== Number(progresso.metaEscolhida),
+  }
+}
+
 export function imagemPremioValida(v) {
   return v == null || v === '' || (typeof v === 'string' && v.length <= 200000 &&
     (/^https:\/\/[^ ]+$/.test(v) || /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v)))
