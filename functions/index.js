@@ -42,6 +42,7 @@ const {
   filtrarFamilias, contagensFamilias, validarMensagemManual, apresentacaoMensagemManual,
   podeReceberMensagemManual, processarEnvioMensagemManual, validarPedidoFinanceiroResponsavel,
   registroAuditoria, personalizarMensagemManual, validarPedidoMensagemAdmin, resumirJobMensagem,
+  idMensagemManualValido, decidirCancelamentoMensagem, contadoresResultadoMensagem,
 } = require('./adminFamilias')
 const { montarGabarito } = require('./diagnostico')
 const {
@@ -2445,6 +2446,24 @@ async function progressoSemanaFamilia(criancasValidas, segundaISO, hojeISO) {
   }
 }
 
+// Mensagem do EduPlay que sai por push também fica na caixa do painel,
+// com ID determinístico do disparo: retry/repetição do mesmo ciclo não
+// duplica a caixa. Só grava quando o Firebase aceitou algum aparelho.
+async function guardarIncentivoNaCaixaPainel(respRef, chave, { titulo, corpo, visual, origem }) {
+  const id = `incentivo-${String(chave || '').replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 120)}`
+  const ref = respRef.collection('mensagens').doc(id)
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref)
+    if (snap.exists) return
+    tx.set(ref, {
+      titulo, corpo, cardId: 'cuidado', destino: `/pais?secao=visao&mensagem=${encodeURIComponent(id)}`,
+      imagem: visual?.image || null, origem: origem || 'incentivo-automatico',
+      lidaEm: null, criadoEm: admin.firestore.FieldValue.serverTimestamp(),
+    })
+  })
+  return id
+}
+
 // Auditoria agregada do incentivo automático: uma linha por disparo,
 // com tema/frase e quantidade de famílias. Sem e-mail do admin e sem
 // uma linha por família (escala para muitos usuários).
@@ -2588,6 +2607,9 @@ async function processarPushPais(agora = new Date()) {
           { incentivoPushClaim: admin.firestore.FieldValue.delete() },
           reserva.claim)
         if (gravou) {
+          await guardarIncentivoNaCaixaPainel(respDoc.ref, decisao.chave, {
+            titulo: msg.title, corpo: msg.body, visual, origem: 'incentivo-automatico',
+          }).catch(err => console.warn('[push] caixa incentivo falhou', err.message))
           enviados += resultado.successCount
           registrosAuditoria.push({
             fraseId: msg.fraseId, tema: msg.tema, titulo: msg.title,
@@ -2996,10 +3018,15 @@ exports.enviarLembretesPush = onSchedule(
             respDoc.ref, atualizacao,
             { incentivoPushClaim: admin.firestore.FieldValue.delete() },
             reserva.claim)
-          if (gravou) registrosAuditoria.push({
-            fraseId: msg.fraseId, tema: msg.tema, titulo: msg.title,
-            aparelhos: resultado.successCount,
-          })
+          if (gravou) {
+            await guardarIncentivoNaCaixaPainel(respDoc.ref, chaveReserva, {
+              titulo: msg.title, corpo: msg.body, visual, origem: 'incentivo-automatico',
+            }).catch(err => console.warn('[push] caixa lembrete falhou', err.message))
+            registrosAuditoria.push({
+              fraseId: msg.fraseId, tema: msg.tema, titulo: msg.title,
+              aparelhos: resultado.successCount,
+            })
+          }
         } else {
           await liberarReservaIncentivo(respDoc.ref, chaveReserva)
           await gravarResultadoPushSeConsentido(respDoc.ref, atualizacao)
@@ -5887,7 +5914,12 @@ function familiaNoFiltroMensagem(familia, filtro) {
 async function processarDestinatarioMensagem(jobRef, job, familiaId) {
   const destinatarioRef = jobRef.collection('destinatarios').doc(familiaId)
   const claim = await db.runTransaction(async (tx) => {
-    const snap = await tx.get(destinatarioRef)
+    const [jobSnap, snap] = await Promise.all([tx.get(jobRef), tx.get(destinatarioRef)])
+    // Cancelamento e claim disputam o mesmo documento do trabalho:
+    // se o cancelamento venceu, nenhum destinatário novo é reservado.
+    if (!jobSnap.exists || ['cancelando', 'cancelada'].includes(jobSnap.data().status)) {
+      return { pular: true, cancelado: true }
+    }
     const atual = snap.exists ? snap.data() : null
     if (atual?.status === 'concluido') return { pular: true }
     if (atual?.status === 'enviando') {
@@ -6036,12 +6068,10 @@ async function finalizarDestinatarioMensagem(jobRef, destinatarioRef, resultado,
     if (!retry && jobSnap.exists) {
       const contadores = { ...(jobSnap.data().contadores || {}) }
       contadores.processadas = (contadores.processadas || 0) + 1
-      if (['aceito_firebase', 'parcial_firebase'].includes(resultado.status)) {
-        contadores.celular = (contadores.celular || 0) + 1
+      const delta = contadoresResultadoMensagem(resultado)
+      for (const chave of ['celular', 'caixaPainel', 'falhas', 'pushFalhas', 'ignoradas']) {
+        contadores[chave] = (contadores[chave] || 0) + delta[chave]
       }
-      if (resultado.guardadoPainel) contadores.caixaPainel = (contadores.caixaPainel || 0) + 1
-      if (resultado.status === 'falhou') contadores.falhas = (contadores.falhas || 0) + 1
-      if (resultado.status === 'ignorado') contadores.ignoradas = (contadores.ignoradas || 0) + 1
       tx.set(jobRef, {
         contadores,
         atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
@@ -6166,19 +6196,33 @@ async function processarFilaMensagensAdmin({ maxFamilias = 100, jobId = null } =
       }
     }
 
-    const finalSnap = await jobRef.get()
-    job = { id: jobDoc.id, ...finalSnap.data() }
     const retryPendente = await jobRef.collection('destinatarios')
       .where('status', '==', 'aguardando_retry').limit(1).get()
-    const idsConcluidos = Array.isArray(job.familiaIds) && job.familiaIds.length
-      ? (job.contadores?.processadas || 0) >= job.familiaIds.length
-      : job.fimSelecao === true || (job.limite && (job.contadores?.selecionadas || 0) >= job.limite)
-    if (job.status === 'cancelando' || job.status === 'cancelada') {
-      await jobRef.set({
-        status: 'cancelada', leaseAte: null,
-        canceladoEm: job.canceladoEm || admin.firestore.FieldValue.serverTimestamp(),
+    // Transição final transacional: um cancelamento que chega entre a
+    // última leitura e a gravação não pode ser sobrescrito por
+    // “concluída”/“aguardando” do scheduler.
+    job = await db.runTransaction(async (tx) => {
+      const finalSnap = await tx.get(jobRef)
+      const atual = { id: jobDoc.id, ...(finalSnap.data() || {}) }
+      const idsConcluidos = Array.isArray(atual.familiaIds) && atual.familiaIds.length
+        ? (atual.contadores?.processadas || 0) >= atual.familiaIds.length
+        : atual.fimSelecao === true || (atual.limite && (atual.contadores?.selecionadas || 0) >= atual.limite)
+      let statusFinal = atual.status
+      if (atual.status === 'cancelando' || atual.status === 'cancelada') statusFinal = 'cancelada'
+      else if (idsConcluidos && retryPendente.empty) statusFinal = 'concluida'
+      else statusFinal = 'aguardando'
+      tx.set(jobRef, {
+        status: statusFinal, leaseAte: null,
+        ...(statusFinal === 'cancelada'
+          ? { canceladoEm: atual.canceladoEm || admin.firestore.FieldValue.serverTimestamp() }
+          : statusFinal === 'concluida'
+            ? { concluidoEm: admin.firestore.FieldValue.serverTimestamp() } : {}),
         atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
       }, { merge: true })
+      return { ...atual, status: statusFinal, idsConcluidos }
+    })
+    const idsConcluidos = job.idsConcluidos
+    if (job.status === 'cancelada') {
       await db.collection('adminAuditoria').add({
         acao: 'mensagem_manual_cancelada', ator: 'admin', familiaId: 'grupo',
         detalhes: {
@@ -6187,12 +6231,7 @@ async function processarFilaMensagensAdmin({ maxFamilias = 100, jobId = null } =
         },
         criadoEm: admin.firestore.FieldValue.serverTimestamp(),
       }).catch(() => {})
-    } else if (idsConcluidos && retryPendente.empty) {
-      await jobRef.set({
-        status: 'concluida', leaseAte: null,
-        concluidoEm: admin.firestore.FieldValue.serverTimestamp(),
-        atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
-      }, { merge: true })
+    } else if (job.status === 'concluida') {
       await db.collection('adminAuditoria').add({
         acao: 'mensagem_manual_enviada', ator: 'admin', familiaId: 'grupo',
         detalhes: {
@@ -6206,11 +6245,6 @@ async function processarFilaMensagensAdmin({ maxFamilias = 100, jobId = null } =
         },
         criadoEm: admin.firestore.FieldValue.serverTimestamp(),
       }).catch(() => {})
-    } else {
-      await jobRef.set({
-        status: 'aguardando', leaseAte: null,
-        atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
-      }, { merge: true })
     }
     resultadosGerais.push(...resultadosJob)
   }
@@ -6264,7 +6298,7 @@ exports.enviarMensagemManualAdmin = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, 
           : admin.firestore.Timestamp.now(),
         contadores: {
           selecionadas: familiaIds.length, processadas: 0,
-          celular: 0, caixaPainel: 0, falhas: 0, ignoradas: 0,
+          celular: 0, caixaPainel: 0, falhas: 0, pushFalhas: 0, ignoradas: 0,
         },
         cursorId: null, fimSelecao: false,
         criadoEm: admin.firestore.FieldValue.serverTimestamp(),
@@ -6297,8 +6331,8 @@ exports.enviarMensagemManualAdmin = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, 
 exports.cancelarMensagemManualAdmin = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 60 },
   async (request) => {
     exigirAdmin(request)
-    const jobId = String(request.data?.mensagemId || '')
-    if (!/^msg_[a-f0-9]{32}$/.test(jobId)) {
+    const jobId = String(request.data?.mensagemId || request.data?.id || '').trim()
+    if (!idMensagemManualValido(jobId)) {
       throw new HttpsError('invalid-argument', 'Mensagem inválida.')
     }
     const jobRef = db.collection('adminMensagens').doc(jobId)
@@ -6306,21 +6340,21 @@ exports.cancelarMensagemManualAdmin = onCall({ enforceAppCheck: EXIGIR_APP_CHECK
       const snap = await tx.get(jobRef)
       if (!snap.exists) return { erro: 'Mensagem não encontrada.' }
       const job = snap.data()
-      if (job.status === 'concluida') {
-        return { erro: 'Esta mensagem já foi concluída. Push já entregue não pode ser recolhido.' }
+      const decisao = decidirCancelamentoMensagem(job.status)
+      if (!decisao.ok) return { erro: decisao.erro }
+      if (decisao.jaCancelada || decisao.jaCancelando) {
+        return { job: { id: jobId, ...job, status: decisao.status }, ...decisao }
       }
-      if (job.status === 'cancelada') return { job: { id: jobId, ...job }, jaCancelada: true }
-      const status = job.status === 'processando' ? 'cancelando' : 'cancelada'
       tx.set(jobRef, {
-        status,
-        canceladoEm: status === 'cancelada'
+        status: decisao.status,
+        canceladoEm: decisao.status === 'cancelada'
           ? admin.firestore.FieldValue.serverTimestamp() : job.canceladoEm || null,
         atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
       }, { merge: true })
-      return { job: { id: jobId, ...job, status } }
+      return { job: { id: jobId, ...job, status: decisao.status } }
     })
     if (resultado.erro) throw new HttpsError('failed-precondition', resultado.erro)
-    if (!resultado.jaCancelada && resultado.job.status === 'cancelada') {
+    if (!resultado.jaCancelada && !resultado.jaCancelando && resultado.job.status === 'cancelada') {
       await registrarAuditoriaAdmin(request, 'mensagem_manual_cancelada', 'grupo', {
         titulo: resultado.job.titulo,
         processadas: resultado.job.contadores?.processadas || 0,
@@ -6431,9 +6465,17 @@ exports.enviarIncentivoTesteAdmin = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, 
     } else {
       await liberarReservaIncentivo(respRef, chave)
     }
+    let guardadoPainel = false
+    if (resultado.successCount > 0) {
+      guardadoPainel = await guardarIncentivoNaCaixaPainel(respRef, chave, {
+        titulo: `[TESTE] ${msg.title}`, corpo: msg.body, visual,
+        origem: 'incentivo-teste',
+      }).then(() => true).catch(() => false)
+    }
     return {
       ok: resultado.successCount > 0,
       aparelhos: resultado.successCount,
+      guardadoPainel,
       fraseId: msg.fraseId, tema: msg.tema, titulo: msg.title, corpo: msg.body,
       avancouRotacao: avancarRotacao,
     }

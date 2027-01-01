@@ -95,3 +95,10 @@ test("histórico vazio aparece quando premiação está habilitada", () => {
   assert.match(config, /draft\.ativa \|\| historico\.length > 0/);
   assert.match(config, /Nenhum prêmio conquistado ainda\./);
 });
+
+test("meta ajustada explica férias e dias possíveis sem parecer troca sem motivo", () => {
+  const config = ler("../components/PremiacaoConfig.jsx");
+  const home = ler("../pages/HomePage.jsx");
+  assert.match(config, /Meta combinada:.*Neste bimestre só há.*férias escolares.*não punir a criança/s);
+  assert.match(home, /meta combinada é.*só há.*férias escolares.*não punir você/s);
+});

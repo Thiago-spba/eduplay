@@ -930,7 +930,7 @@ export default function HomePage({ playerName }) {
                       : `${prog.diasEstudo} de ${prog.metaEfetiva} dias de estudo neste bimestre — faltam ${prog.faltam} dia(s). Um dia conta com pelo menos 1 missão concluída.`
                     : "Estude em dias diferentes para avançar na constância combinada."}
                   {prog?.metaAjustada
-                    ? ` A meta foi ajustada de ${prog.metaEscolhida} para ${prog.metaEfetiva} dias porque férias ou falha do sistema reduziram os dias possíveis.`
+                    ? ` A meta combinada é ${prog.metaEscolhida} dias, mas neste bimestre só há ${prog.maximoPossivel ?? prog.metaEfetiva} dia(s) possível(is) de missão por causa das férias escolares (e de eventual falha do sistema). Por isso, neste bimestre a meta é ${prog.metaEfetiva} dias, para não punir você.`
                     : ""}
                   {familia && familiaAtual
                     ? familiaAtual.atingiu

@@ -779,6 +779,44 @@ function validarPedidoMensagemAdmin(dados = {}, agora = new Date()) {
   }
 }
 
+// O ID é o ID do documento da fila. Não amarrar o cancelamento a um
+// formato interno específico: admin autenticado + documento existente
+// são a autoridade. Isso também cancela trabalhos antigos/legados.
+function idMensagemManualValido(id) {
+  return typeof id === 'string' && id.length >= 1 && id.length <= 160 &&
+    !id.includes('/') && id !== '.' && id !== '..'
+}
+
+function decidirCancelamentoMensagem(status) {
+  if (status === 'aguardando') return { ok: true, status: 'cancelada' }
+  if (status === 'processando') return { ok: true, status: 'cancelando' }
+  if (status === 'cancelando') return { ok: true, status: 'cancelando', jaCancelando: true }
+  if (status === 'cancelada') return { ok: true, status: 'cancelada', jaCancelada: true }
+  if (status === 'concluida') {
+    return { ok: false, erro: 'Esta mensagem já foi concluída. Push já entregue não pode ser recolhido.' }
+  }
+  return { ok: false, erro: 'Esta mensagem não está mais na fila para cancelar.' }
+}
+
+// Falha de push não é falha total quando a caixa do painel entregou.
+// Separar os contadores evita o Admin dizer “1 falha” para uma família
+// que recebeu a mensagem no painel e só perdeu a notificação.
+function contadoresResultadoMensagem(resultado = {}) {
+  const guardadoPainel = resultado.guardadoPainel === true
+  const aceitos = ['aceito_firebase', 'parcial_firebase'].includes(resultado.status)
+  const tentados = Math.max(0, Math.trunc(numero(resultado.aparelhosTentados)))
+  const aparelhosAceitos = Math.max(0, Math.trunc(numero(resultado.aparelhos)))
+  const falhasPush = Math.max(0, Math.trunc(numero(resultado.falhas))) ||
+    (tentados > aparelhosAceitos ? tentados - aparelhosAceitos : 0)
+  return {
+    celular: aceitos ? 1 : 0,
+    caixaPainel: guardadoPainel ? 1 : 0,
+    falhas: resultado.status === 'falhou' && !guardadoPainel ? 1 : 0,
+    pushFalhas: falhasPush > 0 ? 1 : 0,
+    ignoradas: resultado.status === 'ignorado' ? 1 : 0,
+  }
+}
+
 function resumirJobMensagem(job = {}) {
   const contadores = job.contadores || {}
   return {
@@ -805,6 +843,7 @@ function resumirJobMensagem(job = {}) {
       celular: Math.max(0, Math.trunc(numero(contadores.celular))),
       caixaPainel: Math.max(0, Math.trunc(numero(contadores.caixaPainel))),
       falhas: Math.max(0, Math.trunc(numero(contadores.falhas))),
+      pushFalhas: Math.max(0, Math.trunc(numero(contadores.pushFalhas))),
       ignoradas: Math.max(0, Math.trunc(numero(contadores.ignoradas))),
     },
   }
@@ -836,5 +875,8 @@ module.exports = {
   VARIAVEIS_MENSAGEM_MANUAL,
   personalizarMensagemManual,
   validarPedidoMensagemAdmin,
+  idMensagemManualValido,
+  decidirCancelamentoMensagem,
+  contadoresResultadoMensagem,
   resumirJobMensagem,
 }

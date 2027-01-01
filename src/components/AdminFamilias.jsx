@@ -171,6 +171,7 @@ export default function AdminFamilias({ c }) {
   const [rascunhoEscolhido, setRascunhoEscolhido] = useState(-1);
   const [aprovado, setAprovado] = useState(false);
   const [resultadosMensagem, setResultadosMensagem] = useState([]);
+  const [confirmarCancelamentoId, setConfirmarCancelamentoId] = useState("");
 
   const chamar = async (nome, payload = {}) => {
     const fn = httpsCallable(getFunctions(undefined, "us-central1"), nome);
@@ -324,7 +325,7 @@ export default function AdminFamilias({ c }) {
       if (job.status === "aguardando" && quandoEnviar === "programar") {
         setAviso("Mensagem programada. Ela ainda não foi enviada e pode ser cancelada no histórico abaixo.");
       } else if (job.status === "concluida") {
-        setAviso(`Pronto: ${contadores.celular || 0} família(s) receberam no celular e ${contadores.caixaPainel || 0} ficaram na caixa de mensagens do painel${contadores.falhas ? `; ${contadores.falhas} falha(s)` : ""}.`);
+        setAviso(`Pronto: ${contadores.celular || 0} família(s) receberam no celular e ${contadores.caixaPainel || 0} ficaram na caixa de mensagens do painel${contadores.pushFalhas ? `; ${contadores.pushFalhas} família(s) não receberam a notificação no celular, mas a mensagem ficou na caixa do painel` : ""}${contadores.falhas ? `; ${contadores.falhas} família(s) sem entrega` : ""}.`);
       } else {
         setAviso(`Envio em andamento em lotes: ${contadores.processadas || 0} família(s) processada(s) até agora. Você pode acompanhar ou cancelar o restante no histórico abaixo.`);
       }
@@ -337,13 +338,20 @@ export default function AdminFamilias({ c }) {
   };
 
   const cancelarMensagem = async (job) => {
-    if (!window.confirm("Cancelar esta mensagem? O que já foi entregue não pode ser recolhido; o restante da fila para.")) return;
+    // Confirmação dentro da própria tela: diálogo nativo pode não
+    // aparecer no navegador do aparelho e o cancelamento parecia morto.
+    if (confirmarCancelamentoId !== job.id) {
+      setConfirmarCancelamentoId(job.id);
+      setErro(""); setAviso("Confira a mensagem abaixo e toque em “Confirmar cancelamento”. O que já foi entregue não pode ser recolhido; o restante da fila para.");
+      return;
+    }
+    setConfirmarCancelamentoId("");
     setOcupado(`cancelar-${job.id}`); setErro(""); setAviso("");
     try {
       const resp = await chamar("cancelarMensagemManualAdmin", { mensagemId: job.id });
       setAviso(resp.job?.status === "cancelando"
         ? "Cancelamento pedido: o lote atual termina e o restante da fila para."
-        : "Mensagem cancelada antes do envio do restante.");
+        : "Mensagem cancelada. Ela não será enviada para o restante da fila.");
       await carregar();
     } catch (e) { setErro(e?.message || "Não foi possível cancelar esta mensagem."); }
     finally { setOcupado(""); }
@@ -364,7 +372,7 @@ export default function AdminFamilias({ c }) {
     try {
       const resp = await chamar("enviarIncentivoTesteAdmin", { avancarRotacao: false });
       setAviso(resp.ok
-        ? `Teste enviado só para você (${resp.aparelhos} aparelho(s)): “${resp.titulo}”. A rotação real não avançou.`
+        ? `Teste enviado só para você (${resp.aparelhos} aparelho(s))${resp.guardadoPainel ? " e guardado na caixa de mensagens do painel" : ""}: “${resp.titulo}”. A rotação real não avançou.`
         : "O teste não foi aceito em nenhum aparelho. Confira a chavinha e tente de novo.");
       await carregar();
     } catch (e) { setErro(e?.message || "Não foi possível enviar o incentivo de teste."); }
@@ -651,7 +659,7 @@ export default function AdminFamilias({ c }) {
                   <> · {(familiaEscolhida.filhos || []).map((x) => x.nome).join(", ")}</>
                 )}
                 <br />Chavinha: <strong>{familiaEscolhida.consentimentoMensagens ? "ligada" : "desligada"}</strong>
-                {" "}· aparelhos registrados: {familiaEscolhida.aparelhosPush || 0}
+                {" "}· aparelhos registrados: {familiaEscolhida.aparelhosPush || 0} (a confirmar no envio; registro antigo pode ser recusado e removido)
                 <br />{avaliadas[0]?.recebe ? "✅ " : "⚠️ "}{avaliadas[0]?.texto}
               </>
             )}
@@ -887,14 +895,18 @@ export default function AdminFamilias({ c }) {
                   {statusTexto}
                   <br />
                   {contadores.processadas || 0} processada(s) · {contadores.celular || 0} no celular ·
-                  {" "}{contadores.caixaPainel || 0} na caixa do painel ·
-                  {" "}{contadores.falhas || 0} falha(s) · {contadores.ignoradas || 0} ignorada(s)
+                  {" "}{contadores.caixaPainel || 0} na caixa do painel
+                  {contadores.pushFalhas ? <> · {contadores.pushFalhas} sem notificação no celular (mensagem na caixa)</> : null}
+                  {contadores.falhas ? <> · {contadores.falhas} sem entrega</> : null}
+                  {" "}· {contadores.ignoradas || 0} ignorada(s)
                   {job.limite ? <><br />Limite escolhido: até {job.limite} família(s).</> : null}
                 </p>
                 {podeCancelar && (
                   <Botao c={c} perigo disabled={ocupado === `cancelar-${job.id}`}
                     onClick={() => cancelarMensagem(job)} style={{ marginTop: 10 }}>
-                    {ocupado === `cancelar-${job.id}` ? "Cancelando..." : "Cancelar o que ainda não foi enviado"}
+                    {ocupado === `cancelar-${job.id}` ? "Cancelando..."
+                      : confirmarCancelamentoId === job.id ? "Confirmar cancelamento"
+                      : "Cancelar o que ainda não foi enviado"}
                   </Botao>
                 )}
               </article>
@@ -997,7 +1009,7 @@ export default function AdminFamilias({ c }) {
                     <>
                       <br />Aceitar mensagens do EduPlay: <strong>{f.consentimentoMensagens ? "ligado" : "desligado"}</strong>
                       {f.consentimentoMensagensEm ? ` desde ${dataCurta(f.consentimentoMensagensEm)}` : f.consentimentoMensagens ? " (conta antiga com aparelho registrado)" : ""}
-                      {" "}· aparelhos registrados: {f.aparelhosPush || 0}
+                      {" "}· aparelhos registrados: {f.aparelhosPush || 0} (a confirmar no envio)
                       <br />{estado.recebe ? "✅ " : "⚠️ "}{estado.texto}
                     </>
                   )}

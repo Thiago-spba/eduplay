@@ -216,7 +216,7 @@ export default function PremiacaoConfig({ c, e, filhos = [], functions, onResumo
       ? "Prévia com a meta selecionada (ainda não salva): "
       : "";
     const ajuste = p.metaAjustada
-      ? ` Meta ajustada de ${p.metaEscolhida} para ${p.metaEfetiva} dias porque férias/falha do sistema reduziram os dias possíveis.`
+      ? ` Meta combinada: ${p.metaEscolhida} dias. Neste bimestre só há ${p.maximoPossivel ?? p.metaEfetiva} dia(s) possível(is) de missão por causa das férias escolares (e de eventual falha do sistema), então a meta deste bimestre é ${p.metaEfetiva} dias para não punir a criança.`
       : "";
     return p.atingiu
       ? `${prefixo}${p.diasEstudo} de ${p.metaEfetiva} dias de estudo — meta alcançada; a celebração aparece no fim do bimestre.${ajuste}`

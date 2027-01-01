@@ -74,8 +74,11 @@ test('férias/fim de semana/falha de oportunidade ajustam meta sem inventar dia'
   const p = progressoConstancia({
     hojeISO: '2027-02-26', periodo, missoes, metaDias: 32, ehDiaElegivel: elegivel({}),
   })
-  assert.ok(p.metaEfetiva < 32)
-  assert.equal(p.metaEfetiva, dias.length)
+  assert.equal(dias.length, 12) // aulas voltam 11/02/2027; 12 dias letivos até 28/02
+  assert.equal(p.maximoPossivel, 12)
+  assert.equal(p.metaEscolhida, 32)
+  assert.equal(p.metaEfetiva, 12)
+  assert.equal(p.metaAjustada, true)
   assert.equal(p.atingiu, true)
 
   // Falha do sistema registrada pelo servidor sai da oportunidade.

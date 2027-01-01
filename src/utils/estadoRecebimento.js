@@ -25,6 +25,6 @@ export function estadoRecebimento(f) {
   }
   return {
     recebe: true,
-    texto: `Recebe notificação no celular (${f.aparelhosPush || 1} aparelho(s)) e a mensagem também fica guardada na caixa do painel.`,
+    texto: `Tenta notificar ${f.aparelhosPush || 1} aparelho(s) registrado(s) e a mensagem também fica guardada na caixa do painel. Registro antigo pode ser recusado pelo Firebase e removido no envio; nesse caso, a família ainda vê na caixa do painel.`,
   };
 }
