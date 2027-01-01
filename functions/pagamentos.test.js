@@ -622,3 +622,42 @@ test('ajuste cartão: valor MP divergente exige ajuste mesmo com qtd gravada cer
   assert.equal(d.motivo, 'valor_contratado_divergente')
   assert.equal(d.valorAlvo, 35)
 })
+
+
+const { resolverPreapprovalAtualFamilia, diagnosticarAjusteCartao } = require('./pagamentos')
+
+test('ajuste cartão: preapproval legado do responsável/filho é reconhecido', () => {
+  assert.equal(resolverPreapprovalAtualFamilia({
+    responsavel: { mpPreapprovalId: 'legado-resp' }, criancas: [],
+  }), 'legado-resp')
+  assert.equal(resolverPreapprovalAtualFamilia({
+    responsavel: {}, criancas: [{ status: 'ativo', mpPreapprovalId: 'legado-filho' }],
+  }), 'legado-filho')
+  assert.equal(resolverPreapprovalAtualFamilia({
+    responsavel: { mpPreapprovalAtualId: 'atual', mpPreapprovalId: 'legado' },
+    criancas: [{ mpPreapprovalId: 'filho' }],
+  }), 'atual')
+  assert.equal(resolverPreapprovalAtualFamilia({
+    responsavel: { mpPreapprovalPendenteId: 'pendente' }, criancas: [],
+  }), null)
+})
+
+test('ajuste cartão: diagnóstico não confirma sem preapproval/status/valor certos', () => {
+  assert.equal(diagnosticarAjusteCartao({
+    temCartao: true, preapprovalId: null, qtdFilhosAtivos: 2,
+  }).motivo, 'sem_preapproval_atual')
+  assert.equal(diagnosticarAjusteCartao({
+    temCartao: true, preapprovalId: 'x', statusPreapproval: 'cancelled',
+    valorContratado: 35, qtdFilhosAtivos: 2,
+  }).motivo, 'preapproval_status_invalido')
+  assert.equal(diagnosticarAjusteCartao({
+    temCartao: true, preapprovalId: 'x', statusPreapproval: 'authorized',
+    valorContratado: 20, qtdFilhosAtivos: 2,
+  }).motivo, 'valor_moeda_divergente')
+  const ok = diagnosticarAjusteCartao({
+    temCartao: true, preapprovalId: 'x', statusPreapproval: 'authorized',
+    valorContratado: 35, moedaContratada: 'BRL', qtdFilhosAtivos: 2,
+  })
+  assert.equal(ok.confirmado, true)
+  assert.equal(ok.valorAlvo, 35)
+})
