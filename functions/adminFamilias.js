@@ -78,26 +78,46 @@ function estadoPlanoFamilia(criancas, responsavel, agora) {
   const filhosCartao = base.filter(c => ['ativa', 'agendada'].includes(c.assinaturaStatus))
   const diagGravado = responsavel?.ajusteCartaoDiagnostico || null
   const preapprovalRegistrado = !!resolverPreapprovalAtualFamilia({ responsavel, criancas })
+  // Diagnóstico de data: recalcula a partir do que foi gravado na
+  // conferência (status/valor/data do MP) e do período pago atual da
+  // família, sem expor ID de pagamento nem e-mail.
+  const periodoPagoAte = base
+    .map(c => paraData(c.cartaoPeriodoPagoAte)).filter(Boolean)
+    .sort((a, b) => b - a)[0] || null
+  const diagnostico = filhosCartao.length ? diagnosticarAjusteCartao({
+    temCartao: true,
+    preapprovalId: preapprovalRegistrado ? 'registrado' : null,
+    statusPreapproval: diagGravado?.statusPreapproval || null,
+    valorContratado: diagGravado?.valorContratado ?? null,
+    moedaContratada: diagGravado?.moedaContratada || 'BRL',
+    qtdFilhosAtivos: diagGravado?.qtdFilhosAtivos || Math.max(1, ativas.length),
+    periodo: diagGravado?.periodo || 'mensal',
+    erroMP: diagGravado?.motivo === 'erro_mp',
+    proximaCobrancaMP: diagGravado?.proximaCobrancaMPInformada == null
+      ? undefined
+      : diagGravado.proximaCobrancaMPInformada
+        ? (diagGravado.proximaCobrancaMP || 'data-invalida')
+        : null,
+    periodoPagoAte,
+    agora,
+  }) : null
   const ajusteCartao = filhosCartao.length ? {
     confirmado: diagGravado?.confirmado === true,
-    pendente: diagGravado?.confirmado !== true,
+    pendente: diagGravado?.confirmado !== true || diagnostico.revisarData,
     motivo: diagGravado?.motivo || (preapprovalRegistrado
       ? 'aguardando_confirmacao_mp' : 'sem_preapproval_atual'),
-    textoAdmin: diagnosticarAjusteCartao({
-      temCartao: true,
-      preapprovalId: preapprovalRegistrado ? 'registrado' : null,
-      statusPreapproval: diagGravado?.statusPreapproval || null,
-      valorContratado: diagGravado?.valorContratado ?? null,
-      moedaContratada: diagGravado?.moedaContratada || 'BRL',
-      qtdFilhosAtivos: diagGravado?.qtdFilhosAtivos || Math.max(1, ativas.length),
-      periodo: diagGravado?.periodo || 'mensal',
-      erroMP: diagGravado?.motivo === 'erro_mp',
-    }).textoAdmin,
+    textoAdmin: diagnostico.textoAdmin,
+    textoDataAdmin: diagnostico.textoDataAdmin,
     qtdFilhosAtivos: diagGravado?.qtdFilhosAtivos || Math.max(1, ativas.length),
     valorAlvo: diagGravado?.valorAlvo || null,
     periodo: diagGravado?.periodo || 'mensal',
     temPreapprovalAtualRegistrado: preapprovalRegistrado,
     statusPreapproval: diagGravado?.statusPreapproval || null,
+    proximaCobrancaMP: diagnostico.proximaCobrancaMP,
+    periodoPagoAte: diagnostico.periodoPagoAte,
+    divergenciaDias: diagnostico.divergenciaDias,
+    dataMPVencida: diagnostico.dataMPVencida,
+    revisarData: diagnostico.revisarData,
     atualizadoEm: iso(diagGravado?.atualizadoEm),
   } : null
   return {
@@ -149,7 +169,9 @@ function alertasFamilia({ status, plano, consentimentoDesligado, agora }) {
   if (!plano.pagante && pixUltimo && pixUltimo <= agora) {
     alertas.push({ tipo: 'renovacao', texto: 'Não renovou: Pix venceu' })
   }
-  if (plano.ajusteCartao?.pendente) {
+  if (plano.ajusteCartao?.revisarData) {
+    alertas.push({ tipo: 'alteracao', texto: `Revisar data do cartão: ${plano.ajusteCartao.textoDataAdmin || plano.ajusteCartao.textoAdmin}` })
+  } else if (plano.ajusteCartao?.pendente) {
     alertas.push({ tipo: 'alteracao', texto: `Ajuste do cartão não confirmado: ${plano.ajusteCartao.textoAdmin}` })
   }
   if (consentimentoDesligado) {
