@@ -367,6 +367,37 @@ test('admin: ajuste cartão pendente aparece sem expor preapproval', () => {
   assert.equal(JSON.stringify(f).includes('mpPreapproval'), false)
 })
 
+test('admin: data do MP vencida vira alerta de revisão mesmo com valor confirmado', () => {
+  const f = resumirFamilia({
+    uid: 'u-legado',
+    responsavel: {
+      nomeResponsavel: 'Pai', email: 'p@x.com', mpPreapprovalId: 'legado-secreto',
+      ajusteCartaoDiagnostico: {
+        confirmado: true, motivo: 'confirmado', statusPreapproval: 'authorized',
+        valorContratado: 35, moedaContratada: 'BRL', qtdFilhosAtivos: 2,
+        valorAlvo: 35, periodo: 'mensal',
+        proximaCobrancaMP: '2026-10-26T15:00:00.000Z',
+        proximaCobrancaMPInformada: true,
+        atualizadoEm: ts('2026-12-31T22:00:00-03:00'),
+      },
+    },
+    criancas: [
+      { id: 'c1', nome: 'Onze', serie: '6ano', assinaturaAtiva: true, assinaturaStatus: 'ativa', plano: 'assinatura', cartaoPeriodoPagoAte: ts('2027-01-29T12:00:00-03:00') },
+      { id: 'c2', nome: 'Riel', serie: '9ano', assinaturaAtiva: true, assinaturaStatus: 'ativa', plano: 'assinatura', cartaoPeriodoPagoAte: ts('2027-01-29T12:00:00-03:00') },
+    ], progressos: {}, agora: new Date('2027-01-01T10:00:00-03:00'),
+  })
+  assert.equal(f.plano.ajusteCartao.confirmado, true)
+  assert.equal(f.plano.ajusteCartao.revisarData, true)
+  assert.equal(f.plano.ajusteCartao.pendente, true)
+  assert.equal(f.plano.ajusteCartao.dataMPVencida, true)
+  assert.equal(f.plano.ajusteCartao.divergenciaDias, -95)
+  assert.match(f.plano.ajusteCartao.textoAdmin, /26\/10\/2026 \(já vencida\)/)
+  assert.match(f.plano.ajusteCartao.textoAdmin, /Período pago no EduPlay até 29\/01\/2027/)
+  assert.ok(f.alertas.some(a => /Revisar data do cartão/.test(a.texto)))
+  assert.equal(JSON.stringify(f).includes('legado-secreto'), false)
+  assert.equal(JSON.stringify(f).includes('mpPreapproval'), false)
+})
+
 test('admin separa cadastro/teste da família da entrada de cada filho', () => {
   const f = resumirFamilia({
     uid: 'familia-antiga',

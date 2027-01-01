@@ -660,4 +660,81 @@ test('ajuste cartão: diagnóstico não confirma sem preapproval/status/valor ce
   })
   assert.equal(ok.confirmado, true)
   assert.equal(ok.valorAlvo, 35)
+  // Sem conferir a data, nenhum alerta de data é inventado.
+  assert.equal(ok.revisarData, false)
+  assert.equal(ok.textoDataAdmin, null)
+})
+
+test('ajuste cartão: data do MP vencida/divergente gera revisão sem expor ID', () => {
+  // Caso real: assinatura legada, MP guardava 26/out/2026 e o período
+  // pago no EduPlay ia até 29/01/2027; valor R$ 35 já confirmado.
+  const d = diagnosticarAjusteCartao({
+    temCartao: true, preapprovalId: 'legado-secreto', statusPreapproval: 'authorized',
+    valorContratado: 35, moedaContratada: 'BRL', qtdFilhosAtivos: 2,
+    proximaCobrancaMP: '2026-10-26T12:00:00-03:00',
+    periodoPagoAte: '2027-01-29T12:00:00-03:00',
+    agora: new Date('2027-01-01T10:00:00-03:00'),
+  })
+  assert.equal(d.confirmado, true)
+  assert.equal(d.revisarData, true)
+  assert.equal(d.pendente, true)
+  assert.equal(d.dataMPVencida, true)
+  assert.equal(d.divergenciaDias, -95)
+  assert.equal(d.proximaCobrancaMP, '2026-10-26T15:00:00.000Z')
+  assert.equal(d.periodoPagoAte, '2027-01-29T15:00:00.000Z')
+  assert.match(d.textoAdmin, /26\/10\/2026 \(já vencida\)/)
+  assert.match(d.textoAdmin, /Período pago no EduPlay até 29\/01\/2027/)
+  assert.match(d.textoAdmin, /Diferença de 95 dia\(s\)/)
+  assert.match(d.textoAdmin, /Revisar/)
+  assert.equal(JSON.stringify(d).includes('legado-secreto'), false)
+})
+
+test('ajuste cartão: data do MP alinhada não gera revisão', () => {
+  const base = {
+    temCartao: true, preapprovalId: 'x', statusPreapproval: 'authorized',
+    valorContratado: 35, moedaContratada: 'BRL', qtdFilhosAtivos: 2,
+    periodoPagoAte: '2027-01-29T12:00:00-03:00',
+    agora: new Date('2027-01-01T10:00:00-03:00'),
+  }
+  const igual = diagnosticarAjusteCartao({
+    ...base, proximaCobrancaMP: '2027-01-29T12:00:00-03:00',
+  })
+  assert.equal(igual.revisarData, false)
+  assert.equal(igual.pendente, false)
+  assert.equal(igual.divergenciaDias, 0)
+  // Deslocamento pequeno (fim de semana) é tolerado.
+  const perto = diagnosticarAjusteCartao({
+    ...base, proximaCobrancaMP: '2027-02-01T12:00:00-03:00',
+  })
+  assert.equal(perto.revisarData, false)
+  assert.equal(perto.divergenciaDias, 3)
+  // Acima do limite, revisa mesmo sem estar vencida.
+  const longe = diagnosticarAjusteCartao({
+    ...base, proximaCobrancaMP: '2027-02-20T12:00:00-03:00',
+  })
+  assert.equal(longe.revisarData, true)
+  assert.equal(longe.dataMPVencida, false)
+})
+
+test('ajuste cartão: data do MP ausente ou inválida gera revisão', () => {
+  const base = {
+    temCartao: true, preapprovalId: 'x', statusPreapproval: 'authorized',
+    valorContratado: 35, moedaContratada: 'BRL', qtdFilhosAtivos: 2,
+    periodoPagoAte: '2027-01-29T12:00:00-03:00',
+    agora: new Date('2027-01-01T10:00:00-03:00'),
+  }
+  const ausente = diagnosticarAjusteCartao({ ...base, proximaCobrancaMP: null })
+  assert.equal(ausente.revisarData, true)
+  assert.equal(ausente.proximaCobrancaMP, null)
+  assert.equal(ausente.proximaCobrancaMPInformada, false)
+  assert.match(ausente.textoAdmin, /não informou a data/)
+  const invalida = diagnosticarAjusteCartao({ ...base, proximaCobrancaMP: 'nao-e-data' })
+  assert.equal(invalida.revisarData, true)
+  assert.equal(invalida.proximaCobrancaMPInformada, true)
+  assert.match(invalida.textoAdmin, /data de próxima cobrança inválida/)
+  // Pausada não cobra: sem alerta de data.
+  const pausada = diagnosticarAjusteCartao({
+    ...base, statusPreapproval: 'paused', proximaCobrancaMP: null,
+  })
+  assert.equal(pausada.revisarData, false)
 })

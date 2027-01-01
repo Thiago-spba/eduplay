@@ -3317,6 +3317,17 @@ async function registrarPagamentoRevisao({ tipo, id, motivo, recurso }) {
 }
 
 
+// Período já pago do cartão da família (maior cartaoPeriodoPagoAte
+// entre os filhos ativos), para o diagnóstico do Admin comparar com a
+// próxima cobrança guardada no Mercado Pago. Só leitura.
+function periodoPagoAteFamilia(criancasDados = []) {
+  const datas = (Array.isArray(criancasDados) ? criancasDados : [])
+    .filter(c => c && c.status !== 'inativo')
+    .map(c => paraDataServidor(c.cartaoPeriodoPagoAte))
+    .filter(Boolean)
+  return datas.length ? new Date(Math.max(...datas.map(d => d.getTime()))) : null
+}
+
 async function gravarDiagnosticoAjusteCartao(uid, diagnostico) {
   if (!uid || !diagnostico) return
   const { textoAdmin, ...seguro } = diagnostico
@@ -4532,8 +4543,7 @@ async function buscarRecursoMP(tipo, id) {
   return resp.json()
 }
 async function ajustarValorCartaoFamiliaDiaria(respDoc, preapprovalId, assinatura) {
-  if (!preapprovalId || !assinatura ||
-      !['authorized', 'pending', 'paused'].includes(assinatura.status)) return false
+  if (!preapprovalId || !assinatura) return false
   const responsavel = respDoc.data() || {}
   const criancasSnap = await db.collection('criancas')
     .where('parentId', '==', respDoc.id).get()
@@ -4556,7 +4566,27 @@ async function ajustarValorCartaoFamiliaDiaria(respDoc, preapprovalId, assinatur
     valorContratado: assinatura.auto_recurring?.transaction_amount,
     moedaContratada: assinatura.auto_recurring?.currency_id || 'BRL',
   })
-  if (!ajuste.precisaAjuste) return false
+  // Diagnóstico do Admin (só leitura): status, valor e a data da
+  // próxima cobrança guardada no MP comparada ao período já pago.
+  // Gravado mesmo sem ajuste de valor, para a divergência de data
+  // aparecer no Admin sem depender de a família abrir o painel.
+  const gravarDiagnosticoDiario = (valorContratado) =>
+    gravarDiagnosticoAjusteCartao(respDoc.id, diagnosticarAjusteCartao({
+      temCartao: true, preapprovalId, statusPreapproval: assinatura.status,
+      valorContratado,
+      moedaContratada: assinatura.auto_recurring?.currency_id || 'BRL',
+      qtdFilhosAtivos: ajuste.qtdFilhos, periodo,
+      proximaCobrancaMP: assinatura.next_payment_date ?? null,
+      periodoPagoAte: periodoPagoAteFamilia(ativos.map(d => d.data())),
+    }))
+  if (!['authorized', 'pending', 'paused'].includes(assinatura.status)) {
+    await gravarDiagnosticoDiario(assinatura.auto_recurring?.transaction_amount ?? null)
+    return false
+  }
+  if (!ajuste.precisaAjuste) {
+    await gravarDiagnosticoDiario(assinatura.auto_recurring?.transaction_amount ?? null)
+    return false
+  }
   const resp = await fetchMP(
     `https://api.mercadopago.com/preapproval/${encodeURIComponent(preapprovalId)}`,
     { method: 'PUT', headers: headersMP(),
@@ -4569,6 +4599,7 @@ async function ajustarValorCartaoFamiliaDiaria(respDoc, preapprovalId, assinatur
     atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
   }, { merge: true }))
   await batch.commit()
+  await gravarDiagnosticoDiario(ajuste.valorAlvo)
   return true
 }
 
@@ -6935,6 +6966,8 @@ exports.sincronizarTrialResponsavel = onCall({ enforceAppCheck: EXIGIR_APP_CHECK
           temCartao: true, preapprovalId, statusPreapproval: assinatura.status,
           valorContratado: novoValor, moedaContratada: 'BRL',
           qtdFilhosAtivos: qtd, periodo,
+          proximaCobrancaMP: assinatura.next_payment_date ?? null,
+          periodoPagoAte: periodoPagoAteFamilia(ativos.map(d => d.data())),
         }))
         if (ajusteConfirmadoMP.precisaAjuste) {
           avisoPreco = `Valor da próxima cobrança no cartão ajustado para ${qtd} ${qtd === 1 ? 'filho' : 'filhos'}.`

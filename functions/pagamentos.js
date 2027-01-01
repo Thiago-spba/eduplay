@@ -274,10 +274,26 @@ const TEXTOS_DIAGNOSTICO_AJUSTE_CARTAO = {
   erro_mp: 'Mercado Pago recusou ou não respondeu à conferência/ajuste do valor.',
   confirmado: 'Próxima cobrança confirmada no Mercado Pago.',
 }
+// Divergência tolerada entre a próxima cobrança que o Mercado Pago
+// guarda (next_payment_date) e o período já pago no EduPlay. O MP pode
+// deslocar o débito alguns dias (fim de semana/feriado); acima disso,
+// ou com a data do MP já vencida, o Admin precisa revisar — foi assim
+// que um e-mail do MP saiu com data de meses atrás (assinatura legada
+// com next_payment_date velha). O diagnóstico só avisa: nunca altera
+// a assinatura nem tenta "corrigir" a data no MP.
+const LIMITE_DIVERGENCIA_DATA_CARTAO_DIAS = 7
+const dataCurtaAdmin = (d) => d
+  ? d.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : null
+
 function diagnosticarAjusteCartao({
   temCartao = false, preapprovalId = null, statusPreapproval = null,
   valorContratado = null, moedaContratada = MOEDA_PLANO,
   qtdFilhosAtivos = 1, periodo = 'mensal', erroMP = false,
+  // undefined = data não conferida nesta chamada (sem alerta);
+  // null = conferida e o MP não informou; string/Date/Timestamp = valor do MP.
+  proximaCobrancaMP = undefined,
+  periodoPagoAte = null,
+  agora = new Date(),
 } = {}) {
   const qtd = Math.max(1, Math.floor(Number(qtdFilhosAtivos)) || 1)
   const periodoEfetivo = periodo === 'anual' ? 'anual' : 'mensal'
@@ -296,11 +312,52 @@ function diagnosticarAjusteCartao({
       moedaContratada === MOEDA_PLANO) {
     motivo = 'confirmado'
   }
+  // ── Conferência da data ──────────────────────────────────────────
+  // Compara a próxima cobrança guardada no MP com o período já pago
+  // confirmado por débito aprovado no EduPlay (cartaoPeriodoPagoAte).
+  const agoraData = paraData(agora) || new Date()
+  const dataConferida = proximaCobrancaMP !== undefined
+  const dataMP = dataConferida ? paraData(proximaCobrancaMP) : null
+  const dataMPInvalida = dataConferida && proximaCobrancaMP != null && !dataMP
+  const pagoAte = paraData(periodoPagoAte)
+  const divergenciaDias = dataMP && pagoAte
+    ? Math.round((dataMP.getTime() - pagoAte.getTime()) / 86400000) : null
+  const dataMPVencida = !!dataMP && dataMP.getTime() <= agoraData.getTime()
+  const statusComCobranca = ['authorized', 'pending'].includes(statusPreapproval)
+  const revisarData = temCartao && !!preapprovalId && dataConferida &&
+    statusComCobranca && !erroMP && (
+      dataMPInvalida || !dataMP || dataMPVencida ||
+      (divergenciaDias !== null &&
+        Math.abs(divergenciaDias) > LIMITE_DIVERGENCIA_DATA_CARTAO_DIAS))
+  let textoDataAdmin = null
+  if (dataConferida && temCartao && preapprovalId && statusPreapproval) {
+    const partes = []
+    if (dataMP) {
+      partes.push(`Data da próxima cobrança no Mercado Pago: ${dataCurtaAdmin(dataMP)}${dataMPVencida ? ' (já vencida)' : ''}.`)
+    } else if (dataMPInvalida) {
+      partes.push('O Mercado Pago informou uma data de próxima cobrança inválida.')
+    } else {
+      partes.push('O Mercado Pago não informou a data da próxima cobrança.')
+    }
+    if (pagoAte) {
+      partes.push(`Período pago no EduPlay até ${dataCurtaAdmin(pagoAte)}.`)
+    }
+    if (divergenciaDias !== null && divergenciaDias !== 0) {
+      partes.push(`Diferença de ${Math.abs(divergenciaDias)} dia(s) entre as duas datas.`)
+    }
+    if (revisarData) {
+      partes.push('Revisar: a data do Mercado Pago pode estar antiga e sair errada em e-mail para a família. Não alteramos a assinatura automaticamente.')
+    }
+    textoDataAdmin = partes.join(' ')
+  }
   return {
     confirmado: motivo === 'confirmado',
-    pendente: temCartao && motivo !== 'confirmado',
+    pendente: temCartao && (motivo !== 'confirmado' || revisarData),
     motivo,
-    textoAdmin: TEXTOS_DIAGNOSTICO_AJUSTE_CARTAO[motivo],
+    textoAdmin: textoDataAdmin
+      ? `${TEXTOS_DIAGNOSTICO_AJUSTE_CARTAO[motivo]} ${textoDataAdmin}`
+      : TEXTOS_DIAGNOSTICO_AJUSTE_CARTAO[motivo],
+    textoDataAdmin,
     qtdFilhosAtivos: qtd,
     periodo: periodoEfetivo,
     valorAlvo,
@@ -308,6 +365,12 @@ function diagnosticarAjusteCartao({
     statusPreapproval: statusPreapproval || null,
     valorContratado: valorContratado == null ? null : Number(valorContratado),
     moedaContratada: moedaContratada || null,
+    proximaCobrancaMP: dataMP ? dataMP.toISOString() : null,
+    proximaCobrancaMPInformada: dataConferida ? proximaCobrancaMP != null : null,
+    periodoPagoAte: pagoAte ? pagoAte.toISOString() : null,
+    divergenciaDias,
+    dataMPVencida,
+    revisarData,
   }
 }
 
@@ -905,4 +968,5 @@ module.exports = {
   resolverPreapprovalAtualFamilia,
   diagnosticarAjusteCartao,
   TEXTOS_DIAGNOSTICO_AJUSTE_CARTAO,
+  LIMITE_DIVERGENCIA_DATA_CARTAO_DIAS,
 }
