@@ -2966,6 +2966,20 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
     if (userPai?.email && !emailCartao) setEmailCartao(userPai.email);
   }, [userPai?.email]);
   const pagandoRef = useRef(false);
+  // Token da tentativa de checkout: mantido entre retries (rede caiu,
+  // tocou de novo) para o servidor reusar a mesma chave de
+  // idempotência no Mercado Pago e não criar outro QR/assinatura.
+  // Limpo no sucesso; mudar método/período/escolha gera token novo
+  // porque a chave do servidor inclui esses parâmetros.
+  const tentativaCheckoutRef = useRef("");
+  const tokenTentativaCheckout = () => {
+    if (!tentativaCheckoutRef.current) {
+      tentativaCheckoutRef.current =
+        (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`)
+          .replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64);
+    }
+    return tentativaCheckoutRef.current;
+  };
   const [agoraPix, setAgoraPix] = useState(Date.now());
   const [retornoCartao] = useState(() =>
     typeof window !== "undefined" &&
@@ -3011,8 +3025,10 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
           nomeResponsavel: userPai?.displayName || "Responsável",
           periodo,
           filhosSelecionadosIds: filhosAtivos.length ? selecionadosIds : undefined,
+          tentativaId: tokenTentativaCheckout(),
         });
         if (r.data?.qrCode) {
+          tentativaCheckoutRef.current = "";
           setPixData(r.data);
         } else {
           setErro("Não foi possível gerar o PIX agora. Tente novamente em instantes.");
@@ -3025,8 +3041,10 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
           nomeResponsavel: userPai?.displayName || "Responsável",
           periodo,
           filhosSelecionadosIds: filhosAtivos.length ? selecionadosIds : undefined,
+          tentativaId: tokenTentativaCheckout(),
         });
         if (r.data?.checkoutUrl) {
+          tentativaCheckoutRef.current = "";
           setPrimeiraCobrancaEm(r.data.primeiraCobrancaEm || "");
           // window.open depois do await pode ser bloqueado como pop-up:
           // sem checar, o toque parecia não fazer nada.

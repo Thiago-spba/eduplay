@@ -65,6 +65,27 @@ const anonimo = () => env.unauthenticatedContext().firestore();
 test("criança com acesso ativo atualiza feita e feitaEm", async () => {
   await assertSucceeds(updateDoc(doc(crianca(), MISSAO("ONZE")), { feita: true, feitaEm: serverTimestamp() }));
 });
+test("conclusão forjada: feitaEm retroativo/texto e feita sem carimbo são negados", async () => {
+  const ref = doc(crianca(), MISSAO("ONZE"));
+  const ontem = Timestamp.fromMillis(Date.now() - 864e5);
+  await assertFails(updateDoc(ref, { feita: true, feitaEm: ontem }));
+  await assertFails(updateDoc(ref, { feita: true, feitaEm: "2026-12-01T12:00:00Z" }));
+  await assertFails(updateDoc(ref, { feita: true }));
+  await assertFails(updateDoc(ref, { feitaEm: serverTimestamp() }));
+  await assertSucceeds(updateDoc(ref, { feita: true, feitaEm: serverTimestamp() }));
+  // Não desfaz conclusão pelo cliente.
+  await assertFails(updateDoc(ref, { feita: false, feitaEm: serverTimestamp() }));
+});
+test("progresso: contadores críticos não saltam nem nascem grandes", async () => {
+  const ref = doc(crianca(), "progresso/ONZE");
+  await assertSucceeds(updateDoc(ref, { missoesFeitas: 2, atualizadoEm: serverTimestamp() }));
+  await assertFails(updateDoc(ref, { missoesFeitas: 100 }));
+  await assertFails(updateDoc(ref, { xpBonusTotal: 500 }));
+  await assertSucceeds(updateDoc(ref, { xpBonusTotal: 10, atualizadoEm: serverTimestamp() }));
+  await assertFails(updateDoc(ref, { xpBonusTotal: 25 }));
+  await assertFails(setDoc(doc(crianca(), "progresso/xyz789"),
+    { missoesFeitas: 50, xpBonusTotal: 500 }, { merge: true }));
+});
 test("criança com acesso ativo atualiza etapasFeitas e notasEtapas", async () => {
   await assertSucceeds(updateDoc(doc(crianca(), MISSAO("ONZE")), { etapasFeitas: ETAPAS_OK, notasEtapas: NOTAS_OK }));
 });

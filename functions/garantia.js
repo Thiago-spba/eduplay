@@ -60,7 +60,14 @@ function avaliarGarantia({ primeiroPagamentoEm, agora = new Date(), missoes = []
     const porDia = {}
     for (const m of missoes) {
       if (m.criancaId !== id || m.feita !== true) continue
-      const feitaEm = paraData(m.feitaEm); if (!feitaEm) continue
+      // Só carimbo de servidor conta: Timestamp do Firestore (toDate)
+      // ou Date. Texto/número gravado pelo cliente não prova missão
+      // feita naquele dia — era o caminho de forjar a garantia com
+      // feitaEm retroativo. As rules também exigem feitaEm ==
+      // request.time na conclusão; aqui é a segunda trava.
+      const bruto = m.feitaEm
+      if (!bruto || (typeof bruto.toDate !== 'function' && !(bruto instanceof Date))) continue
+      const feitaEm = paraData(bruto); if (!feitaEm) continue
       const iso = diaISO_SP(feitaEm)
       if (dias.includes(iso)) porDia[iso] = (porDia[iso] || 0) + 1
     }
