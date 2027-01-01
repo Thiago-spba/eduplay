@@ -20,6 +20,7 @@ import { validarArquivoFoto, mensagemErroFoto, fotoParaDataUrl, LIMITE_DATA_URL_
 import { textoChaveEntrada, textoPlano, textoAssinaturaAgendada } from "../utils/textoAcesso";
 import { avisoRenovacaoPix } from "../utils/renovacaoPix";
 import { avisoCarenciaCartao } from "../utils/carenciaCartao";
+import { avisoTrialCadastro } from "../utils/avisoTrialCadastro";
 import { agregarHistoricoOrientacao, sugestoesOrientacao, montarTextoWhatsAppOrientacao, montarTextoWhatsAppUltimaOrientacao } from "../utils/orientacaoFamilia";
 import { validarEmailPagamento } from "../utils/emailPagamento";
 import { filhosAtivosDe, qtdFilhosAtivosDe, podeAdicionarFilho } from "../utils/familia";
@@ -3346,12 +3347,26 @@ export default function PaisPage({ userPai, timer }) {
   const [editarSerie, setEditarSerie] = useState("6ano");
   const [salvandoEdicaoFilho, setSalvandoEdicaoFilho] = useState(false);
   const [erroEditarFilho, setErroEditarFilho] = useState("");
+  // Estado do teste grátis confirmado pelo servidor (e-mail/aparelho),
+  // para o aviso do cadastro não prometer teste a quem já usou.
+  const [trialServidor, setTrialServidor] = useState({ conhecido: false, inicio: null, jaUsado: false });
+  const registrarTrialServidor = (dados) => {
+    if (!dados || typeof dados !== "object") return;
+    setTrialServidor({
+      conhecido: true,
+      inicio: dados.trialInicio || null,
+      jaUsado: dados.trialJaUsado === true,
+    });
+  };
   const [msgEditarFilho, setMsgEditarFilho] = useState("");
   // Ao abrir o painel: trial do responsável sincronizado/espelhado e PIN
   // antigo migrado para fora do documento da criança (silencioso).
   useEffect(() => {
     sincronizarTrialComAparelho()
-      .then((dados) => { if (dados?.avisoPreco) setAvisoPreco(dados.avisoPreco); })
+      .then((dados) => {
+        registrarTrialServidor(dados);
+        if (dados?.avisoPreco) setAvisoPreco(dados.avisoPreco);
+      })
       .catch(() => {});
     httpsCallable(functions, "migrarPinParental")({}).catch(() => {});
   }, []);
@@ -3962,6 +3977,7 @@ export default function PaisPage({ userPai, timer }) {
       // Aguarda a sincronização para a criança já nascer com o relógio
       // certo — inclusive quem já usou o teste com este e-mail.
       const sincronizacao = await sincronizarTrialComAparelho().catch(() => null);
+      registrarTrialServidor(sincronizacao);
       if (sincronizacao?.avisoPreco) setAvisoPreco(sincronizacao.avisoPreco);
       setFilhos((prev) => [...prev, ...novos]);
       setFilho(novos[0]);
@@ -4726,8 +4742,31 @@ export default function PaisPage({ userPai, timer }) {
             </h1>
             <p style={{ fontSize: "0.85rem", color: c.textoSub, margin: 0, lineHeight: 1.5 }}>
               Cada filho recebe um link exclusivo. Plano família:{" "}
-              {tabelaPrecosTexto()} — com 5 dias úteis grátis para conhecer.
+              {tabelaPrecosTexto()}.
             </p>
+            {(() => {
+              const planosFamilia = filhos.filter((f) => f.status !== "inativo").map((f) => planoAtivoCliente(f));
+              const avisoTrial = avisoTrialCadastro({
+                temPlanoPagoOuAgendado: planosFamilia.some((plano) => plano.ativo || plano.cartaoAgendado),
+                cartaoAgendado: planosFamilia.some((plano) => plano.cartaoAgendado),
+                diasTrial,
+                trialInicio: trialServidor.inicio,
+                trialJaUsado: trialServidor.jaUsado,
+                trialConhecido: trialServidor.conhecido,
+              });
+              return (
+                <p
+                  role="note"
+                  style={{
+                    fontSize: "0.82rem", color: c.texto, margin: "12px 0 0", lineHeight: 1.55,
+                    background: c.card, border: `1.5px solid ${c.accent}`, borderRadius: 12,
+                    padding: "10px 12px", textAlign: "left", boxSizing: "border-box",
+                  }}
+                >
+                  {avisoTrial.texto}
+                </p>
+              );
+            })()}
           </div>
           <div
             style={{

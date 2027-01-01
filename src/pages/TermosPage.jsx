@@ -190,12 +190,15 @@ export default function TermosPage() {
             concordado com estes Termos.
           </P>
           <P>
-            O EduPlay funciona assim: primeiro h&#225; um per&#237;odo de teste
-            gratuito por um per&#237;odo de teste de{" "}
-            <strong style={{ color: cor.titulo }}>5 dias &#250;teis</strong>, iniciado
-            ap&#243;s o cadastro do respons&#225;vel via{" "}
-            <strong style={{ color: cor.titulo }}>Google Login</strong> — sem
-            exig&#234;ncia de cart&#227;o de cr&#233;dito. A continuidade do
+            O EduPlay funciona assim: primeiro há um período de teste
+            gratuito de{" "}
+            <strong style={{ color: cor.titulo }}>5 dias úteis</strong>,
+            uma única vez por responsável, iniciado quando o primeiro
+            perfil de filho é criado — sem exigência de cartão de crédito.
+            O mesmo teste cobre até 3 filhos cadastrados durante esse
+            período, todos com o mesmo vencimento; filho adicionado depois
+            do fim do teste não ganha um novo teste grátis e entra somente
+            com o plano pago da família. A continuidade do
             acesso depois do teste exige uma{" "}
             <strong style={{ color: cor.titulo }}>
               assinatura paga, mensal ou anual
@@ -303,11 +306,14 @@ export default function TermosPage() {
             aos seus pr&#243;prios termos de servi&#231;o.
           </P>
           <P>
-            O per&#237;odo de{" "}
-            <strong style={{ color: cor.titulo }}>5 dias &#250;teis gratuitos</strong>{" "}
-            n&#227;o exige cadastro de cart&#227;o. A cobran&#231;a s&#243;
-            ocorre ap&#243;s contrata&#231;&#227;o expressa pelo
-            respons&#225;vel.
+            O período de{" "}
+            <strong style={{ color: cor.titulo }}>5 dias úteis gratuitos</strong>{" "}
+            é uma única vez por responsável, começa quando o primeiro
+            perfil de filho é criado e cobre até 3 filhos cadastrados
+            durante esse mesmo período, todos com o mesmo vencimento.
+            Filho adicionado depois do fim do teste não ganha um novo
+            teste grátis. O teste não exige cadastro de cartão e a
+            cobrança só ocorre após contratação expressa pelo responsável.
           </P>
           <P>
             <strong style={{ color: cor.titulo }}>
