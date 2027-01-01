@@ -4,7 +4,7 @@ const { defineSecret } = require('firebase-functions/params')
 const Anthropic = require('@anthropic-ai/sdk')
 const admin = require('firebase-admin')
 const crypto = require('crypto')
-const { planoValido, cartaoAtivo, cartaoAgendado, cartaoCanceladoComAcesso, pixValido, expiracaoPix, diasUteisTrial } = require('./plano')
+const { planoValido, planoPagoValido, cartaoAtivo, cartaoAgendado, cartaoCanceladoComAcesso, pixValido, expiracaoPix, diasUteisTrial } = require('./plano')
 const {
   validarAssinaturaWebhookMP, decidirPagamento, decidirPreapproval,
   decidirCobrancaCartao, chaveEventoMP, camposPlanoFamilia,
@@ -21,6 +21,10 @@ const { ehAdminToken, idFilaRevisao, montarItemFila, itemParaTela } = require('.
 const { validarExclusaoFilho, validarPrazoExclusao } = require('./excluirFilho')
 const { validarEdicaoFilho } = require('./editarFilho')
 const { primeiroPagamentoDe, avaliarGarantia } = require('./garantia')
+const {
+  hashId, normalizarSelecaoPrimeiroPagamento, validarSelecaoNoWebhook,
+  camposInativacaoGuardado, validarReativacaoGuardado,
+} = require('./escolhaFilhos')
 const { exigirAppCheck } = require('./appcheck')
 const { iaIndisponivel } = require('./iaIndisponivel')
 const { estadoDescanso, ehFeriadoNacionalISO, ehSextaSP, hojeISO_SP, segundaDaSemanaISO, proximaSegundaISO, bimestreEfetivo, ehFeriasEscolaresISO, continuarNasFerias, serieEfetiva, serieAutomatica, serieManualValida, anoLetivoAtual, ancoraSerieAutomatica, dadosVoltarAutomatico } = require('./calendario')
@@ -2058,13 +2062,12 @@ async function processarPushPais(agora = new Date()) {
       if (!consentimentoMensagensAtivo(resp)) continue
       const tokens = tokensPushValidos(resp)
       if (!tokens.length) continue
-      const criancaSnap = await db.collection('criancas').where('parentId', '==', respDoc.id).limit(1).get()
-      if (criancaSnap.empty) continue
-      const crianca = criancaSnap.docs[0]
-      // Sem plano válido (trial vencido e sem assinatura) não gera resumo:
-      // antes gerava toda semana para sempre, mesmo sem nenhum estudo, e o
-      // painel acumulava resumos vazios de conta pendente.
-      if (!planoValido(crianca.data(), agora, { trialInicioResponsavel: await trialInicioDoResponsavel(respDoc.id) })) continue
+      const criancaSnap = await db.collection('criancas').where('parentId', '==', respDoc.id).get()
+      const trialInicioResponsavel = await trialInicioDoResponsavel(respDoc.id)
+      const crianca = criancaSnap.docs.find(d =>
+        d.data().status !== 'inativo' &&
+        planoValido(d.data(), agora, { trialInicioResponsavel }))
+      if (!crianca) continue
       const decisao = decidirPush({
         ferias: ehFeriasEscolaresISO(hojeISO) && !continuarNasFerias(crianca.data()),
         diaSemana,
@@ -2461,10 +2464,10 @@ exports.enviarLembretesPush = onSchedule(
         if (resp.status === 'inativo' || resp.status === 'excluido' || !tipo) continue
         const tokens = tokensPushValidos(resp)
         if (!tokens.length) continue
-        const criancaSnap = await db.collection('criancas').where('parentId', '==', respDoc.id).limit(1).get()
-        if (criancaSnap.empty) continue
-        const crianca = criancaSnap.docs[0]
-        if (!planoValido(crianca.data(), new Date())) continue
+        const criancaSnap = await db.collection('criancas').where('parentId', '==', respDoc.id).get()
+        const crianca = criancaSnap.docs.find(d =>
+          d.data().status !== 'inativo' && planoValido(d.data(), new Date()))
+        if (!crianca) continue
         const nome = (crianca.data().nome || 'Seu filho').split(' ')[0]
         const hojeISO = fmtDataSPServ(new Date())
         const segundaISO = segundaDaSemanaISO(hojeISO)
@@ -2799,10 +2802,26 @@ async function cancelarCheckoutCartaoPendente(parentId) {
   const limparPendente = async () => {
     await db.runTransaction(async (tx) => {
       const ref = db.collection('responsaveis').doc(parentId)
-      const snap = await tx.get(ref)
+      const checkoutRef = db.collection('checkoutPendentes')
+        .doc(`preapproval_${pendenteId}`)
+      const [snap, checkoutSnap] = await Promise.all([
+        tx.get(ref), tx.get(checkoutRef),
+      ])
       if (snap.exists && String(snap.data().mpPreapprovalPendenteId) === String(pendenteId)) {
+        const selecaoPendente = snap.data().selecaoPrimeiroPagamentoPendente
         tx.set(ref, {
           mpPreapprovalPendenteId: null,
+          ...(selecaoPendente &&
+              String(selecaoPendente.checkoutId) === String(pendenteId)
+            ? { selecaoPrimeiroPagamentoPendente: null } : {}),
+          atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+        }, { merge: true })
+      }
+      if (checkoutSnap.exists &&
+          checkoutSnap.data().estado !== 'aguardando_primeira_cobranca') {
+        tx.set(checkoutRef, {
+          estado: 'invalidado',
+          'selecaoPrimeiroPagamento.estado': 'invalidado',
           atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
         }, { merge: true })
       }
@@ -2828,9 +2847,36 @@ async function cancelarCheckoutCartaoPendente(parentId) {
   return { sincronizado: false }
 }
 
-async function registrarCheckoutPendente({ tipo, id, codigoAcesso, parentId, validadeDias, periodo = 'mensal', valorEsperado = null, qtdFilhos = 1, primeiraCobrancaEm = null, referencia = null }) {
+async function registrarCheckoutPendente({ tipo, id, codigoAcesso, parentId, validadeDias, periodo = 'mensal', valorEsperado = null, qtdFilhos = 1, primeiraCobrancaEm = null, referencia = null, selecao = null }) {
   const agora = new Date()
   const batch = db.batch()
+  // Novo Pix substitui o QR anterior: pagar o antigo não aplica uma
+  // seleção diferente da atual — cai em revisão (falha fechado).
+  if (tipo === 'pix' || selecao?.naoMantidosIds?.length) {
+    const respAnterior = await db.collection('responsaveis').doc(parentId).get()
+    const pixAnteriorId = respAnterior.exists
+      ? respAnterior.data().pixPaymentPendenteId : null
+    if (pixAnteriorId && String(pixAnteriorId) !== String(id)) {
+      batch.set(db.collection('checkoutPendentes').doc(`pix_${pixAnteriorId}`), {
+        estado: 'substituido',
+        substituidoEm: admin.firestore.Timestamp.fromDate(agora),
+        'selecaoPrimeiroPagamento.estado': 'substituido',
+      }, { merge: true })
+    }
+  }
+  const selecaoGravada = selecao ? {
+    versao: 1,
+    mantidosHashes: selecao.mantidosHashes,
+    naoMantidosHashes: selecao.naoMantidosHashes,
+    mantidosNomes: selecao.mantidosNomes || [],
+    naoMantidosNomes: selecao.naoMantidosNomes || [],
+    qtdFilhos: selecao.qtdFilhos,
+    valorEsperado: selecao.valor,
+    periodo: selecao.periodo,
+    metodo: tipo,
+    estado: 'aguardando_pagamento',
+    criadoEm: admin.firestore.Timestamp.fromDate(agora),
+  } : null
   batch.set(db.collection('checkoutPendentes').doc(`${tipo}_${id}`), {
     tipo,
     // Hash, não o código: o vínculo confere o external_reference sem
@@ -2847,6 +2893,9 @@ async function registrarCheckoutPendente({ tipo, id, codigoAcesso, parentId, val
     primeiraCobrancaEm: primeiraCobrancaEm
       ? admin.firestore.Timestamp.fromDate(primeiraCobrancaEm) : null,
     parentId,
+    estado: 'aguardando_pagamento',
+    metodo: tipo,
+    selecaoPrimeiroPagamento: selecaoGravada,
     criadoEm: admin.firestore.Timestamp.fromDate(agora),
     expiraEm: admin.firestore.Timestamp.fromDate(
       new Date(agora.getTime() + validadeDias * 24 * 60 * 60 * 1000)),
@@ -2854,6 +2903,12 @@ async function registrarCheckoutPendente({ tipo, id, codigoAcesso, parentId, val
   const campoPendente = tipo === 'pix' ? 'pixPaymentPendenteId' : 'mpPreapprovalPendenteId'
   batch.set(db.collection('responsaveis').doc(parentId), {
     [campoPendente]: id,
+    ...(selecaoGravada ? {
+      selecaoPrimeiroPagamentoPendente: {
+        ...selecaoGravada,
+        checkoutId: String(id),
+      },
+    } : {}),
     atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
   }, { merge: true })
   await batch.commit()
@@ -2874,13 +2929,18 @@ async function precoDaFamilia(parentId, periodo) {
 // confiar no cliente): filhos ativos, cartão ativo/agendado e a
 // primeira cobrança sem duplicar período já pago no Pix.
 async function estadoPagamentoFamilia(parentId, agora = new Date()) {
-  const snap = await db.collection('criancas')
-    .where('parentId', '==', parentId)
-    .get()
-  const criancas = snap.docs.map(d => d.data())
-    .filter(c => c.status !== 'inativo')
+  const [snap, respSnap] = await Promise.all([
+    db.collection('criancas').where('parentId', '==', parentId).get(),
+    db.collection('responsaveis').doc(parentId).get(),
+  ])
+  const responsavel = respSnap.exists ? respSnap.data() : {}
+  const todas = snap.docs.map(d => ({ id: d.id, ...d.data() }))
+  const criancas = todas.filter(c => c.status !== 'inativo')
   return {
     criancas,
+    todasCriancas: todas,
+    responsavel,
+    primeiroPagamentoEm: primeiroPagamentoDe({ responsavel, criancas: todas }),
     qtdFilhos: Math.max(1, contarFilhosAtivos(criancas)),
     temCartaoAtivo: criancas.some(c => cartaoAtivo(c, agora)),
     temCartaoAgendado: criancas.some(c => cartaoAgendado(c, agora)),
@@ -2889,11 +2949,43 @@ async function estadoPagamentoFamilia(parentId, agora = new Date()) {
   }
 }
 
+// Seleção antes do primeiro pagamento: cliente manda só IDs, servidor
+// valida família/quantidade e calcula o valor. Âncora do checkout
+// precisa ser um filho mantido.
+function prepararSelecaoCheckout({ familia, periodo, filhosSelecionadosIds, codigoAcesso }) {
+  const selecao = normalizarSelecaoPrimeiroPagamento({
+    filhosAtivos: familia.criancas,
+    selecionadosIds: filhosSelecionadosIds ?? null,
+    primeiroPagamentoEm: familia.primeiroPagamentoEm,
+    periodo,
+  })
+  if (!selecao.ok) {
+    const mensagens = {
+      SELECAO_OBRIGATORIA: 'Escolha quem vai continuar no EduPlay antes de pagar: você pode manter 1, 2 ou 3 filhos.',
+      SELECAO_APOS_PRIMEIRO_PAGAMENTO: 'Depois do primeiro pagamento, a quantidade de filhos muda pelo painel, respeitando a regra de 1 mês pagante para remover um perfil.',
+      FILHO_FORA_DA_FAMILIA: 'Um dos filhos escolhidos não pertence a esta conta. Recarregue o painel e confira a escolha.',
+      MAIS_DE_3_FILHOS: 'O plano família cobre até 3 filhos. Fale com a equipe EduPlay.',
+    }
+    throw new HttpsError('failed-precondition',
+      mensagens[selecao.codigo] || 'Confira quem vai continuar no EduPlay e tente de novo.')
+  }
+  if (!selecao.mantidosIds.includes(String(codigoAcesso || '').trim())) {
+    throw new HttpsError('failed-precondition',
+      'O filho principal do pagamento precisa estar entre os mantidos. Confira a escolha e tente de novo.')
+  }
+  const nomeDe = (id) => familia.criancas.find(c => c.id === id)?.nome || 'Filho'
+  return {
+    ...selecao,
+    mantidosNomes: selecao.mantidosIds.map(nomeDe),
+    naoMantidosNomes: selecao.naoMantidosIds.map(nomeDe),
+  }
+}
+
 /** Cria link de checkout de assinatura no Mercado Pago */
 exports.criarAssinatura = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [MP_ACCESS_TOKEN], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
-    const { codigoAcesso, emailResponsavel, nomeResponsavel, periodo: periodoBruto } = request.data || {}
+    const { codigoAcesso, emailResponsavel, nomeResponsavel, periodo: periodoBruto, filhosSelecionadosIds } = request.data || {}
     const periodo = validarPeriodoCheckout(periodoBruto)
     const anual = periodo === 'anual'
     let emailFinal
@@ -2916,9 +3008,11 @@ exports.criarAssinatura = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [
           ? 'Você já tem uma assinatura no cartão agendada para quando terminar o período atual (teste grátis, Pix ou período já pago). Não é preciso assinar de novo.'
           : 'Você já tem uma assinatura no cartão ativa. Não é preciso assinar de novo.')
     }
-    const qtdFilhos = familia.qtdFilhos
-    if (qtdFilhos > 3) throw new HttpsError('failed-precondition', 'O plano família cobre até 3 filhos. Fale com a equipe EduPlay.')
-    const valor = precoFamilia(qtdFilhos, anual ? 'anual' : 'mensal')
+    const selecao = prepararSelecaoCheckout({
+      familia, periodo, filhosSelecionadosIds, codigoAcesso,
+    })
+    const qtdFilhos = selecao.qtdFilhos
+    const valor = selecao.valor
     // Anti-cobrança dupla: com Pix vigente, a primeira cobrança do
     // cartão é agendada para o fim do Pix (start_date futuro).
     const primeiraCobrancaEm = familia.primeiraCobrancaEm
@@ -2972,12 +3066,14 @@ exports.criarAssinatura = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [
       await registrarCheckoutComRetry({
         tipo: 'preapproval', id: data.id, codigoAcesso: codigoAcesso.trim(),
         parentId: request.auth.uid, validadeDias: 30, periodo,
-        valorEsperado: valor, qtdFilhos, primeiraCobrancaEm, referencia,
+        valorEsperado: valor, qtdFilhos, primeiraCobrancaEm, referencia, selecao,
       })
 
       return {
         ok: true, checkoutUrl: data.init_point, preapprovalId: data.id,
         valor, qtdFilhos,
+        mantidosNomes: selecao.mantidosNomes,
+        naoMantidosNomes: selecao.naoMantidosNomes,
         primeiraCobrancaEm: primeiraCobrancaEm
           ? primeiraCobrancaEm.toISOString() : null,
       }
@@ -2999,7 +3095,7 @@ exports.criarAssinatura = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [
 exports.criarPagamentoPix = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [MP_ACCESS_TOKEN], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
-    const { codigoAcesso, emailResponsavel, nomeResponsavel, periodo: periodoBruto } = request.data || {}
+    const { codigoAcesso, emailResponsavel, nomeResponsavel, periodo: periodoBruto, filhosSelecionadosIds } = request.data || {}
     const periodo = validarPeriodoCheckout(periodoBruto)
     const anual = periodo === 'anual'
     const emailFinal = emailCheckout(request, emailResponsavel)
@@ -3015,8 +3111,11 @@ exports.criarPagamentoPix = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets:
           ? 'Você já tem uma assinatura no cartão agendada para quando o Pix acabar. Não precisa pagar outro Pix agora.'
           : 'Você já tem uma assinatura no cartão ativa. Não precisa pagar Pix.')
     }
-    const qtdFilhos = familiaPix.qtdFilhos
-    const valor = precoFamilia(qtdFilhos, anual ? 'anual' : 'mensal')
+    const selecao = prepararSelecaoCheckout({
+      familia: familiaPix, periodo, filhosSelecionadosIds, codigoAcesso,
+    })
+    const qtdFilhos = selecao.qtdFilhos
+    const valor = selecao.valor
     await consumirRateLimit('criarPagamentoPix', request.auth.uid, 5)
     await consumirRateLimit('criarCheckout', request.auth.uid, 6)
     const pendenteCartao = await cancelarCheckoutCartaoPendente(request.auth.uid)
@@ -3066,7 +3165,7 @@ exports.criarPagamentoPix = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets:
       await registrarCheckoutComRetry({
         tipo: 'pix', id: data.id, codigoAcesso: codigoAcesso.trim(),
         parentId: request.auth.uid, validadeDias: 7, periodo,
-        valorEsperado: valor, qtdFilhos, referencia,
+        valorEsperado: valor, qtdFilhos, referencia, selecao,
       })
 
       return {
@@ -3078,6 +3177,8 @@ exports.criarPagamentoPix = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets:
         expiraEm: expiraEmPix.toISOString(),
         periodo,
         valor, qtdFilhos,
+        mantidosNomes: selecao.mantidosNomes,
+        naoMantidosNomes: selecao.naoMantidosNomes,
       }
     } catch (err) {
       if (err instanceof HttpsError) throw err
@@ -3087,6 +3188,204 @@ exports.criarPagamentoPix = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets:
     } finally {
       await liberarTravaCheckout()
     }
+  }
+)
+
+
+// Cartão agendado durante o teste: seleção pode mudar até a primeira
+// cobrança aprovada. Mesmo preapproval, valor ajustado no MP; ninguém
+// é inativado aqui — só o webhook da cobrança aprovada aplica.
+exports.atualizarSelecaoCartaoAgendado = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [MP_ACCESS_TOKEN], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
+    if (ehAnonimo(request)) throw new HttpsError('permission-denied', 'Acesso restrito ao responsável.')
+    const { filhosSelecionadosIds } = request.data || {}
+    const liberarTravaCheckout = await reivindicarCriacaoCheckout(request.auth.uid)
+    try {
+      const familia = await estadoPagamentoFamilia(request.auth.uid)
+      const preapprovalId = familia.responsavel.mpPreapprovalAtualId
+      const agendado = familia.criancas.find(c => cartaoAgendado(c, new Date()))
+      if (!preapprovalId || !agendado || familia.primeiroPagamentoEm) {
+        throw new HttpsError('failed-precondition',
+          'Não há cartão agendado antes do primeiro pagamento para alterar a escolha.')
+      }
+      const periodo = agendado.assinaturaCartaoPeriodo || agendado.planoPeriodo || 'mensal'
+      const selecao = prepararSelecaoCheckout({
+        familia, periodo, filhosSelecionadosIds,
+        codigoAcesso: selecaoAncora(familia, filhosSelecionadosIds),
+      })
+      const qtdContratada = Number(agendado.assinaturaCartaoQtdFilhos || 0)
+      if (qtdContratada !== selecao.qtdFilhos) {
+        const resp = await fetchMP(
+          `https://api.mercadopago.com/preapproval/${encodeURIComponent(preapprovalId)}`,
+          { method: 'PUT', headers: headersMP(),
+            body: JSON.stringify({ auto_recurring: { transaction_amount: selecao.valor } }) })
+        if (!resp.ok) {
+          throw new HttpsError('failed-precondition',
+            'Não consegui ajustar o valor da primeira cobrança no Mercado Pago agora. A escolha anterior continua valendo; tente de novo em instantes.')
+        }
+      }
+      const agora = new Date()
+      const primeiraCobrancaEm = familia.primeiraCobrancaEm ||
+        paraDataServidor(agendado.primeiraCobrancaCartaoEm)
+      const selecaoGravada = {
+        versao: 1,
+        mantidosHashes: selecao.mantidosHashes,
+        naoMantidosHashes: selecao.naoMantidosHashes,
+        mantidosNomes: selecao.mantidosNomes,
+        naoMantidosNomes: selecao.naoMantidosNomes,
+        qtdFilhos: selecao.qtdFilhos,
+        valorEsperado: selecao.valor,
+        periodo,
+        metodo: 'preapproval',
+        estado: 'aguardando_primeira_cobranca',
+        criadoEm: admin.firestore.Timestamp.fromDate(agora),
+      }
+      const batch = db.batch()
+      batch.set(db.collection('checkoutPendentes').doc(`preapproval_${preapprovalId}`), {
+        estado: 'aguardando_primeira_cobranca',
+        metodo: 'preapproval',
+        periodo,
+        valorEsperado: selecao.valor,
+        qtdFilhos: selecao.qtdFilhos,
+        selecaoPrimeiroPagamento: selecaoGravada,
+        expiraEm: admin.firestore.Timestamp.fromDate(new Date(
+          (primeiraCobrancaEm ? primeiraCobrancaEm.getTime() : agora.getTime()) +
+          30 * 24 * 60 * 60 * 1000)),
+        atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true })
+      batch.set(db.collection('responsaveis').doc(request.auth.uid), {
+        selecaoPrimeiroPagamentoPendente: {
+          ...selecaoGravada, checkoutId: String(preapprovalId),
+        },
+        atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true })
+      familia.criancas.forEach(c => {
+        batch.set(db.collection('criancas').doc(c.id), {
+          assinaturaCartaoQtdFilhos: selecao.qtdFilhos,
+          atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+        }, { merge: true })
+      })
+      await batch.commit()
+      return {
+        ok: true,
+        valor: selecao.valor,
+        qtdFilhos: selecao.qtdFilhos,
+        periodo,
+        mantidosNomes: selecao.mantidosNomes,
+        naoMantidosNomes: selecao.naoMantidosNomes,
+        primeiraCobrancaEm: primeiraCobrancaEm
+          ? primeiraCobrancaEm.toISOString() : null,
+      }
+    } finally {
+      await liberarTravaCheckout()
+    }
+  }
+)
+function selecaoAncora(familia, selecionadosIds) {
+  const ids = Array.isArray(selecionadosIds) ? selecionadosIds : []
+  return ids.find(id => familia.criancas.some(c => c.id === id)) ||
+    familia.criancas[0]?.id || ''
+}
+
+// Reativar perfil guardado: só servidor, só pagante, limite de 3
+// ativos, herda o período pago vigente e ajusta a próxima cobrança.
+exports.reativarFilhoGuardado = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [MP_ACCESS_TOKEN], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
+    if (ehAnonimo(request)) throw new HttpsError('permission-denied', 'Acesso restrito ao responsável.')
+    const { codigoAcesso } = request.data || {}
+    if (!codigoAcesso || typeof codigoAcesso !== 'string' || codigoAcesso.includes('/')) {
+      throw new HttpsError('invalid-argument', 'Código inválido.')
+    }
+    const codigo = codigoAcesso.trim()
+    const agora = new Date()
+    const resultado = await db.runTransaction(async (tx) => {
+      const criancasQuery = db.collection('criancas')
+        .where('parentId', '==', request.auth.uid)
+      const respRef = db.collection('responsaveis').doc(request.auth.uid)
+      const [criancasSnap, respSnap] = await Promise.all([
+        tx.get(criancasQuery), tx.get(respRef),
+      ])
+      const docs = criancasSnap.docs
+      const alvo = docs.find(d => d.id === codigo)
+      if (!alvo) {
+        throw new HttpsError('permission-denied', 'Este perfil não pertence a esta conta.')
+      }
+      const responsavel = respSnap.exists ? respSnap.data() : {}
+      if (responsavel.status === 'inativo') {
+        throw new HttpsError('failed-precondition', 'Conta desativada. Reative a conta antes.')
+      }
+      const todas = docs.map(d => ({ id: d.id, ...d.data() }))
+      const primeiroPagamentoEm = primeiroPagamentoDe({ responsavel, criancas: todas })
+      const ativos = todas.filter(c => c.status !== 'inativo')
+      const familiaPagante = !!primeiroPagamentoEm &&
+        ativos.some(c => planoPagoValido(c, agora))
+      const validacao = validarReativacaoGuardado({
+        filho: { id: alvo.id, ...alvo.data() },
+        filhos: todas,
+        primeiroPagamentoEm,
+        familiaPagante,
+      })
+      if (!validacao.ok) {
+        throw new HttpsError('failed-precondition', validacao.codigo)
+      }
+      const camposPlano = camposPlanoFamilia(todas, agora)
+      if (!camposPlano) {
+        throw new HttpsError('failed-precondition', 'SOMENTE_PAGANTE')
+      }
+      const qtdFilhos = validacao.qtdFilhos
+      const periodo = camposPlano.assinaturaCartaoPeriodo ||
+        camposPlano.planoPeriodo || 'mensal'
+      tx.set(alvo.ref, {
+        ...camposPlano,
+        status: 'ativo',
+        inativadoMotivo: null,
+        inativadoEm: null,
+        reativadoEm: admin.firestore.Timestamp.fromDate(agora),
+        planoQtdFilhos: qtdFilhos,
+        ...(camposPlano.assinaturaCartaoPeriodo
+          ? { assinaturaCartaoQtdFilhos: qtdFilhos } : {}),
+        atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true })
+      ativos.forEach(c => {
+        tx.set(db.collection('criancas').doc(c.id), {
+          planoQtdFilhos: qtdFilhos,
+          ...(c.assinaturaCartaoPeriodo
+            ? { assinaturaCartaoQtdFilhos: qtdFilhos } : {}),
+          atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+        }, { merge: true })
+      })
+      return {
+        qtdFilhos,
+        periodo,
+        valor: precoFamilia(qtdFilhos, periodo),
+        preapprovalId: responsavel.mpPreapprovalAtualId || null,
+        temCartao: ativos.some(c =>
+          ['ativa', 'agendada'].includes(c.assinaturaStatus)),
+      }
+    })
+    let avisoPreco = null
+    if (resultado.preapprovalId && resultado.temCartao) {
+      try {
+        const resp = await fetchMP(
+          `https://api.mercadopago.com/preapproval/${encodeURIComponent(resultado.preapprovalId)}`,
+          { method: 'PUT', headers: headersMP(),
+            body: JSON.stringify({ auto_recurring: { transaction_amount: resultado.valor } }) })
+        if (!resp.ok) throw new Error(`MP ajuste valor ${resp.status}`)
+        avisoPreco = `Perfil reativado. A próxima cobrança no cartão passa para R$ ${resultado.valor} (${resultado.qtdFilhos} ${resultado.qtdFilhos === 1 ? 'filho' : 'filhos'}), sem diferença do período já pago.`
+      } catch (err) {
+        console.error('[reativarFilhoGuardado] ajuste valor falhou:', err.message)
+        await registrarPagamentoRevisao({
+          tipo: 'preapproval', id: resultado.preapprovalId,
+          motivo: 'ajuste_valor_reativacao_falhou', recurso: null,
+        })
+        avisoPreco = 'Perfil reativado. Não consegui ajustar a próxima cobrança agora; a conferência diária vai tentar de novo.'
+      }
+    } else {
+      avisoPreco = `Perfil reativado. Na renovação do Pix, o valor passa para R$ ${resultado.valor} (${resultado.qtdFilhos} ${resultado.qtdFilhos === 1 ? 'filho' : 'filhos'}), sem diferença do período já pago.`
+    }
+    return { ok: true, ...resultado, avisoPreco }
   }
 )
 
@@ -3178,7 +3477,10 @@ async function aplicarEventoMP({ tipo, recurso }) {
   }
 
   const criancaRef = db.collection('criancas').doc(codigo)
-  const pendenteRef = db.collection('checkoutPendentes').doc(`${tipo}_${recurso.id}`)
+  const pendenteRef = db.collection('checkoutPendentes').doc(
+    tipo === 'cobranca' && recurso.preapproval_id
+      ? `preapproval_${recurso.preapproval_id}`
+      : `${tipo}_${recurso.id}`)
   const processadoRef = db.collection('pagamentosProcessados').doc(`${tipo}_${recurso.id}`)
   const criancaSnap0 = await criancaRef.get()
   if (!criancaSnap0.exists) {
@@ -3238,7 +3540,12 @@ async function aplicarEventoMP({ tipo, recurso }) {
     const temAgendado = irmaos0.some(c => cartaoAgendado(c, agora0))
     let cancelarId = null
     let motivoCancelamento = null
-    if (previa.cancelarAssinatura) {
+    const checkoutSubstituido = pendente0 &&
+      (pendente0.estado === 'substituido' ||
+       pendente0.selecaoPrimeiroPagamento?.estado === 'substituido')
+    if (checkoutSubstituido) {
+      cancelarId = null
+    } else if (previa.cancelarAssinatura) {
       cancelarId = tipo === 'preapproval' ? recurso.id
         : (recurso.preapproval_id || ids0.preapprovalAtual)
       motivoCancelamento = previa.motivo
@@ -3327,6 +3634,52 @@ async function aplicarEventoMP({ tipo, recurso }) {
     if (decisao.acao === 'ignorar' && decisao.motivo === 'ja_processado') {
       return decisao.motivo
     }
+    // Seleção do primeiro pagamento: só pagamento aprovado aplica.
+    // Autorização/agendamento de cartão não inativa ninguém.
+    const pagamentoAprovadoAplicavel =
+      (tipo === 'pix' && decisao.acao === 'ativar_pix') ||
+      (tipo === 'cobranca' && decisao.acao === 'ativar_cartao' &&
+        decisao.motivo === 'cobranca_cartao_aprovada')
+    const autorizacaoCartao = tipo === 'preapproval' &&
+      ['ativar_cartao', 'agendar_cartao'].includes(decisao.acao)
+    const valorRecurso = tipo === 'pix'
+      ? recurso.transaction_amount
+      : tipo === 'preapproval'
+        ? recurso.auto_recurring?.transaction_amount
+        : (recurso.transaction_amount ?? recurso.payment?.transaction_amount)
+    const periodoRecurso = decisao.camposCrianca?.assinaturaCartaoPeriodo ||
+      decisao.camposCrianca?.planoPeriodo || null
+    const todosIrmaos = (irmaosSnap && !irmaosSnap.empty
+      ? irmaosSnap.docs : [criancaSnap])
+      .map(d => ({ id: d.id, ...d.data() }))
+    const primeiroPagamentoAntes = primeiroPagamentoDe({
+      responsavel: dadosResp, criancas: todosIrmaos,
+    })
+    let selecaoValidada = null
+    if ((pagamentoAprovadoAplicavel || autorizacaoCartao) &&
+        pendenteValido && pendente.selecaoPrimeiroPagamento) {
+      selecaoValidada = validarSelecaoNoWebhook({
+        checkout: pendente,
+        filhos: todosIrmaos,
+        valor: valorRecurso,
+        periodo: periodoRecurso,
+        primeiroPagamentoEm: primeiroPagamentoAntes,
+      })
+      if (!selecaoValidada.ok) {
+        const erro = new Error(`selecao_divergente:${selecaoValidada.codigo}`)
+        erro.repetivel = true
+        throw erro
+      }
+    } else if (pagamentoAprovadoAplicavel && pendente &&
+        pendente.selecaoPrimeiroPagamento && !pendenteValido) {
+      const erro = new Error('selecao_divergente:checkout_expirado_ou_invalido')
+      erro.repetivel = true
+      throw erro
+    }
+    const aplicarSelecao = pagamentoAprovadoAplicavel &&
+      selecaoValidada && !selecaoValidada.semSelecao
+    const mantidosSet = aplicarSelecao
+      ? new Set(selecaoValidada.mantidosIds) : null
     // Sem vínculo/valor divergente NÃO vira registro terminal: webhook
     // pode ter chegado antes do checkout pendente gravar. Erro
     // repetível faz o MP reenviar; depois do vínculo, aplica.
@@ -3365,6 +3718,7 @@ async function aplicarEventoMP({ tipo, recurso }) {
     if (decisao.camposCrianca) {
       const docs = (irmaosSnap && !irmaosSnap.empty ? irmaosSnap.docs : [criancaSnap])
         .filter(d => d.data().status !== 'inativo')
+        .filter(d => !mantidosSet || mantidosSet.has(d.id))
       for (const docIrmao of docs) {
         const decisaoIrmao = docIrmao.id === criancaSnap.id
           ? decisao : decidirPara(docIrmao.data())
@@ -3384,11 +3738,28 @@ async function aplicarEventoMP({ tipo, recurso }) {
         campos.atualizadoEm = admin.firestore.FieldValue.serverTimestamp()
         tx.set(docIrmao.ref, campos, { merge: true })
       }
+      if (aplicarSelecao && selecaoValidada.naoMantidosIds.length) {
+        const camposGuardado = camposInativacaoGuardado(agora)
+        for (const k of Object.keys(camposGuardado)) {
+          if (camposGuardado[k] instanceof Date) {
+            camposGuardado[k] = admin.firestore.Timestamp.fromDate(camposGuardado[k])
+          }
+        }
+        camposGuardado.atualizadoEm =
+          admin.firestore.FieldValue.serverTimestamp()
+        for (const docIrmao of (irmaosSnap && !irmaosSnap.empty
+          ? irmaosSnap.docs : [criancaSnap])) {
+          if (selecaoValidada.naoMantidosIds.includes(docIrmao.id)) {
+            tx.set(docIrmao.ref, camposGuardado, { merge: true })
+          }
+        }
+      }
     }
 
     if (respRef && (decisao.idAtualPix !== undefined ||
         decisao.idAtualPreapproval !== undefined || decisao.historicoPix ||
-        cartaoCanceladoPorPix ||
+        cartaoCanceladoPorPix || pagamentoAprovadoAplicavel ||
+        autorizacaoCartao ||
         idIgual(ids.pixPendente, recurso.id) ||
         idIgual(ids.preapprovalPendente, recurso.id))) {
       const camposResp = { atualizadoEm: admin.firestore.FieldValue.serverTimestamp() }
@@ -3418,7 +3789,58 @@ async function aplicarEventoMP({ tipo, recurso }) {
         camposResp.mpPreapprovalId = null
         camposResp.alertaPagamento = 'Pix confirmado. O cartão agendado foi cancelado para não cobrar dentro do período já pago no Pix.'
       }
+      if (pagamentoAprovadoAplicavel) {
+        const primeiro = primeiroPagamentoAntes ||
+          paraDataServidor(decisao.camposCrianca?.primeiroPagamentoEm) || agora
+        camposResp.primeiroPagamentoEm =
+          admin.firestore.Timestamp.fromDate(primeiro)
+        if (aplicarSelecao) {
+          camposResp.selecaoPrimeiroPagamentoAplicada = {
+            mantidosHashes: selecaoValidada.selecao.mantidosHashes,
+            naoMantidosHashes: selecaoValidada.selecao.naoMantidosHashes,
+            mantidosNomes: selecaoValidada.selecao.mantidosNomes || [],
+            naoMantidosNomes: selecaoValidada.selecao.naoMantidosNomes || [],
+            qtdFilhos: selecaoValidada.mantidosIds.length,
+            valorEsperado: selecaoValidada.selecao.valorEsperado,
+            periodo: selecaoValidada.selecao.periodo,
+            metodo: tipo,
+            aplicadaEm: admin.firestore.Timestamp.fromDate(agora),
+          }
+          camposResp.selecaoPrimeiroPagamentoPendente = null
+        }
+      }
+      if (autorizacaoCartao && selecaoValidada && !selecaoValidada.semSelecao) {
+        camposResp.selecaoPrimeiroPagamentoPendente = {
+          ...(dadosResp.selecaoPrimeiroPagamentoPendente || {}),
+          mantidosHashes: selecaoValidada.selecao.mantidosHashes,
+          naoMantidosHashes: selecaoValidada.selecao.naoMantidosHashes,
+          mantidosNomes: selecaoValidada.selecao.mantidosNomes || [],
+          naoMantidosNomes: selecaoValidada.selecao.naoMantidosNomes || [],
+          qtdFilhos: selecaoValidada.mantidosIds.length,
+          valorEsperado: selecaoValidada.selecao.valorEsperado,
+          periodo: selecaoValidada.selecao.periodo,
+          metodo: 'preapproval',
+          estado: 'aguardando_primeira_cobranca',
+          checkoutId: String(recurso.id),
+        }
+      }
       tx.set(respRef, camposResp, { merge: true })
+    }
+    if (pendenteValido && pendente.selecaoPrimeiroPagamento &&
+        (aplicarSelecao || autorizacaoCartao)) {
+      const primeiraCobranca = paraDataServidor(
+        decisao.camposCrianca?.primeiraCobrancaCartaoEm)
+      tx.set(pendenteRef, {
+        estado: aplicarSelecao ? 'aplicado' : 'aguardando_primeira_cobranca',
+        'selecaoPrimeiroPagamento.estado': aplicarSelecao
+          ? 'aplicado' : 'aguardando_primeira_cobranca',
+        ...(aplicarSelecao
+          ? { aplicadoEm: admin.firestore.FieldValue.serverTimestamp() }
+          : { expiraEm: admin.firestore.Timestamp.fromDate(new Date(
+              (primeiraCobranca ? primeiraCobranca.getTime() : agora.getTime()) +
+              30 * 24 * 60 * 60 * 1000)) }),
+        atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true })
     }
     return `${decisao.acao}:${decisao.motivo}`
   })
@@ -3430,7 +3852,8 @@ async function aplicarEventoMP({ tipo, recurso }) {
     if (err?.repetivel) {
       await registrarPagamentoRevisao({
         tipo, id: recurso.id,
-        motivo: String(err.message || 'repetivel').replace('evento_sem_vinculo_ainda:', ''),
+        motivo: String(err.message || 'repetivel')
+          .replace('evento_sem_vinculo_ainda:', ''),
         recurso,
       })
     }
@@ -3684,9 +4107,15 @@ exports.desativarContaResponsavel = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, 
       atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
     }, { merge: true })
     criancasSnap.docs.forEach(d => {
+      const dados = d.data()
+      const guardado = dados.inativadoMotivo === 'escolha_primeiro_pagamento'
       batch.set(d.ref, {
         status: 'inativo',
-        ...(assinaturaCancelada ? { assinaturaStatus: 'cancelled' } : {}),
+        // Perfil guardado continua guardado: desativar/reativar a
+        // conta não pode ressuscitá-lo nem apagar o motivo.
+        desativadoComConta: !guardado && dados.status !== 'inativo',
+        ...(!guardado && assinaturaCancelada
+          ? { assinaturaStatus: 'cancelled' } : {}),
         atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
       }, { merge: true })
     })
@@ -4952,15 +5381,16 @@ exports.solicitarCancelamentoReembolso = onCall({ enforceAppCheck: EXIGIR_APP_CH
     let garantiaSnapshot = null
     if (validacao.garantia30Dias) {
       const primeiroPag = primeiroPagamentoDe({ responsavel, criancas })
+      const docsGarantia = criancasSnap.docs.filter(d => d.data().status !== 'inativo')
       const missoesGarantia = []
-      for (const doc of criancasSnap.docs) {
+      for (const doc of docsGarantia) {
         const ms = await db.collection('missoes').doc(doc.id).collection('geradas')
           .where('feita', '==', true).limit(500).get().catch(() => null)
         if (ms) ms.docs.forEach(m => missoesGarantia.push({ criancaId: doc.id, feita: true, feitaEm: m.data().feitaEm }))
       }
       const aval = avaliarGarantia({
         primeiroPagamentoEm: primeiroPag, agora: new Date(),
-        missoes: missoesGarantia, criancaIds: criancasSnap.docs.map(d => d.id),
+        missoes: missoesGarantia, criancaIds: docsGarantia.map(d => d.id),
       })
       garantiaSnapshot = {
         elegivel: aval.elegivel, motivo: aval.motivo,
@@ -4968,6 +5398,8 @@ exports.solicitarCancelamentoReembolso = onCall({ enforceAppCheck: EXIGIR_APP_CH
         primeiroPagamentoEm: aval.primeiroPagamentoEm ? aval.primeiroPagamentoEm.toISOString() : null,
         diasExigidos: aval.diasExigidos || null,
         porCrianca: Object.fromEntries(Object.entries(aval.porCrianca || {}).map(([k, v]) => [hashCodigo(k), v])),
+        qtdFilhosAvaliados: docsGarantia.length,
+        selecaoPrimeiroPagamento: responsavel.selecaoPrimeiroPagamentoAplicada || null,
       }
       if (!aval.elegivel && !aval.arrependimento7Dias) {
         throw new HttpsError('failed-precondition',
@@ -5213,6 +5645,10 @@ exports.sincronizarTrialResponsavel = onCall({ enforceAppCheck: EXIGIR_APP_CHECK
     // valor da próxima cobrança no MP (sem cobrança proporcional agora).
     // Pix já pago não muda no meio: o ajuste vale na renovação.
     let avisoPreco = null
+    let estadoEscolha = {
+      primeiroPagamentoEm: null,
+      selecaoPrimeiroPagamentoPendente: null,
+    }
     try {
       const [respSnap, criancasSnap] = await Promise.all([
         db.collection('responsaveis').doc(request.auth.uid).get(),
@@ -5225,7 +5661,50 @@ exports.sincronizarTrialResponsavel = onCall({ enforceAppCheck: EXIGIR_APP_CHECK
         ['ativa', 'agendada'].includes(d.data().assinaturaStatus))
       const qtdContratada = Number(comCartao?.data().assinaturaCartaoQtdFilhos ||
         comCartao?.data().planoQtdFilhos || 0)
-      if (preapprovalId && comCartao && qtdContratada && qtdContratada !== qtd) {
+      const responsavel = respSnap.exists ? respSnap.data() : {}
+      const todas = criancasSnap.docs.map(d => ({ id: d.id, ...d.data() }))
+      const primeiroPagamentoEm = primeiroPagamentoDe({ responsavel, criancas: todas })
+      const selecaoPendente = !primeiroPagamentoEm
+        ? responsavel.selecaoPrimeiroPagamentoPendente : null
+      if (selecaoPendente) {
+        const porHash = new Map(todas.map(c => [hashId(c.id), c]))
+        const mantidos = (selecaoPendente.mantidosHashes || [])
+          .map(h => porHash.get(h)).filter(Boolean)
+        const naoMantidos = (selecaoPendente.naoMantidosHashes || [])
+          .map(h => porHash.get(h)).filter(Boolean)
+        const cobertos = new Set([...mantidos, ...naoMantidos].map(c => c.id))
+        const familiaMudou = ativos.some(d => !cobertos.has(d.id)) ||
+          mantidos.length !== (selecaoPendente.mantidosHashes || []).length ||
+          naoMantidos.length !== (selecaoPendente.naoMantidosHashes || []).length
+        estadoEscolha = {
+          primeiroPagamentoEm: null,
+          selecaoPrimeiroPagamentoPendente: {
+            mantidosIds: mantidos.map(c => c.id),
+            naoMantidosIds: naoMantidos.map(c => c.id),
+            mantidosNomes: mantidos.map(c => c.nome || 'Filho'),
+            naoMantidosNomes: naoMantidos.map(c => c.nome || 'Filho'),
+            qtdFilhos: Number(selecaoPendente.qtdFilhos || mantidos.length),
+            valorEsperado: Number(selecaoPendente.valorEsperado || 0),
+            periodo: selecaoPendente.periodo || 'mensal',
+            metodo: selecaoPendente.metodo || null,
+            estado: selecaoPendente.estado || 'aguardando_pagamento',
+            checkoutId: selecaoPendente.checkoutId || null,
+            familiaMudou,
+          },
+        }
+        if (familiaMudou && comCartao) {
+          avisoPreco = 'A família mudou depois da escolha do cartão agendado. Confira em Assinar quem vai continuar antes da primeira cobrança.'
+        }
+      } else {
+        estadoEscolha = {
+          primeiroPagamentoEm: primeiroPagamentoEm
+            ? primeiroPagamentoEm.toISOString() : null,
+          selecaoPrimeiroPagamentoPendente: null,
+        }
+      }
+      const selecaoAgendadaValendo = !!selecaoPendente && !primeiroPagamentoEm &&
+        comCartao && ['agendada'].includes(comCartao.data().assinaturaStatus)
+      if (!selecaoAgendadaValendo && preapprovalId && comCartao && qtdContratada && qtdContratada !== qtd) {
         const periodo = comCartao.data().assinaturaCartaoPeriodo ||
           comCartao.data().planoPeriodo || 'mensal'
         const novoValor = precoFamilia(qtd, periodo)
@@ -5254,6 +5733,7 @@ exports.sincronizarTrialResponsavel = onCall({ enforceAppCheck: EXIGIR_APP_CHECK
     return {
       ok: true,
       avisoPreco,
+      ...estadoEscolha,
       trialInicio: inicio ? inicio.toISOString() : null,
       // Teste deste e-mail já acabou: a tela mostra a oferta de
       // assinar, sem prometer um teste novo.

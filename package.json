@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "node scripts/gerar-imagens.mjs && node scripts/gerar-push-sw.mjs && node scripts/gerar-versao.mjs && vite build",
     "preview": "vite preview",
+    "test": "node --test src/utils/*.test.mjs functions/*.test.js",
     "deploy": "npm run build && firebase deploy --only hosting:eduplay",
     "ship": "vite build && firebase deploy --only hosting --project eduplay-saber",
     "ship:all": "vite build && firebase deploy --only hosting,functions,firestore:rules --project eduplay-saber",

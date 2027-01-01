@@ -71,7 +71,8 @@ service cloud.firestore {
       let crianca = get(/databases/$(database)/documents/criancas/$(codigoAcesso)).data;
       return autenticado() && (
         crianca.parentId == request.auth.uid ||
-        liberacaoVigente(crianca)
+        (crianca.get('status', 'ativo') != 'inativo' &&
+         liberacaoVigente(crianca))
       );
     }
 
@@ -317,7 +318,8 @@ service cloud.firestore {
       // doc próprio (fora do escopo destas rules).
       allow get: if autenticado() && resource != null && (
         resource.data.parentId == request.auth.uid ||
-        liberacaoVigente(resource.data)
+        (resource.data.get('status', 'ativo') != 'inativo' &&
+         liberacaoVigente(resource.data))
       );
       // list = varrer a colecao inteira -- so o proprio pai pode listar OS FILHOS DELE.
       allow list: if autenticado() && resource.data.parentId == request.auth.uid;
@@ -353,7 +355,8 @@ service cloud.firestore {
          (!('retomadaEm' in request.resource.data.diff(resource.data).affectedKeys()) ||
           criancaCampoPaiValido(request.resource.data, 'retomadaEm')) &&
          (!('status' in request.resource.data.diff(resource.data).affectedKeys()) ||
-          criancaCampoPaiValido(request.resource.data, 'status')) &&
+          (criancaCampoPaiValido(request.resource.data, 'status') &&
+           resource.data.get('inativadoMotivo', '') != 'escolha_primeiro_pagamento')) &&
          (!('acessoLiberado' in request.resource.data.diff(resource.data).affectedKeys()) ||
           !('acessoLiberado' in request.resource.data) ||
           criancaCampoPaiValido(request.resource.data, 'acessoLiberado')) &&
@@ -382,7 +385,8 @@ service cloud.firestore {
         // Primeiro acesso da crianca: carimba trialInicio uma unica vez, com
         // hora do servidor, e só com liberação vigente (quem só adivinhou o
         // código não dispara o relógio do trial de outra família).
-        (liberacaoVigente(resource.data) &&
+        (resource.data.get('status', 'ativo') != 'inativo' &&
+         liberacaoVigente(resource.data) &&
          request.resource.data.diff(resource.data).affectedKeys()
            .hasOnly(['trialInicio', 'atualizadoEm']) &&
          !('trialInicio' in resource.data) &&

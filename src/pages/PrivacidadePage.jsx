@@ -474,6 +474,17 @@ Thiago Fernando, respons&#225;vel pelo EduPlay (eduplay.olloapp.com.br)
             comportamental.
           </P>
           <P>
+            Se, antes do primeiro pagamento aprovado, o responsável
+            escolher manter apenas parte dos filhos no plano pago, o
+            perfil não mantido é inativado e guardado após a confirmação
+            do pagamento: perfil, missões, progresso, foto e código
+            continuam armazenados para uma possível reativação futura,
+            fora do preço e sem acesso às missões enquanto estiver
+            guardado. Isso não é exclusão definitiva. O responsável pode
+            pedir acesso, correção ou exclusão dos dados pelos canais
+            desta Política.
+          </P>
+          <P>
             Para que o per&#237;odo gratuito de 5 dias &#250;teis seja usado uma
             &#250;nica vez por fam&#237;lia, mantemos um registro da data em que ele
             come&#231;ou, vinculado ao e-mail do respons&#225;vel (guardado de forma

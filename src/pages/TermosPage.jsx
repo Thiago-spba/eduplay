@@ -259,6 +259,27 @@ export default function TermosPage() {
             cobran&#231;a ou reembolso proporcional no meio do per&#237;odo:
             no cart&#227;o, o valor ajusta na pr&#243;xima cobran&#231;a; no
             Pix, na renova&#231;&#227;o.
+            Antes do primeiro pagamento aprovado, o responsável com 2 ou
+            3 filhos ativos escolhe em Assinar quem continua no plano
+            pago: 1, 2 ou 3 filhos, pelo preço correspondente. Quem não
+            for mantido só é inativado depois da confirmação do
+            pagamento; desistência, Pix vencido ou cartão não autorizado
+            não inativa ninguém. Se o cartão for agendado durante o
+            teste grátis, a escolha pode ser alterada até a primeira
+            cobrança e só é aplicada se essa cobrança for aprovada; até
+            lá, vale o restante do teste. O perfil não mantido fica
+            guardado — não é exclusão definitiva — com perfil, missões,
+            progresso, foto e código preservados, fora do preço e sem
+            acesso às missões enquanto estiver guardado. Com plano pago
+            vigente, o responsável pode reativá-lo: ele volta com o
+            progresso, entra no período pago vigente sem cobrança da
+            diferença desse período e sem novo teste grátis; o preço
+            ajusta na próxima cobrança do cartão ou na renovação do
+            Pix. Depois do primeiro pagamento aprovado (Pix aprovado ou
+            primeira cobrança do cartão aprovada; apenas autorizar ou
+            agendar o cartão não conta), remover definitivamente o
+            perfil de um filho só é possível depois de 1 mês pagante,
+            pelos obstáculos de confirmação do painel.
             No cart&#227;o, a assinatura &#233;{" "}
             <strong style={{ color: cor.titulo }}>
               renovada automaticamente
@@ -320,7 +341,7 @@ export default function TermosPage() {
               Garantia de 30 dias:
             </strong>{" "}
             se, nos primeiros 30 dias corridos ap&#243;s o primeiro pagamento,
-            a crian&#231;a concluir as 3 miss&#245;es di&#225;rias em todos
+            cada filho mantido no plano pago concluir as 3 miss&#245;es di&#225;rias em todos
             os dias &#250;teis desse per&#237;odo e o respons&#225;vel n&#227;o
             notar evolu&#231;&#227;o, ele pode pedir o reembolso integral do
             valor pago nesse per&#237;odo. O pedido deve ser feito em
