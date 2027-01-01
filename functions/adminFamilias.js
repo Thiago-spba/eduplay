@@ -158,16 +158,59 @@ function alertasFamilia({ status, plano, consentimentoDesligado, agora }) {
   return alertas
 }
 
+function estadoAcessoFilhoAdmin(crianca, plano, agora) {
+  const guardado = crianca.status === 'inativo' &&
+    crianca.inativadoMotivo === 'escolha_primeiro_pagamento'
+  if (guardado) return { codigo: 'guardado', texto: 'Perfil guardado (sem acesso)', guardado: true }
+  if (crianca.status === 'inativo') {
+    return { codigo: 'inativo', texto: 'Perfil inativo (sem acesso)', guardado: false }
+  }
+  const trialInicio = paraData(plano?.trial?.inicio)
+  const acessoValido = planoValido(crianca, agora, { trialInicioResponsavel: trialInicio })
+  if (acessoValido && plano?.pagante) {
+    return { codigo: 'plano_pago_familia', texto: 'Acesso pelo plano pago da família', guardado: false }
+  }
+  if (acessoValido && plano?.trial?.ativo) {
+    return { codigo: 'teste_gratis_familia', texto: 'Acesso pelo teste grátis da família', guardado: false }
+  }
+  if (acessoValido) {
+    return { codigo: 'acesso_liberado', texto: 'Acesso liberado', guardado: false }
+  }
+  return { codigo: 'sem_acesso', texto: 'Ativo, sem acesso no momento', guardado: false }
+}
+
 function resumirFamilia({ uid, responsavel = {}, criancas = [], progressos = {}, interessado = null, agora = new Date() }) {
   const plano = estadoPlanoFamilia(criancas, responsavel, agora)
-  const filhos = criancas.map(c => ({
-    nome: texto(c.nome, 80) || 'Criança',
-    serie: serieEfetiva(c, agora),
-    bimestre: bimestreEfetivo(c.bimestreManual, agora),
-    status: c.status === 'inativo' ? 'inativo' : 'ativo',
-    criadoEm: iso(c.criadoEm),
-    desenvolvimento: resumoProgresso(progressos[c.id] || {}),
-  }))
+  const filhos = criancas.map(c => {
+    const acesso = estadoAcessoFilhoAdmin(c, plano, agora)
+    const entradaEm = iso(c.criadoEm)
+    return {
+      nome: texto(c.nome, 80) || 'Criança',
+      serie: serieEfetiva(c, agora),
+      bimestre: bimestreEfetivo(c.bimestreManual, agora),
+      status: c.status === 'inativo' ? 'inativo' : 'ativo',
+      // Data própria do perfil. Filho antigo sem criadoEm fica null:
+      // a tela diz "não registrada", sem emprestar a data da família.
+      criadoEm: entradaEm,
+      entradaEm,
+      entradaRegistrada: !!entradaEm,
+      guardado: acesso.guardado,
+      acessoCodigo: acesso.codigo,
+      acessoTexto: acesso.texto,
+      desenvolvimento: resumoProgresso(progressos[c.id] || {}),
+    }
+  }).sort((a, b) => {
+    if (!a.entradaEm && !b.entradaEm) return a.nome.localeCompare(b.nome, 'pt-BR')
+    if (!a.entradaEm) return 1
+    if (!b.entradaEm) return -1
+    return a.entradaEm.localeCompare(b.entradaEm) || a.nome.localeCompare(b.nome, 'pt-BR')
+  })
+  const responsavelCriadoEm = iso(responsavel.criadoEm)
+  const primeiroFilhoEm = filhos.map(f => f.entradaEm).filter(Boolean).sort()[0] || null
+  const cadastroFamiliaEm = responsavelCriadoEm || primeiroFilhoEm
+  const cadastroFamiliaOrigem = responsavelCriadoEm
+    ? 'responsavel'
+    : primeiroFilhoEm ? 'primeiro_filho' : 'nao_registrado'
   const desenvolvimento = filhos.reduce((acc, f) => {
     acc.missoes += f.desenvolvimento.missoes
     acc.diasUso = Math.max(acc.diasUso, f.desenvolvimento.diasUso)
@@ -190,7 +233,13 @@ function resumirFamilia({ uid, responsavel = {}, criancas = [], progressos = {},
     email: status === 'excluido' ? '' : emailNorm(responsavel.email),
     status,
     categoria: categoriaFamilia({ responsavel, plano }),
-    criadoEm: iso(responsavel.criadoEm) || filhos.map(f => f.criadoEm).filter(Boolean).sort()[0] || null,
+    // criadoEm mantém compatibilidade/ordenação. Os campos nomeados
+    // abaixo impedem confundir cadastro da família, teste grátis da
+    // família e entrada individual de cada filho.
+    criadoEm: cadastroFamiliaEm,
+    responsavelCriadoEm,
+    cadastroFamiliaEm,
+    cadastroFamiliaOrigem,
     desativadoEm: iso(responsavel.desativadoEm),
     // Admin reflete a chavinha sem expor token: consentimento da
     // conta, quando foi mexido e quantos aparelhos estão registrados.
@@ -222,9 +271,16 @@ function resumirFamilia({ uid, responsavel = {}, criancas = [], progressos = {},
     // Relatório ao clicar no nome. Gasto e custo de IA por família
     // não são gravados hoje: mostra o registro que existe, sem inventar.
     relatorio: {
-      desde: iso(responsavel.criadoEm) || filhos.map(f => f.criadoEm).filter(Boolean).sort()[0] || null,
+      desde: cadastroFamiliaEm,
+      cadastroFamiliaEm,
+      cadastroFamiliaOrigem,
+      responsavelCriadoEm,
+      trialInicio: plano.trial.inicio,
+      trialFim: plano.trial.fim,
+      filhos,
       totalCriancas: filhos.length,
       criancasAtivas: filhos.filter(f => f.status === 'ativo').length,
+      criancasGuardadas: filhos.filter(f => f.guardado).length,
       pagamentosPixRegistrados: Array.isArray(responsavel.pixHistorico) ? responsavel.pixHistorico.length : 0,
       gastoRegistrado: null,
       usoIA: {
@@ -260,6 +316,9 @@ function resumirInteressado(id, dados = {}) {
     status: 'interessado',
     categoria: 'interessados',
     criadoEm: interesse.criadoEm,
+    responsavelCriadoEm: null,
+    cadastroFamiliaEm: null,
+    cadastroFamiliaOrigem: 'nao_registrado',
     pushAtivado: false,
     aparelhosPush: 0,
     consentimentoMensagens: interesse.consentimentoNovidades,

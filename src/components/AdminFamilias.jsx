@@ -94,6 +94,21 @@ function RespostasQuestionario({ questionario, c }) {
 const dataCurta = (iso) => iso
   ? new Date(iso).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })
   : "—";
+// Cadastro/teste são da família; entrada é de cada filho. Filho antigo
+// sem criadoEm nunca herda a data do responsável ou do irmão.
+const cadastroFamiliaTexto = (f) => {
+  const data = f.cadastroFamiliaEm || f.criadoEm;
+  if (!data) return "cadastro da família não registrado";
+  return f.cadastroFamiliaOrigem === "primeiro_filho"
+    ? `família desde ${dataCurta(data)} (primeiro filho)`
+    : `cadastro da família ${dataCurta(data)}`;
+};
+const entradaFilhoTexto = (filho) => filho.entradaEm || filho.criadoEm
+  ? `entrou em ${dataCurta(filho.entradaEm || filho.criadoEm)}`
+  : "data de entrada não registrada";
+const acessoFilhoTexto = (filho) => filho.acessoTexto ||
+  (filho.guardado ? "Perfil guardado (sem acesso)"
+    : filho.status === "inativo" ? "Perfil inativo (sem acesso)" : "Perfil ativo");
 const dinheiro = (v) => v == null ? "valor total/—" : Number(v).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
 function Botao({ children, onClick, disabled, primario, perigo, c, style }) {
@@ -637,15 +652,23 @@ export default function AdminFamilias({ c }) {
                 <summary style={{ cursor: "pointer", color: c.texto, fontWeight: 900, lineHeight: 1.5, overflowWrap: "anywhere" }}>
                   {f.responsavel} · {(f.filhos || []).map((x) => x.nome).join(", ") || "sem criança cadastrada"}
                   <span style={{ display: "block", color: c.textoSub, fontSize: "0.82rem", fontWeight: 800 }}>
-                    Cadastro {dataCurta(f.criadoEm)}
-                    {f.plano?.trial?.inicio ? ` · teste ${dataCurta(f.plano.trial.inicio)} a ${dataCurta(f.plano.trial.fim)}` : ""}
-                    {f.interesseDemo ? ` · demo ${dataCurta(f.interesseDemo.demoGeradaEm || f.interesseDemo.criadoEm)}` : ""}
+                    {f.tipo === "familia"
+                      ? cadastroFamiliaTexto(f)
+                      : `interesse no demo ${dataCurta(f.interesseDemo?.demoGeradaEm || f.interesseDemo?.criadoEm || f.criadoEm)}`}
+                    {f.plano?.trial?.inicio ? ` · teste grátis da família ${dataCurta(f.plano.trial.inicio)} a ${dataCurta(f.plano.trial.fim)}` : ""}
+                    {f.tipo === "familia" && f.interesseDemo ? ` · demo ${dataCurta(f.interesseDemo.demoGeradaEm || f.interesseDemo.criadoEm)}` : ""}
                     {" "}· {f.categoria}
                     {f.tipo === "familia" && (
                       <> · mensagens: {f.consentimentoMensagens ? "ligado" : "desligado"} ({f.aparelhosPush || 0} aparelho(s)) {estado.recebe ? "✅" : "⚠️"}</>
                     )}
                     {" "}· toque no nome para o relatório
                   </span>
+                  {(f.filhos || []).length > 0 && (
+                    <span style={{ display: "block", color: c.textoSub, fontSize: "0.82rem", fontWeight: 800, marginTop: 2 }}>
+                      Filhos: {(f.filhos || []).map((filho) =>
+                        `${filho.nome} ${entradaFilhoTexto(filho)} · ${acessoFilhoTexto(filho).toLowerCase()}`).join("; ")}
+                    </span>
+                  )}
                   {(f.alertas || []).map((a) => (
                     <span key={a.tipo + a.texto} style={{
                       display: "inline-block", marginTop: 6, marginRight: 6, padding: "3px 10px",
@@ -656,7 +679,7 @@ export default function AdminFamilias({ c }) {
                   ))}
                 </summary>
                 <p style={{ margin: "12px 0 0", color: c.textoSub, fontSize: "0.86rem", lineHeight: 1.55, overflowWrap: "anywhere" }}>
-                  {f.email || "sem e-mail"} · cadastro {dataCurta(f.criadoEm)} · {f.status === "ativo" ? (f.categoria === "encerrados" ? "conta ativa · plano/teste encerrado" : "conta ativa") : f.status === "inativo" ? "conta desativada" : f.status}
+                  {f.email || "sem e-mail"} · {f.tipo === "familia" ? cadastroFamiliaTexto(f) : `interesse no demo ${dataCurta(f.criadoEm)}`} · {f.status === "ativo" ? (f.categoria === "encerrados" ? "conta ativa · plano/teste encerrado" : "conta ativa") : f.status === "inativo" ? "conta desativada" : f.status}
                   {f.tipo === "familia" && (
                     <>
                       <br />Aceitar mensagens do EduPlay: <strong>{f.consentimentoMensagens ? "ligado" : "desligado"}</strong>
@@ -665,7 +688,7 @@ export default function AdminFamilias({ c }) {
                       <br />{estado.recebe ? "✅ " : "⚠️ "}{estado.texto}
                     </>
                   )}
-                  {f.plano?.trial?.inicio && <> · Teste: início {dataCurta(f.plano.trial.inicio)} · fim {dataCurta(f.plano.trial.fim)}{f.plano.trial.ativo ? ` · dia ${f.plano.trial.diaAtual} de 5 · faltam ${Math.max(0, 6 - f.plano.trial.diaAtual)} dia(s) útil(eis) contando hoje` : " · encerrado"}</>}
+                  {f.plano?.trial?.inicio && <><br />Teste grátis da família: início {dataCurta(f.plano.trial.inicio)} · fim {dataCurta(f.plano.trial.fim)}{f.plano.trial.ativo ? ` · dia ${f.plano.trial.diaAtual} de 5 · faltam ${Math.max(0, 6 - f.plano.trial.diaAtual)} dia(s) útil(eis) contando hoje` : " · encerrado"}. Filho adicionado depois não ganha novo teste; usa só o tempo restante da família.</>}
                   {f.plano?.pagante && <> · Pagante {f.plano.metodo === "pix" ? `Pix até ${dataCurta(f.plano.pixExpiraEm)}` : "cartão"}</>}
                   {f.plano?.ajusteCartao && <><br />{f.plano.ajusteCartao.confirmado ? "✅" : "⚠️"} Ajuste do cartão: {f.plano.ajusteCartao.textoAdmin}{f.plano.ajusteCartao.valorAlvo ? ` Valor alvo R$ ${f.plano.ajusteCartao.valorAlvo}/${f.plano.ajusteCartao.periodo === "anual" ? "ano" : "mês"} para ${f.plano.ajusteCartao.qtdFilhosAtivos} filho(s).` : ""}</>}
                   {!f.plano?.pagante && !f.plano?.trial?.ativo && f.tipo === "familia" && <> · Sem plano pago vigente</>}
@@ -673,7 +696,13 @@ export default function AdminFamilias({ c }) {
                 {f.relatorio && (
                   <div style={{ marginTop: 12, padding: 12, borderRadius: 12, border: `1.5px solid ${c.borda}`, color: c.textoSub, fontSize: "0.86rem", lineHeight: 1.6 }}>
                     <strong style={{ color: c.texto }}>Relatório da família</strong><br />
-                    Desde {dataCurta(f.relatorio.desde)} · {f.relatorio.totalCriancas} criança(s), {f.relatorio.criancasAtivas} ativa(s)<br />
+                    {cadastroFamiliaTexto(f)} · {f.relatorio.totalCriancas} criança(s), {f.relatorio.criancasAtivas} ativa(s){f.relatorio.criancasGuardadas ? `, ${f.relatorio.criancasGuardadas} guardada(s)` : ""}<br />
+                    {f.relatorio.trialInicio
+                      ? <>Teste grátis da família: {dataCurta(f.relatorio.trialInicio)} a {dataCurta(f.relatorio.trialFim)}<br /></>
+                      : <>Teste grátis da família: não iniciado/registrado<br /></>}
+                    {(f.relatorio.filhos || f.filhos || []).map((filho, i) => (
+                      <span key={i}>{filho.nome}: {entradaFilhoTexto(filho)} · {acessoFilhoTexto(filho)}<br /></span>
+                    ))}
                     Gasto: {f.relatorio.gastoRegistrado == null ? `sem valor gravado no sistema (${f.relatorio.pagamentosPixRegistrados} pagamento(s) Pix registrado(s))` : dinheiro(f.relatorio.gastoRegistrado)}<br />
                     Uso de IA: {f.relatorio.usoIA.missoesFeitas} missão(ões) feita(s) registrada(s); custo por família não é gravado hoje.
                   </div>
@@ -682,6 +711,8 @@ export default function AdminFamilias({ c }) {
                   <p key={i} style={{ margin: "8px 0 0", color: c.texto, fontSize: "0.86rem", lineHeight: 1.55 }}>
                     🌱 <strong>{filho.nome}</strong> · {NOMES_SERIE[filho.serie] || filho.serie} · {NOMES_BIM[filho.bimestre] || filho.bimestre}
                     <br /><span style={{ color: c.textoSub }}>
+                      {entradaFilhoTexto(filho)} · {acessoFilhoTexto(filho)}
+                      <br />
                       Desenvolvimento: {filho.desenvolvimento?.missoes ?? 0} missões · média {filho.desenvolvimento?.media == null ? "sem sessões" : `${filho.desenvolvimento.media}%`}
                       <br />Frequência: {filho.desenvolvimento.diasUso} dia(s) de uso · sequência {filho.desenvolvimento.diasSeguidos || 0} dia(s) · última atividade {dataCurta(filho.desenvolvimento.ultimaAtividade)}
                     </span>
