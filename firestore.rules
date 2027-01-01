@@ -621,6 +621,7 @@ service cloud.firestore {
     // solicitações financeiras só pelo servidor/admin verificado.
     match /adminAuditoria/{id} { allow read, write: if false; }
     match /adminMensagens/{id} { allow read, write: if false; }
+    match /adminMensagens/{id}/{document=**} { allow read, write: if false; }
     match /adminMensagemLimites/{id} { allow read, write: if false; }
     match /adminSolicitacoesFinanceiras/{id} { allow read, write: if false; }
 

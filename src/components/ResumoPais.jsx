@@ -574,9 +574,9 @@ export function AvisosPush({ c, uid }) {
     "ligado-nao-suportado": "A chavinha está ligada na sua conta, mas este navegador não recebe as mensagens. Abra o EduPlay no Chrome (Android) ou no app instalado na tela inicial (iPhone) para registrar este aparelho, ou desligue a chavinha aqui para parar em todos os aparelhos.",
     bloqueado: `A chavinha está desligada porque o navegador bloqueou as notificações do EduPlay neste aparelho. ${instrucaoBloqueio}`,
     "ligado-bloqueado": `A chavinha está ligada na sua conta, mas este aparelho bloqueou as notificações do EduPlay, então ele não recebe. Outros aparelhos já registrados podem continuar recebendo. ${instrucaoBloqueio} Para parar em todos, desligue a chavinha aqui.`,
-    desligado: "Ligue para receber mensagens do EduPlay neste aparelho: aviso na quarta às 20h e na sexta às 16h, um aviso na última semana do Pix, carência do cartão no máximo duas vezes por dia (10h e 18h) durante os 3 dias de carência e mensagens da equipe. Ao ligar, o navegador pede sua permissão uma vez. Sem propaganda.",
+    desligado: "Ligue para receber mensagens do EduPlay neste aparelho. Ao ligar, o navegador pede sua permissão uma vez. Sem propaganda.",
     "ligado-outro-aparelho": "A chavinha está ligada na sua conta, mas este aparelho ainda não está registrado para receber. Toque em “Receber também neste aparelho” — o navegador pode pedir sua permissão uma vez. Para parar as mensagens em todos os aparelhos, desligue a chavinha.",
-    ligado: "✅ Chavinha ligada e este aparelho registrado: quarta às 20h e sexta às 16h, um aviso na última semana do Pix, carência do cartão no máximo duas vezes por dia (10h e 18h) durante os 3 dias de carência e mensagens da equipe. Desligar os resumos para os avisos de resumo; desligar esta chavinha para todas as mensagens, sem apagar sua conta.",
+    ligado: "✅ Chavinha ligada e este aparelho registrado.",
   }[estado] || "";
 
   const rotuloEstado = estado === "carregando" ? "conferindo"
@@ -629,6 +629,25 @@ export function AvisosPush({ c, uid }) {
         </span>
       </button>
       <p style={{ fontSize: "0.8rem", color: c.textoSub, margin: "10px 0 0", lineHeight: 1.5 }}>{texto}</p>
+      {(estado === "ligado" || estado === "desligado") && (
+        <div style={{ marginTop: 10, color: c.textoSub, fontSize: "0.8rem", lineHeight: 1.55 }}>
+          <p style={{ margin: "0 0 6px", color: c.texto, fontWeight: 900 }}>
+            {estado === "ligado" ? "Você pode receber:" : "Ao ligar, você pode receber:"}
+          </p>
+          <ul style={{ margin: 0, paddingLeft: 20 }}>
+            <li><strong>Quarta às 20h:</strong> incentivo e acompanhamento da semana.</li>
+            <li><strong>Sexta às 16h:</strong> resumo da semana.</li>
+            <li><strong>Pix:</strong> um aviso na última semana, só quando for necessário renovar.</li>
+            <li><strong>Cartão em carência:</strong> até 2 avisos por dia (10h e 18h), durante 3 dias, só se a cobrança não passar.</li>
+            <li><strong>Equipe EduPlay:</strong> mensagens importantes no painel e, com a chavinha ligada, no celular.</li>
+          </ul>
+          <p style={{ margin: "8px 0 0" }}>
+            Desligar os resumos para os avisos de resumo. Desligar esta
+            chavinha para as notificações no celular, sem apagar sua conta.
+            A mensagem da equipe continua na caixa do painel.
+          </p>
+        </div>
+      )}
       {ocupado && (
         <p role="status" aria-live="polite" style={{ fontSize: "0.8rem", color: c.texto, fontWeight: 800, margin: "8px 0 0", lineHeight: 1.5 }}>
           {ocupado === "ligando" ? "Ligando... confirme a permissão que o aparelho pedir."

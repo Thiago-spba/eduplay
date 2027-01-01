@@ -46,7 +46,7 @@ test("card de carência no painel: plantinha animada e Assinar no cartão", () =
 
 test("consentimento, Privacidade e FAQ dizem frequência máxima e finalidade", () => {
   const resumo = ler("src/components/ResumoPais.jsx");
-  assert.match(resumo, /no máximo duas vezes por dia \(10h e 18h\) durante os 3 dias de carência/);
+  assert.match(resumo, /até 2 avisos por dia \(10h e 18h\), durante 3 dias/);
   const privacidade = ler("src/pages/PrivacidadePage.jsx");
   assert.match(privacidade, /dois avisos por dia \(10h e 18h\) durante os 3 dias de/);
   const faq = ler("src/components/VendasResponsavel.jsx");

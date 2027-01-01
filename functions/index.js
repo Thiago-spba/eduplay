@@ -35,13 +35,13 @@ const { iaIndisponivel } = require('./iaIndisponivel')
 const { estadoDescanso, ehFeriadoNacionalISO, ehDiaLetivoISO, ehSextaSP, hojeISO_SP, segundaDaSemanaISO, proximaSegundaISO, bimestreEfetivo, ehFeriasEscolaresISO, continuarNasFerias, serieEfetiva, serieAutomatica, serieManualValida, anoLetivoAtual, ancoraSerieAutomatica, dadosVoltarAutomatico } = require('./calendario')
 const { escolherPontoFraco, temaRevisao, relatorioDiagnostico } = require('./pontosFracos')
 const { periodosDosResumos, periodoAnteriorDe, montarResumo, normalizarFrequencias } = require('./resumo')
-const { tokensPushValidos, consentimentoMensagensAtivo, decidirPush, montarMensagemPush, montarMensagemRepeticao, decidirAvisoRenovacaoPix, montarMensagemRenovacaoPix, decidirAvisoCarenciaCartao, montarMensagemCarenciaCartao, ajustarForaDoSono, montarApresentacaoPush, tokenMorto, HORARIOS_PUSH, ADIAR_PUSH_HORAS, validarPedidoAdiar } = require('./push')
+const { TEMAS_INCENTIVO, BANCO_INCENTIVO, resolverFraseIncentivo, confirmarFraseIncentivo, tokensPushValidos, consentimentoMensagensAtivo, decidirPush, montarMensagemPush, montarMensagemRepeticao, decidirAvisoRenovacaoPix, montarMensagemRenovacaoPix, decidirAvisoCarenciaCartao, montarMensagemCarenciaCartao, ajustarForaDoSono, montarApresentacaoPush, tokenMorto, HORARIOS_PUSH, ADIAR_PUSH_HORAS, validarPedidoAdiar } = require('./push')
 const { executarPushTesteAdmin } = require('./pushTeste')
 const {
   CARDS_MENSAGEM_MANUAL, MODELOS_FINANCEIROS, resumirFamilia, resumirInteressado,
   filtrarFamilias, contagensFamilias, validarMensagemManual, apresentacaoMensagemManual,
   podeReceberMensagemManual, processarEnvioMensagemManual, validarPedidoFinanceiroResponsavel,
-  registroAuditoria,
+  registroAuditoria, personalizarMensagemManual, validarPedidoMensagemAdmin, resumirJobMensagem,
 } = require('./adminFamilias')
 const { montarGabarito } = require('./diagnostico')
 const {
@@ -2341,7 +2341,7 @@ async function tokensConsentidosAtuais(ref, tokens) {
 // Grava o resultado do envio sem ressuscitar token/lembrete se a
 // pessoa desligou a chavinha enquanto o FCM respondia. Se desligou,
 // só limpa a reserva (claim), quando houver.
-async function gravarResultadoPushSeConsentido(ref, atualizacao, limpar = {}) {
+async function gravarResultadoPushSeConsentido(ref, atualizacao, limpar = {}, claimIncentivo = null) {
   return db.runTransaction(async (tx) => {
     const snap = await tx.get(ref)
     const atual = snap.exists ? snap.data() : {}
@@ -2350,9 +2350,144 @@ async function gravarResultadoPushSeConsentido(ref, atualizacao, limpar = {}) {
       if (Object.keys(limpar).length) tx.set(ref, limpar, { merge: true })
       return false
     }
-    tx.set(ref, atualizacao, { merge: true })
+    const final = { ...atualizacao }
+    if (claimIncentivo) {
+      final.incentivoPush = confirmarFraseIncentivo(atual.incentivoPush, claimIncentivo)
+      final.incentivoPushClaim = admin.firestore.FieldValue.delete()
+      final.incentivoPushAtualizadoEm = admin.firestore.FieldValue.serverTimestamp()
+    }
+    tx.set(ref, final, { merge: true })
     return true
   })
+}
+
+
+// Reserva transacional da frase de incentivo. Não avança histórico:
+// só confirma depois de sucesso no FCM. Mesma chave reaproveita a
+// reserva; outra execução simultânea com reserva fresca é barrada.
+async function reservarFraseIncentivo(ref, responsavelId, chave, temaId = null, { permitirSemConsentimento = false } = {}) {
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref)
+    if (!snap.exists) return null
+    const atual = snap.data()
+    if ((!permitirSemConsentimento && !consentimentoMensagensAtivo(atual)) ||
+        atual.status === 'inativo' || atual.status === 'excluido') return null
+    const resolvido = resolverFraseIncentivo({
+      estado: atual.incentivoPush,
+      claim: atual.incentivoPushClaim,
+      chave, responsavelId, temaId, agoraMs: Date.now(),
+    })
+    if (!resolvido || resolvido.bloqueado) return null
+    if (!resolvido.reaproveitada) {
+      tx.set(ref, { incentivoPushClaim: resolvido.claim }, { merge: true })
+    }
+    return resolvido
+  })
+}
+
+async function liberarReservaIncentivo(ref, chave) {
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref)
+    if (snap.exists && snap.data().incentivoPushClaim?.chave === chave) {
+      tx.set(ref, { incentivoPushClaim: admin.firestore.FieldValue.delete() }, { merge: true })
+    }
+  }).catch(() => {})
+}
+
+// Manual por tema também entrega na caixa do painel de quem desligou
+// o push; a rotação avança quando a mensagem foi entregue, mesmo sem
+// notificação no celular.
+async function confirmarReservaIncentivoManual(ref, claim) {
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref)
+    if (!snap.exists) return false
+    const atual = snap.data()
+    if (atual.status === 'inativo' || atual.status === 'excluido') {
+      tx.set(ref, { incentivoPushClaim: admin.firestore.FieldValue.delete() }, { merge: true })
+      return false
+    }
+    tx.set(ref, {
+      incentivoPush: confirmarFraseIncentivo(atual.incentivoPush, claim),
+      incentivoPushClaim: admin.firestore.FieldValue.delete(),
+      incentivoPushAtualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true })
+    return true
+  }).catch(() => false)
+}
+
+// Progresso real da semana somando só filhos ativos com acesso válido
+// (guardado/inativo fora). Um filho: nome dele. Vários: texto neutro
+// "seus filhos", sem atribuir o progresso de um ao outro.
+async function progressoSemanaFamilia(criancasValidas, segundaISO, hojeISO) {
+  let missoesSemana = 0
+  const dias = new Set()
+  for (const crianca of criancasValidas) {
+    const missoesSnap = await db.collection('missoes').doc(crianca.id).collection('geradas')
+      .where('feita', '==', true)
+      .where('feitaEm', '>=', new Date(`${segundaISO}T00:00:00-03:00`))
+      .orderBy('feitaEm', 'desc').get()
+    for (const d of missoesSnap.docs) {
+      const feitaEm = d.data().feitaEm
+      const dia = feitaEm?.toDate ? fmtDataSPServ(feitaEm.toDate()) : ''
+      if (dia && dia >= segundaISO && dia <= hojeISO) {
+        missoesSemana++
+        dias.add(dia)
+      }
+    }
+  }
+  return {
+    nome: criancasValidas.length === 1
+      ? (criancasValidas[0].data().nome || 'Seu filho').split(' ')[0]
+      : 'seus filhos',
+    variasCriancas: criancasValidas.length > 1,
+    missoesSemana,
+    diasSemana: dias.size,
+  }
+}
+
+// Auditoria agregada do incentivo automático: uma linha por disparo,
+// com tema/frase e quantidade de famílias. Sem e-mail do admin e sem
+// uma linha por família (escala para muitos usuários).
+async function registrarAuditoriaIncentivo(tipo, registros) {
+  if (!registros.length) return
+  const porFrase = new Map()
+  const porTema = {}
+  for (const r of registros) {
+    porTema[r.tema] = (porTema[r.tema] || 0) + 1
+    const atual = porFrase.get(r.fraseId) || {
+      fraseId: r.fraseId, tema: r.tema, titulo: r.titulo, familias: 0,
+    }
+    atual.familias++
+    porFrase.set(r.fraseId, atual)
+  }
+  await db.collection('adminAuditoria').add({
+    acao: 'incentivo_automatico_enviado',
+    ator: 'sistema',
+    familiaId: 'grupo',
+    detalhes: {
+      tipo,
+      familias: registros.length,
+      aparelhos: registros.reduce((a, r) => a + (r.aparelhos || 0), 0),
+      temas: porTema,
+      frases: [...porFrase.values()],
+    },
+    criadoEm: admin.firestore.FieldValue.serverTimestamp(),
+  }).catch(err => console.warn('[push] auditoria incentivo falhou', err.message))
+}
+
+// Concorrência limitada: escala sem disparar milhares de chamadas
+// ao mesmo tempo contra Firestore/FCM.
+async function executarComConcorrencia(itens, limite, fn) {
+  let indice = 0
+  const trabalhadores = Array.from(
+    { length: Math.min(limite, itens.length) },
+    async () => {
+      while (indice < itens.length) {
+        const atual = itens[indice++]
+        await fn(atual)
+      }
+    })
+  await Promise.all(trabalhadores)
 }
 
 async function processarPushPais(agora = new Date()) {
@@ -2361,90 +2496,120 @@ async function processarPushPais(agora = new Date()) {
     console.log('[push] desativado (config/push sem ativado:true); nada enviado')
     return { enviados: 0, desativado: true }
   }
+  if (cfgSnap.data().incentivoAutomaticoPausado === true) {
+    console.log('[push] incentivo automático pausado pelo admin; nada enviado')
+    return { enviados: 0, pausado: true }
+  }
   const hojeISO = fmtDataSPServ(agora)
   const diaSemana = new Date(`${hojeISO}T12:00:00Z`).getUTCDay()
   const segundaISO = segundaDaSemanaISO(hojeISO)
-  const respSnap = await db.collection('responsaveis').get()
   let enviados = 0
-  for (const respDoc of respSnap.docs) {
+  let tipoDisparo = null
+  const registrosAuditoria = []
+  // Lotes por cursor: não carrega todas as famílias de uma vez.
+  let cursor = null
+  for (;;) {
+    let consulta = db.collection('responsaveis')
+      .orderBy(admin.firestore.FieldPath.documentId()).limit(500)
+    if (cursor) consulta = consulta.startAfter(cursor)
+    const respSnap = await consulta.get()
+    if (respSnap.empty) break
+    cursor = respSnap.docs[respSnap.docs.length - 1]
+    await executarComConcorrencia(respSnap.docs, 10, async (respDoc) => {
+    let reserva = null
+    let chaveReserva = null
     try {
       const resp = respDoc.data()
-      if (resp.status === 'inativo' || resp.status === 'excluido') continue
-      if (!consentimentoMensagensAtivo(resp)) continue
+      if (resp.status === 'inativo' || resp.status === 'excluido') return
+      if (!consentimentoMensagensAtivo(resp)) return
       const tokens = tokensPushValidos(resp)
-      if (!tokens.length) continue
+      if (!tokens.length) return
       const criancaSnap = await db.collection('criancas').where('parentId', '==', respDoc.id).get()
       const trialInicioResponsavel = await trialInicioDoResponsavel(respDoc.id)
-      const crianca = criancaSnap.docs.find(d =>
+      const criancasValidas = criancaSnap.docs.filter(d =>
         d.data().status !== 'inativo' &&
         planoValido(d.data(), agora, { trialInicioResponsavel }))
-      if (!crianca) continue
+      if (!criancasValidas.length) return
       const decisao = decidirPush({
-        ferias: ehFeriasEscolaresISO(hojeISO) && !continuarNasFerias(crianca.data()),
+        ferias: ehFeriasEscolaresISO(hojeISO) &&
+          criancasValidas.every(d => !continuarNasFerias(d.data())),
         diaSemana,
         frequencias: normalizarFrequencias(resp),
         ultimoPushChave: resp.ultimoPushChave,
         hojeISO,
       })
-      if (!decisao) continue
-      const nome = (crianca.data().nome || 'Seu filho').split(' ')[0]
-      // Só concluídas desta semana, sem teto: número exato, nunca
-      // missão gerada contada como feita, nunca subcontagem por limite.
-      const missoesSnap = await db.collection('missoes').doc(crianca.id).collection('geradas')
-        .where('feita', '==', true)
-        .where('feitaEm', '>=', new Date(`${segundaISO}T00:00:00-03:00`))
-        .orderBy('feitaEm', 'desc').get()
-      const dias = new Set()
-      let missoesSemana = 0
-      for (const d of missoesSnap.docs) {
-        const feitaEm = d.data().feitaEm
-        const dia = feitaEm?.toDate ? fmtDataSPServ(feitaEm.toDate()) : ''
-        if (dia && dia >= segundaISO && dia <= hojeISO) {
-          missoesSemana++
-          dias.add(dia)
-        }
-      }
-      const msg = montarMensagemPush({
-        tipo: decisao.tipo, nome, missoesSemana, diasSemana: dias.size,
-        responsavelId: respDoc.id, semanaISO: segundaISO,
-      })
+      if (!decisao) return
+      tipoDisparo = decisao.tipo
+      const progresso = await progressoSemanaFamilia(criancasValidas, segundaISO, hojeISO)
       const visual = montarApresentacaoPush(decisao.tipo)
       const tokensAtuais = await tokensConsentidosAtuais(respDoc.ref, tokens)
-      if (!tokensAtuais.length) continue
-      // Só dados (sem bloco notification): quem monta a notificação é o
-      // service worker, com ícone/badge/imagem/vibração. Se mandássemos
-      // os dois, o aparelho mostraria a notificação duplicada.
-      const resultado = await admin.messaging().sendEachForMulticast({
-        tokens: tokensAtuais,
-        data: {
-          title: msg.title, body: msg.body, tipo: decisao.tipo,
-          url: visual.url, icon: visual.icon, badge: visual.badge,
-          image: visual.image, tag: visual.tag,
-        },
-        webpush: {
-          headers: { Urgency: 'normal', TTL: '86400' },
-          fcmOptions: { link: visual.link },
-        },
+      if (!tokensAtuais.length) return
+      chaveReserva = decisao.chave
+      reserva = await reservarFraseIncentivo(respDoc.ref, respDoc.id, chaveReserva)
+      if (!reserva) return
+      const msg = montarMensagemPush({
+        tipo: decisao.tipo, ...progresso,
+        responsavelId: respDoc.id, semanaISO: segundaISO, frase: reserva.frase,
       })
+      let resultado
+      try {
+        resultado = await admin.messaging().sendEachForMulticast({
+          tokens: tokensAtuais,
+          data: {
+            title: msg.title, body: msg.body, tipo: decisao.tipo,
+            url: visual.url, icon: visual.icon, badge: visual.badge,
+            image: visual.image, tag: visual.tag,
+          },
+          webpush: {
+            headers: { Urgency: 'normal', TTL: '86400' },
+            fcmOptions: { link: visual.link },
+          },
+        })
+      } catch (err) {
+        await liberarReservaIncentivo(respDoc.ref, chaveReserva)
+        throw err
+      }
       const vivos = tokensAtuais.filter((_, i) =>
         resultado.responses[i].success || !tokenMorto(resultado.responses[i].error?.code))
-      const atualizacao = {
-        ultimoPushChave: decisao.chave,
-        ultimoPushEm: admin.firestore.FieldValue.serverTimestamp(),
-        // Repetição 1 em +2h se não abrir o painel (máx. 3 no ciclo).
-        pushLembrar: {
-          tipo: decisao.tipo, etapa: 1,
-          em: admin.firestore.Timestamp.fromDate(
-            ajustarForaDoSono(new Date(Date.now() + ADIAR_PUSH_HORAS * 3600 * 1000))),
-        },
+      if (resultado.successCount > 0) {
+        const atualizacao = {
+          ultimoPushChave: decisao.chave,
+          ultimoPushEm: admin.firestore.FieldValue.serverTimestamp(),
+          pushLembrar: {
+            tipo: decisao.tipo, etapa: 1, chaveOriginal: decisao.chave,
+            criadoEm: admin.firestore.Timestamp.fromDate(agora),
+            em: admin.firestore.Timestamp.fromDate(
+              ajustarForaDoSono(new Date(Date.now() + ADIAR_PUSH_HORAS * 3600 * 1000))),
+          },
+        }
+        if (vivos.length !== tokensAtuais.length) atualizacao.pushTokens = vivos
+        const gravou = await gravarResultadoPushSeConsentido(
+          respDoc.ref, atualizacao,
+          { incentivoPushClaim: admin.firestore.FieldValue.delete() },
+          reserva.claim)
+        if (gravou) {
+          enviados += resultado.successCount
+          registrosAuditoria.push({
+            fraseId: msg.fraseId, tema: msg.tema, titulo: msg.title,
+            aparelhos: resultado.successCount,
+          })
+        }
+      } else {
+        // Nenhum aparelho aceitou: não avança frase nem marca o dia
+        // como enviado; só limpa token morto, se houver.
+        await liberarReservaIncentivo(respDoc.ref, chaveReserva)
+        if (vivos.length !== tokensAtuais.length) {
+          await gravarResultadoPushSeConsentido(respDoc.ref, { pushTokens: vivos })
+        }
       }
-      if (vivos.length !== tokensAtuais.length) atualizacao.pushTokens = vivos
-      await gravarResultadoPushSeConsentido(respDoc.ref, atualizacao)
-      enviados += resultado.successCount
     } catch (err) {
+      if (chaveReserva) await liberarReservaIncentivo(respDoc.ref, chaveReserva)
       console.error('[push] erro', refMascarada(respDoc.id), err.message)
     }
+    })
+    if (respSnap.size < 500) break
   }
+  if (tipoDisparo) await registrarAuditoriaIncentivo(tipoDisparo, registrosAuditoria)
   console.log(`[push] enviados ${enviados}`)
   return { enviados, desativado: false }
 }
@@ -2724,6 +2889,9 @@ exports.adiarPush = onRequest({ region: 'us-central1', cors: true, invoker: 'pub
     await snap.docs[0].ref.set({
       pushLembrar: {
         tipo: pedido.tipo,
+        chaveOriginal: atual?.chaveOriginal || snap.docs[0].data().ultimoPushChave || null,
+        criadoEm: atual?.criadoEm || snap.docs[0].data().ultimoPushEm ||
+          admin.firestore.Timestamp.now(),
         etapa: Math.min(2, Math.max(1, Number(atual?.etapa) || 1)),
         em: admin.firestore.Timestamp.fromDate(
           ajustarForaDoSono(new Date(Date.now() + ADIAR_PUSH_HORAS * 3600 * 1000))),
@@ -2740,73 +2908,108 @@ exports.adiarPush = onRequest({ region: 'us-central1', cors: true, invoker: 'pub
 // com os números recalculados na hora (sempre dados reais). Limpa o
 // pedido antes de enviar para nunca repetir em loop.
 exports.enviarLembretesPush = onSchedule(
-  { schedule: '5 * * * *', timeZone: 'America/Sao_Paulo', region: 'us-central1', timeoutSeconds: 540 },
+  { schedule: '5 * * * *', timeZone: 'America/Sao_Paulo', region: 'us-central1', timeoutSeconds: 540, maxInstances: 1 },
   async () => {
     const cfgSnap = await db.collection('config').doc('push').get()
     if (!cfgSnap.exists || cfgSnap.data().ativado !== true) return
+    if (cfgSnap.data().incentivoAutomaticoPausado === true) return
+    const cancelarAte = cfgSnap.data().cancelarLembretesIncentivoAte?.toMillis
+      ? cfgSnap.data().cancelarLembretesIncentivoAte.toMillis() : 0
     const agora = admin.firestore.Timestamp.now()
-    const snap = await db.collection('responsaveis').where('pushLembrar.em', '<=', agora).get()
-    for (const respDoc of snap.docs) {
+    const snap = await db.collection('responsaveis')
+      .where('pushLembrar.em', '<=', agora).limit(500).get()
+    const registrosAuditoria = []
+    await executarComConcorrencia(snap.docs, 10, async (respDoc) => {
+      let reserva = null
+      let chaveReserva = null
       try {
         const resp = respDoc.data()
-        if (!consentimentoMensagensAtivo(resp)) {
+        const criadoEm = resp.pushLembrar?.criadoEm?.toMillis
+          ? resp.pushLembrar.criadoEm.toMillis()
+          : (resp.ultimoPushEm?.toMillis ? resp.ultimoPushEm.toMillis() : 0)
+        if (!consentimentoMensagensAtivo(resp) || (cancelarAte && criadoEm <= cancelarAte)) {
           await respDoc.ref.set({ pushLembrar: admin.firestore.FieldValue.delete() }, { merge: true })
-          continue
+          return
         }
         const tipo = resp.pushLembrar?.tipo
         const etapa = Math.min(2, Math.max(1, Number(resp.pushLembrar?.etapa) || 1))
-        // Abriu o painel depois do aviso: para de repetir.
         const abriuEm = resp.ultimoAcessoPainelEm?.toMillis ? resp.ultimoAcessoPainelEm.toMillis() : 0
         const ultimoEm = resp.ultimoPushEm?.toMillis ? resp.ultimoPushEm.toMillis() : 0
         if (abriuEm > ultimoEm) {
           await respDoc.ref.set({ pushLembrar: admin.firestore.FieldValue.delete() }, { merge: true })
-          continue
+          return
         }
-        // Próxima repetição amanhã de manhã, ou encerra (máx. 3 no ciclo).
-        if (etapa < 2) {
-          await respDoc.ref.set({ pushLembrar: {
-            tipo, etapa: etapa + 1,
-            em: admin.firestore.Timestamp.fromDate(
-              ajustarForaDoSono(new Date(Date.now() + 14 * 3600 * 1000))),
-          } }, { merge: true })
-        } else {
+        if (resp.status === 'inativo' || resp.status === 'excluido' || !tipo) {
           await respDoc.ref.set({ pushLembrar: admin.firestore.FieldValue.delete() }, { merge: true })
+          return
         }
-        if (resp.status === 'inativo' || resp.status === 'excluido' || !tipo) continue
         const tokens = tokensPushValidos(resp)
-        if (!tokens.length) continue
+        if (!tokens.length) return
         const criancaSnap = await db.collection('criancas').where('parentId', '==', respDoc.id).get()
-        const crianca = criancaSnap.docs.find(d =>
-          d.data().status !== 'inativo' && planoValido(d.data(), new Date()))
-        if (!crianca) continue
-        const nome = (crianca.data().nome || 'Seu filho').split(' ')[0]
+        const trialInicioResponsavel = await trialInicioDoResponsavel(respDoc.id)
+        const criancasValidas = criancaSnap.docs.filter(d =>
+          d.data().status !== 'inativo' &&
+          planoValido(d.data(), new Date(), { trialInicioResponsavel }))
+        if (!criancasValidas.length) return
         const hojeISO = fmtDataSPServ(new Date())
         const segundaISO = segundaDaSemanaISO(hojeISO)
-        const missoesSnap = await db.collection('missoes').doc(crianca.id).collection('geradas')
-          .where('feita', '==', true)
-          .where('feitaEm', '>=', new Date(`${segundaISO}T00:00:00-03:00`))
-          .orderBy('feitaEm', 'desc').get()
-        const dias = new Set(); let missoesSemana = 0
-        for (const d of missoesSnap.docs) {
-          const dia = d.data().feitaEm?.toDate ? fmtDataSPServ(d.data().feitaEm.toDate()) : ''
-          if (dia && dia >= segundaISO && dia <= hojeISO) { missoesSemana++; dias.add(dia) }
-        }
-        const msg = montarMensagemRepeticao({ tipo, etapa, nome, missoesSemana, responsavelId: respDoc.id, semanaISO: segundaISO })
-        const visual = montarApresentacaoPush(tipo, { repeticao: true })
+        const progresso = await progressoSemanaFamilia(criancasValidas, segundaISO, hojeISO)
         const tokensAtuais = await tokensConsentidosAtuais(respDoc.ref, tokens)
-        if (!tokensAtuais.length) {
-          await respDoc.ref.set({ pushLembrar: admin.firestore.FieldValue.delete() }, { merge: true })
-          continue
-        }
-        await admin.messaging().sendEachForMulticast({
-          tokens: tokensAtuais,
-          data: { title: msg.title, body: msg.body, tipo, url: visual.url, icon: visual.icon, badge: visual.badge, image: visual.image, tag: visual.tag },
-          webpush: { headers: { Urgency: 'normal', TTL: '86400' }, fcmOptions: { link: visual.link } },
+        if (!tokensAtuais.length) return
+        const chaveOriginal = resp.pushLembrar?.chaveOriginal ||
+          resp.ultimoPushChave || `push-${tipo}-${segundaISO}`
+        chaveReserva = `${chaveOriginal}-repeticao-${etapa}`
+        reserva = await reservarFraseIncentivo(respDoc.ref, respDoc.id, chaveReserva)
+        if (!reserva) return
+        const msg = montarMensagemRepeticao({
+          tipo, etapa, ...progresso,
+          responsavelId: respDoc.id, semanaISO: segundaISO, frase: reserva.frase,
         })
+        const visual = montarApresentacaoPush(tipo, { repeticao: true })
+        let resultado
+        try {
+          resultado = await admin.messaging().sendEachForMulticast({
+            tokens: tokensAtuais,
+            data: { title: msg.title, body: msg.body, tipo, url: visual.url, icon: visual.icon, badge: visual.badge, image: visual.image, tag: visual.tag },
+            webpush: { headers: { Urgency: 'normal', TTL: '86400' }, fcmOptions: { link: visual.link } },
+          })
+        } catch (err) {
+          await liberarReservaIncentivo(respDoc.ref, chaveReserva)
+          throw err
+        }
+        const vivos = tokensAtuais.filter((_, i) =>
+          resultado.responses[i].success || !tokenMorto(resultado.responses[i].error?.code))
+        // Agenda a próxima etapa ou encerra (máx. 3 no ciclo), mesmo
+        // se esta tentativa falhar em todos os aparelhos.
+        const atualizacao = etapa < 2
+          ? { pushLembrar: {
+              tipo, etapa: etapa + 1, chaveOriginal,
+              criadoEm: resp.pushLembrar?.criadoEm ||
+                admin.firestore.Timestamp.fromMillis(criadoEm || Date.now()),
+              em: admin.firestore.Timestamp.fromDate(
+                ajustarForaDoSono(new Date(Date.now() + 14 * 3600 * 1000))),
+            } }
+          : { pushLembrar: admin.firestore.FieldValue.delete() }
+        if (vivos.length !== tokensAtuais.length) atualizacao.pushTokens = vivos
+        if (resultado.successCount > 0) {
+          const gravou = await gravarResultadoPushSeConsentido(
+            respDoc.ref, atualizacao,
+            { incentivoPushClaim: admin.firestore.FieldValue.delete() },
+            reserva.claim)
+          if (gravou) registrosAuditoria.push({
+            fraseId: msg.fraseId, tema: msg.tema, titulo: msg.title,
+            aparelhos: resultado.successCount,
+          })
+        } else {
+          await liberarReservaIncentivo(respDoc.ref, chaveReserva)
+          await gravarResultadoPushSeConsentido(respDoc.ref, atualizacao)
+        }
       } catch (err) {
+        if (chaveReserva) await liberarReservaIncentivo(respDoc.ref, chaveReserva)
         console.error('[push] lembrete falhou', refMascarada(respDoc.id), err.message)
       }
-    }
+    })
+    await registrarAuditoriaIncentivo('repeticao-incentivo', registrosAuditoria)
   }
 )
 
@@ -5513,9 +5716,12 @@ exports.listarFamiliasAdmin = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region
       contagens: contagensFamilias(familias),
       cards: CARDS_MENSAGEM_MANUAL,
       modelosFinanceiros: MODELOS_FINANCEIROS,
-      auditoria: auditoriaSnap.docs.map(serializarRegistroAdmin),
+      auditoria: auditoriaSnap.docs.map(d => { const r = serializarRegistroAdmin(d); delete r.adminEmail; return r }),
       financeiro: financeiroSnap.docs.map(serializarRegistroAdmin),
-      mensagens: mensagensSnap.docs.map(serializarRegistroAdmin),
+      mensagens: mensagensSnap.docs.map(d => resumirJobMensagem({ id: d.id, ...d.data() })),
+      temasIncentivo: TEMAS_INCENTIVO,
+      frasesIncentivo: BANCO_INCENTIVO,
+      incentivoAutomaticoPausado: cfgPushSnap?.exists === true && cfgPushSnap.data().incentivoAutomaticoPausado === true,
       // Estado sempre visível no fluxo de envio: servidor ligado?
       pushServidorAtivado: cfgPushSnap?.exists === true && cfgPushSnap.data().ativado === true,
       // Família do próprio admin: padrão óbvio para testar em si mesmo.
@@ -5640,91 +5846,600 @@ exports.gerarRascunhosMensagemAdmin = onCall({ enforceAppCheck: EXIGIR_APP_CHECK
     return { ok: true, rascunho: rascunhos[0], rascunhos }
   }
 )
+// ── Fila de mensagens manuais do Admin ───────────────────────────
+// Criar não dispara tudo de uma vez: vira trabalho cancelável,
+// processado em lotes idempotentes. Push já entregue não pode ser
+// recolhido; cancelar para o que ainda não foi processado.
+async function carregarFamiliaParaMensagem(familiaId) {
+  const respRef = db.collection('responsaveis').doc(familiaId)
+  const [respSnap, criancasSnap] = await Promise.all([
+    respRef.get(),
+    db.collection('criancas').where('parentId', '==', familiaId).get(),
+  ])
+  if (!respSnap.exists && criancasSnap.empty) return null
+  const progressos = {}
+  if (criancasSnap.docs.length) {
+    const snaps = await db.getAll(...criancasSnap.docs.map(d =>
+      db.collection('progresso').doc(d.id)))
+    snaps.forEach((snap, i) => {
+      if (snap.exists) progressos[criancasSnap.docs[i].id] = snap.data()
+    })
+  }
+  const responsavel = respSnap.exists ? respSnap.data() : {}
+  const familia = resumirFamilia({
+    uid: familiaId, responsavel,
+    criancas: criancasSnap.docs.map(d => ({ id: d.id, ...d.data() })),
+    progressos, agora: new Date(),
+  })
+  return { respRef, responsavel, criancasSnap, familia }
+}
+
+function familiaNoFiltroMensagem(familia, filtro) {
+  if (!familia || familia.tipo !== 'familia') return false
+  if (filtro === 'todas') return true
+  if (filtro === 'pendentes') {
+    return familia.status === 'ativo' && !familia.plano?.pagante &&
+      !familia.plano?.trial?.ativo
+  }
+  return familia.categoria === filtro
+}
+
+async function processarDestinatarioMensagem(jobRef, job, familiaId) {
+  const destinatarioRef = jobRef.collection('destinatarios').doc(familiaId)
+  const claim = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(destinatarioRef)
+    const atual = snap.exists ? snap.data() : null
+    if (atual?.status === 'concluido') return { pular: true }
+    if (atual?.status === 'enviando') {
+      const em = atual.atualizadoEm?.toMillis ? atual.atualizadoEm.toMillis() : 0
+      if (Date.now() - em < 15 * 60 * 1000) return { pular: true, emAndamento: true }
+      // Execução anterior morreu depois da reserva: não reenvia push
+      // para não duplicar. A caixa do painel é determinística abaixo.
+      tx.set(destinatarioRef, {
+        status: 'incerto', atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true })
+      return { incerto: true, tentativas: atual.tentativas || 1 }
+    }
+    const tentativas = (atual?.tentativas || 0) + 1
+    tx.set(destinatarioRef, {
+      status: 'enviando', tentativas,
+      criadoEm: atual?.criadoEm || admin.firestore.FieldValue.serverTimestamp(),
+      atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true })
+    return { tentativas }
+  })
+  if (claim.pular) return null
+
+  const carregada = await carregarFamiliaParaMensagem(familiaId)
+  if (!carregada) {
+    const resultado = { familiaId, status: 'ignorado', guardadoPainel: false }
+    await finalizarDestinatarioMensagem(jobRef, destinatarioRef, resultado, claim.tentativas)
+    return resultado
+  }
+  const { respRef, responsavel, criancasSnap, familia } = carregada
+  const card = CARDS_MENSAGEM_MANUAL.find(c => c.id === job.cardId) || CARDS_MENSAGEM_MANUAL[0]
+  const visual = apresentacaoMensagemManual(card, job.destino || card.destino)
+  const hojeISO = fmtDataSPServ(new Date())
+  const segundaISO = segundaDaSemanaISO(hojeISO)
+  const criancasAtivas = criancasSnap.docs.filter(d => d.data().status !== 'inativo')
+  const progresso = criancasAtivas.length
+    ? await progressoSemanaFamilia(criancasAtivas, segundaISO, hojeISO)
+    : { nome: 'seu filho', variasCriancas: false, missoesSemana: 0, diasSemana: 0 }
+  const dadosReais = {
+    nome: criancasAtivas.length > 1 ? 'seus filhos' : progresso.nome,
+    nomeResponsavel: (familia.responsavel || 'responsável').split(' ')[0],
+    nomeCrianca: criancasAtivas.length === 1 ? progresso.nome : 'seu filho',
+    nomesCriancas: criancasAtivas.map(d => (d.data().nome || '').split(' ')[0]).filter(Boolean).join(', ') || 'seus filhos',
+    missoesSemana: progresso.missoesSemana,
+    diasSemana: progresso.diasSemana,
+  }
+
+  let reservaTema = null
+  let titulo = personalizarMensagemManual(job.titulo, dadosReais)
+  let corpo = personalizarMensagemManual(job.corpo, dadosReais)
+  if (job.origemTexto === 'tema' && job.temaId && !claim.incerto) {
+    reservaTema = await reservarFraseIncentivo(
+      respRef, familiaId, `manual-${jobRef.id}-${familiaId}`, job.temaId,
+      { permitirSemConsentimento: true })
+    if (reservaTema?.frase) {
+      const { montarMensagemIncentivo } = require('./push')
+      const msg = montarMensagemIncentivo({ frase: reservaTema.frase, ...progresso })
+      titulo = msg.title
+      corpo = msg.body
+    }
+  }
+  const validacao = { ok: true, card, titulo, corpo, destino: job.destino || card.destino }
+
+  let resultados
+  if (claim.incerto) {
+    // Só garante a caixa do painel, sem novo push.
+    const refMensagem = respRef.collection('mensagens').doc(jobRef.id)
+    await db.runTransaction(async (tx) => {
+      const snap = await tx.get(refMensagem)
+      if (!snap.exists) {
+        tx.set(refMensagem, {
+          titulo, corpo, cardId: card.id, destino: visual.url,
+          imagem: visual.image, origem: 'manual-admin', lidaEm: null,
+          criadoEm: admin.firestore.FieldValue.serverTimestamp(),
+        })
+      }
+    })
+    resultados = [{
+      familiaId, responsavel: familia.responsavel, status: 'guardado_painel',
+      guardadoPainel: true, motivo: 'incerto',
+      motivoTexto: 'O envio anterior foi interrompido; para não duplicar o push, a mensagem ficou na caixa do painel.',
+    }]
+  } else {
+    resultados = await processarEnvioMensagemManual({
+      familias: [familia],
+      tokensPorFamilia: new Map([[familiaId, responsavel.pushTokens || []]]),
+      validacao, visual,
+      confirmarConsentimentoAtual: async (_familia, tokens) => {
+        const atuais = await tokensConsentidosAtuais(respRef, tokens)
+        return atuais.length ? { ok: true, tokens: atuais } : { ok: false }
+      },
+      limparTokensMortos: async (_familia, mortos) => db.runTransaction(async (tx) => {
+        const snap = await tx.get(respRef)
+        if (!snap.exists) return 0
+        const atuais = tokensPushValidos(snap.data())
+        const vivos = atuais.filter(t => !mortos.includes(t))
+        if (vivos.length !== atuais.length) tx.set(respRef, { pushTokens: vivos }, { merge: true })
+        return atuais.length - vivos.length
+      }),
+      guardarMensagemPainel: async (_familia, mensagem) => {
+        const refMensagem = respRef.collection('mensagens').doc(jobRef.id)
+        await db.runTransaction(async (tx) => {
+          const snap = await tx.get(refMensagem)
+          if (!snap.exists) {
+            tx.set(refMensagem, {
+              titulo: mensagem.titulo, corpo: mensagem.corpo,
+              cardId: mensagem.cardId, destino: mensagem.destino,
+              imagem: mensagem.imagem || null, origem: 'manual-admin',
+              lidaEm: null, criadoEm: admin.firestore.FieldValue.serverTimestamp(),
+            })
+          }
+        })
+        return refMensagem.id
+      },
+      enviar: (payload) => admin.messaging().sendEachForMulticast(payload),
+    })
+  }
+  const resultado = resultados[0]
+  if (reservaTema) {
+    const entregou = resultado.guardadoPainel ||
+      ['aceito_firebase', 'parcial_firebase'].includes(resultado.status)
+    if (entregou) {
+      await confirmarReservaIncentivoManual(respRef, reservaTema.claim)
+    } else {
+      await liberarReservaIncentivo(respRef, reservaTema.claim.chave)
+    }
+  }
+  await finalizarDestinatarioMensagem(jobRef, destinatarioRef, resultado, claim.tentativas)
+  return resultado
+}
+
+async function finalizarDestinatarioMensagem(jobRef, destinatarioRef, resultado, tentativas) {
+  const retry = resultado.status === 'falhou' && !resultado.guardadoPainel && tentativas < 3
+  await db.runTransaction(async (tx) => {
+    const [destSnap, jobSnap] = await Promise.all([tx.get(destinatarioRef), tx.get(jobRef)])
+    if (destSnap.exists && destSnap.data().status === 'concluido') return
+    tx.set(destinatarioRef, {
+      status: retry ? 'aguardando_retry' : 'concluido',
+      resultadoStatus: resultado.status,
+      guardadoPainel: resultado.guardadoPainel === true,
+      aparelhos: resultado.aparelhos || 0,
+      tentativas,
+      proximaTentativaEm: retry
+        ? admin.firestore.Timestamp.fromMillis(Date.now() + 5 * 60 * 1000) : null,
+      atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true })
+    if (!retry && jobSnap.exists) {
+      const contadores = { ...(jobSnap.data().contadores || {}) }
+      contadores.processadas = (contadores.processadas || 0) + 1
+      if (['aceito_firebase', 'parcial_firebase'].includes(resultado.status)) {
+        contadores.celular = (contadores.celular || 0) + 1
+      }
+      if (resultado.guardadoPainel) contadores.caixaPainel = (contadores.caixaPainel || 0) + 1
+      if (resultado.status === 'falhou') contadores.falhas = (contadores.falhas || 0) + 1
+      if (resultado.status === 'ignorado') contadores.ignoradas = (contadores.ignoradas || 0) + 1
+      tx.set(jobRef, {
+        contadores,
+        atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true })
+    }
+  })
+}
+
+async function processarFilaMensagensAdmin({ maxFamilias = 100, jobId = null } = {}) {
+  const agoraMs = Date.now()
+  let jobsSnap
+  if (jobId) {
+    const snap = await db.collection('adminMensagens').doc(jobId).get()
+    jobsSnap = { docs: snap.exists ? [snap] : [] }
+  } else {
+    const filaSnap = await db.collection('adminMensagens')
+      .where('status', 'in', ['aguardando', 'processando', 'cancelando'])
+      .limit(50).get()
+    jobsSnap = { docs: filaSnap.docs
+      .sort((a, b) => (a.data().agendadoPara?.toMillis?.() || 0) -
+        (b.data().agendadoPara?.toMillis?.() || 0))
+      .slice(0, 10) }
+  }
+  const resultadosGerais = []
+  for (const jobDoc of jobsSnap.docs) {
+    const jobRef = jobDoc.ref
+    const lease = await db.runTransaction(async (tx) => {
+      const snap = await tx.get(jobRef)
+      if (!snap.exists) return null
+      const job = snap.data()
+      if (['concluida', 'cancelada'].includes(job.status)) return null
+      const agendadoMs = job.agendadoPara?.toMillis ? job.agendadoPara.toMillis() : 0
+      if (agendadoMs > agoraMs && job.status === 'aguardando') return null
+      const leaseMs = job.leaseAte?.toMillis ? job.leaseAte.toMillis() : 0
+      if (leaseMs > agoraMs && job.status === 'processando') return null
+      tx.set(jobRef, {
+        status: job.status === 'cancelando' ? 'cancelando' : 'processando',
+        iniciadoEm: job.iniciadoEm || admin.firestore.FieldValue.serverTimestamp(),
+        leaseAte: admin.firestore.Timestamp.fromMillis(agoraMs + 3 * 60 * 1000),
+        atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true })
+      return { id: jobDoc.id, ...job }
+    })
+    if (!lease) continue
+    let job = lease
+    let restantes = maxFamilias
+    const resultadosJob = []
+
+    const cancelarSePedido = async () => {
+      const snap = await jobRef.get()
+      job = { id: jobDoc.id, ...snap.data() }
+      return job.status === 'cancelando' || job.status === 'cancelada'
+    }
+
+    // Retries primeiro.
+    const retrySnap = await jobRef.collection('destinatarios')
+      .where('status', '==', 'aguardando_retry').limit(100).get()
+    for (const dest of retrySnap.docs) {
+      if (restantes <= 0 || await cancelarSePedido()) break
+      const quando = dest.data().proximaTentativaEm?.toMillis
+        ? dest.data().proximaTentativaEm.toMillis() : 0
+      if (quando > Date.now()) continue
+      const r = await processarDestinatarioMensagem(jobRef, job, dest.id)
+      if (r) { resultadosJob.push(r); restantes-- }
+    }
+
+    if (restantes > 0 && !(await cancelarSePedido())) {
+      if (Array.isArray(job.familiaIds) && job.familiaIds.length) {
+        for (const familiaId of job.familiaIds) {
+          if (restantes <= 0 || await cancelarSePedido()) break
+          const dest = await jobRef.collection('destinatarios').doc(familiaId).get()
+          if (dest.exists && ['concluido', 'enviando'].includes(dest.data().status)) continue
+          if (dest.exists && dest.data().status === 'aguardando_retry') continue
+          const r = await processarDestinatarioMensagem(jobRef, job, familiaId)
+          if (r) { resultadosJob.push(r); restantes-- }
+        }
+      } else if (job.filtro) {
+        let cursor = job.cursorId || null
+        let selecionadas = job.contadores?.selecionadas || 0
+        while (restantes > 0 && !job.fimSelecao &&
+               (!job.limite || selecionadas < job.limite)) {
+          if (await cancelarSePedido()) break
+          let consulta = db.collection('responsaveis')
+            .orderBy(admin.firestore.FieldPath.documentId()).limit(200)
+          if (cursor) consulta = consulta.startAfter(cursor)
+          const pagina = await consulta.get()
+          if (pagina.empty) {
+            await jobRef.set({ fimSelecao: true, cursorId: cursor }, { merge: true })
+            job.fimSelecao = true
+            break
+          }
+          for (const respDoc of pagina.docs) {
+            cursor = respDoc.id
+            if (job.limite && selecionadas >= job.limite) break
+            const carregada = await carregarFamiliaParaMensagem(respDoc.id)
+            if (!carregada || !familiaNoFiltroMensagem(carregada.familia, job.filtro)) continue
+            const dest = await jobRef.collection('destinatarios').doc(respDoc.id).get()
+            if (dest.exists) continue
+            selecionadas++
+            await db.runTransaction(async (tx) => {
+              const atualSnap = await tx.get(jobRef)
+              const contadores = { ...(atualSnap.data()?.contadores || {}) }
+              contadores.selecionadas = Math.max(contadores.selecionadas || 0, selecionadas)
+              tx.set(jobRef, { cursorId: cursor, contadores }, { merge: true })
+            })
+            const r = await processarDestinatarioMensagem(jobRef, job, respDoc.id)
+            if (r) { resultadosJob.push(r); restantes-- }
+            if (restantes <= 0 || await cancelarSePedido()) break
+          }
+          await db.runTransaction(async (tx) => {
+            const atualSnap = await tx.get(jobRef)
+            const contadores = { ...(atualSnap.data()?.contadores || {}) }
+            contadores.selecionadas = Math.max(contadores.selecionadas || 0, selecionadas)
+            tx.set(jobRef, {
+              cursorId: cursor, fimSelecao: pagina.size < 200, contadores,
+            }, { merge: true })
+          })
+          job.cursorId = cursor
+          job.fimSelecao = pagina.size < 200
+          if (pagina.size < 200) break
+        }
+      }
+    }
+
+    const finalSnap = await jobRef.get()
+    job = { id: jobDoc.id, ...finalSnap.data() }
+    const retryPendente = await jobRef.collection('destinatarios')
+      .where('status', '==', 'aguardando_retry').limit(1).get()
+    const idsConcluidos = Array.isArray(job.familiaIds) && job.familiaIds.length
+      ? (job.contadores?.processadas || 0) >= job.familiaIds.length
+      : job.fimSelecao === true || (job.limite && (job.contadores?.selecionadas || 0) >= job.limite)
+    if (job.status === 'cancelando' || job.status === 'cancelada') {
+      await jobRef.set({
+        status: 'cancelada', leaseAte: null,
+        canceladoEm: job.canceladoEm || admin.firestore.FieldValue.serverTimestamp(),
+        atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true })
+      await db.collection('adminAuditoria').add({
+        acao: 'mensagem_manual_cancelada', ator: 'admin', familiaId: 'grupo',
+        detalhes: {
+          titulo: job.titulo, processadas: job.contadores?.processadas || 0,
+          selecionadas: job.contadores?.selecionadas || 0,
+        },
+        criadoEm: admin.firestore.FieldValue.serverTimestamp(),
+      }).catch(() => {})
+    } else if (idsConcluidos && retryPendente.empty) {
+      await jobRef.set({
+        status: 'concluida', leaseAte: null,
+        concluidoEm: admin.firestore.FieldValue.serverTimestamp(),
+        atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true })
+      await db.collection('adminAuditoria').add({
+        acao: 'mensagem_manual_enviada', ator: 'admin', familiaId: 'grupo',
+        detalhes: {
+          mensagemId: jobDoc.id, titulo: job.titulo,
+          selecionadas: job.contadores?.selecionadas || job.contadores?.processadas || 0,
+          aceitas: job.contadores?.celular || 0,
+          guardadasPainel: job.contadores?.caixaPainel || 0,
+          recusadas: job.contadores?.falhas || 0,
+          ignoradas: job.contadores?.ignoradas || 0,
+          temaId: job.temaId || null,
+        },
+        criadoEm: admin.firestore.FieldValue.serverTimestamp(),
+      }).catch(() => {})
+    } else {
+      await jobRef.set({
+        status: 'aguardando', leaseAte: null,
+        atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true })
+    }
+    resultadosGerais.push(...resultadosJob)
+  }
+  return resultadosGerais
+}
+
+exports.processarFilaMensagensAdminAgendada = onSchedule(
+  { schedule: '* * * * *', timeZone: 'America/Sao_Paulo', region: 'us-central1', timeoutSeconds: 540, maxInstances: 1 },
+  async () => processarFilaMensagensAdmin({ maxFamilias: 100 })
+)
+
 exports.enviarMensagemManualAdmin = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 120 },
   async (request) => {
     exigirAdmin(request)
     if (request.data?.confirmado !== true) {
       throw new HttpsError('failed-precondition', 'Confira a prévia e confirme o envio.')
     }
-    const validacao = validarMensagemManual(request.data || {})
-    if (!validacao.ok) throw new HttpsError('invalid-argument', validacao.erro)
+    const pedido = validarPedidoMensagemAdmin(request.data || {})
+    if (!pedido.ok) throw new HttpsError('invalid-argument', pedido.erro)
+    if (pedido.origemTexto === 'tema' &&
+        !TEMAS_INCENTIVO.some(t => t.id === pedido.temaId)) {
+      throw new HttpsError('invalid-argument', 'Escolha um tema de incentivo válido.')
+    }
+    if (pedido.origemTexto === 'frase' &&
+        !BANCO_INCENTIVO.some(f => f.id === pedido.fraseId)) {
+      throw new HttpsError('invalid-argument', 'Escolha uma frase pronta válida.')
+    }
     const cfgSnap = await db.collection('config').doc('push').get()
     if (!cfgSnap.exists || cfgSnap.data().ativado !== true) {
       throw new HttpsError('failed-precondition', 'Os avisos push estão desligados no servidor.')
     }
-    const { familias, responsaveisBrutos } = await carregarFamiliasAdmin(1000)
-    const idsPedidos = Array.isArray(request.data?.familiaIds)
-      ? [...new Set(request.data.familiaIds.map(String))].slice(0, 200) : []
-    const selecionadas = idsPedidos.length
-      ? familias.filter(f => idsPedidos.includes(f.id))
-      : filtrarFamilias(familias, { filtro: request.data?.filtro || 'todas' }).slice(0, 200)
-    if (!selecionadas.length) throw new HttpsError('invalid-argument', 'Nenhuma família selecionada.')
-    const visual = apresentacaoMensagemManual(validacao.card, validacao.destino)
-    const resultados = await processarEnvioMensagemManual({
-      familias: selecionadas,
-      tokensPorFamilia: new Map(selecionadas.map(f => [f.id, responsaveisBrutos.get(f.id)?.pushTokens || []])),
-      validacao, visual,
-      confirmarConsentimentoAtual: async (familia, tokens) => {
-        const ref = db.collection('responsaveis').doc(familia.id)
-        const atuais = await tokensConsentidosAtuais(ref, tokens)
-        if (atuais.length) return { ok: true, tokens: atuais }
-        const snap = await ref.get().catch(() => null)
-        const dados = snap?.exists ? snap.data() : {}
-        return {
-          ok: false,
-          motivo: consentimentoMensagensAtivo(dados) ? 'sem_push' : 'sem_consentimento',
-        }
-      },
-      limparTokensMortos: async (familia, mortos) => {
-        const ref = db.collection('responsaveis').doc(familia.id)
-        return db.runTransaction(async (tx) => {
-          const snap = await tx.get(ref)
-          if (!snap.exists) return 0
-          const atuais = tokensPushValidos(snap.data())
-          const vivos = atuais.filter(t => !mortos.includes(t))
-          if (vivos.length !== atuais.length) {
-            tx.set(ref, { pushTokens: vivos }, { merge: true })
-          }
-          return atuais.length - vivos.length
-        })
-      },
-      guardarMensagemPainel: async (familia, mensagem) => {
-        // Caixa de mensagens do painel: persiste mesmo sem push
-        // (inclusive chavinha desligada), para ver ao entrar.
-        const refMensagem = await db.collection('responsaveis').doc(familia.id)
-          .collection('mensagens').add({
-            titulo: mensagem.titulo, corpo: mensagem.corpo,
-            cardId: mensagem.cardId, destino: mensagem.destino,
-            imagem: mensagem.imagem || null, origem: 'manual-admin',
-            lidaEm: null,
-            criadoEm: admin.firestore.FieldValue.serverTimestamp(),
-          })
-        return refMensagem.id
-      },
-      enviar: (payload) => admin.messaging().sendEachForMulticast(payload),
+    // Modo teste: trava no servidor para a família do próprio admin.
+    // Nem um pedido adulterado consegue virar broadcast.
+    const familiaIds = pedido.modoTeste ? [request.auth.uid] : pedido.familiaIds
+    const filtro = pedido.modoTeste ? null : pedido.filtro
+    const limite = pedido.modoTeste ? 1 : pedido.limite
+    const jobId = `msg_${crypto.createHash('sha256')
+      .update(`${request.auth.uid}|${pedido.chaveEnvio}`).digest('hex').slice(0, 32)}`
+    const jobRef = db.collection('adminMensagens').doc(jobId)
+    const criado = await db.runTransaction(async (tx) => {
+      const snap = await tx.get(jobRef)
+      if (snap.exists) return false
+      tx.set(jobRef, {
+        cardId: pedido.card.id, titulo: pedido.titulo, corpo: pedido.corpo,
+        destino: pedido.destino, filtro, familiaIds, limite,
+        origemTexto: pedido.origemTexto, temaId: pedido.temaId,
+        fraseId: pedido.fraseId, modoTeste: pedido.modoTeste,
+        status: 'aguardando',
+        agendadoPara: pedido.agendadoPara
+          ? admin.firestore.Timestamp.fromDate(pedido.agendadoPara)
+          : admin.firestore.Timestamp.now(),
+        contadores: {
+          selecionadas: familiaIds.length, processadas: 0,
+          celular: 0, caixaPainel: 0, falhas: 0, ignoradas: 0,
+        },
+        cursorId: null, fimSelecao: false,
+        criadoEm: admin.firestore.FieldValue.serverTimestamp(),
+        atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+      })
+      return true
     })
-    const registro = {
-      adminEmail: request.auth.token.email,
-      cardId: validacao.card.id,
-      titulo: validacao.titulo,
-      corpo: validacao.corpo,
-      destino: validacao.destino,
-      filtro: request.data?.filtro || null,
-      resultados,
-      criadoEm: admin.firestore.FieldValue.serverTimestamp(),
+    if (criado && pedido.agendadoPara && pedido.agendadoPara.getTime() > Date.now() + 60 * 1000) {
+      await registrarAuditoriaAdmin(request, 'mensagem_manual_programada', 'grupo', {
+        titulo: pedido.titulo, agendadoPara: pedido.agendadoPara.toISOString(),
+        limite: limite || familiaIds.length || null, modoTeste: pedido.modoTeste,
+      }).catch(() => {})
     }
-    const ref = await db.collection('adminMensagens').add(registro)
-    await registrarAuditoriaAdmin(request, 'mensagem_manual_enviada', idsPedidos[0] || 'grupo', {
-      mensagemId: ref.id, cardId: validacao.card.id, titulo: validacao.titulo,
-      selecionadas: selecionadas.length,
-      aceitas: resultados.filter(r => r.status === 'aceito_firebase').length,
-      parciais: resultados.filter(r => r.status === 'parcial_firebase').length,
-      recusadas: resultados.filter(r => r.status === 'falhou').length,
-      guardadasPainel: resultados.filter(r => r.guardadoPainel).length,
-    })
-    return { ok: true, mensagemId: ref.id, resultados }
+    let resultados = []
+    const snapAntes = await jobRef.get()
+    const agendadoMs = snapAntes.data().agendadoPara?.toMillis
+      ? snapAntes.data().agendadoPara.toMillis() : 0
+    if (agendadoMs <= Date.now() + 60 * 1000) {
+      resultados = await processarFilaMensagensAdmin({ maxFamilias: 100, jobId })
+    }
+    const snap = await jobRef.get()
+    return {
+      ok: true, mensagemId: jobId, jaExistia: !criado,
+      job: resumirJobMensagem({ id: jobId, ...snap.data() }),
+      resultados,
+    }
   }
 )
+
+exports.cancelarMensagemManualAdmin = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 60 },
+  async (request) => {
+    exigirAdmin(request)
+    const jobId = String(request.data?.mensagemId || '')
+    if (!/^msg_[a-f0-9]{32}$/.test(jobId)) {
+      throw new HttpsError('invalid-argument', 'Mensagem inválida.')
+    }
+    const jobRef = db.collection('adminMensagens').doc(jobId)
+    const resultado = await db.runTransaction(async (tx) => {
+      const snap = await tx.get(jobRef)
+      if (!snap.exists) return { erro: 'Mensagem não encontrada.' }
+      const job = snap.data()
+      if (job.status === 'concluida') {
+        return { erro: 'Esta mensagem já foi concluída. Push já entregue não pode ser recolhido.' }
+      }
+      if (job.status === 'cancelada') return { job: { id: jobId, ...job }, jaCancelada: true }
+      const status = job.status === 'processando' ? 'cancelando' : 'cancelada'
+      tx.set(jobRef, {
+        status,
+        canceladoEm: status === 'cancelada'
+          ? admin.firestore.FieldValue.serverTimestamp() : job.canceladoEm || null,
+        atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true })
+      return { job: { id: jobId, ...job, status } }
+    })
+    if (resultado.erro) throw new HttpsError('failed-precondition', resultado.erro)
+    if (!resultado.jaCancelada && resultado.job.status === 'cancelada') {
+      await registrarAuditoriaAdmin(request, 'mensagem_manual_cancelada', 'grupo', {
+        titulo: resultado.job.titulo,
+        processadas: resultado.job.contadores?.processadas || 0,
+      }).catch(() => {})
+    }
+    return { ok: true, job: resumirJobMensagem(resultado.job) }
+  }
+)
+
+exports.controlarIncentivoAutomaticoAdmin = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 60 },
+  async (request) => {
+    exigirAdmin(request)
+    const pausado = request.data?.pausado
+    const cancelarLembretes = request.data?.cancelarLembretesPendentes === true
+    if (typeof pausado !== 'boolean' && !cancelarLembretes) {
+      throw new HttpsError('invalid-argument', 'Escolha pausar, retomar ou cancelar lembretes pendentes.')
+    }
+    const atualizacao = { atualizadoEm: admin.firestore.FieldValue.serverTimestamp() }
+    if (typeof pausado === 'boolean') atualizacao.incentivoAutomaticoPausado = pausado
+    if (cancelarLembretes) {
+      atualizacao.cancelarLembretesIncentivoAte = admin.firestore.Timestamp.now()
+    }
+    await db.collection('config').doc('push').set(atualizacao, { merge: true })
+    if (typeof pausado === 'boolean') {
+      await registrarAuditoriaAdmin(request,
+        pausado ? 'incentivo_automatico_pausado' : 'incentivo_automatico_retomado',
+        'grupo', {}).catch(() => {})
+    }
+    if (cancelarLembretes) {
+      await registrarAuditoriaAdmin(request, 'lembretes_incentivo_cancelados', 'grupo', {})
+        .catch(() => {})
+    }
+    return { ok: true, pausado: typeof pausado === 'boolean' ? pausado : null, cancelarLembretes }
+  }
+)
+
+// Teste seguro do incentivo automático: só para a família do próprio
+// admin, sem broadcast e, por padrão, sem avançar a rotação real.
+exports.enviarIncentivoTesteAdmin = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 60 },
+  async (request) => {
+    exigirAdmin(request)
+    const cfgSnap = await db.collection('config').doc('push').get()
+    if (!cfgSnap.exists || cfgSnap.data().ativado !== true) {
+      throw new HttpsError('failed-precondition', 'Os avisos push estão desligados no servidor.')
+    }
+    const familiaId = request.auth.uid
+    const carregada = await carregarFamiliaParaMensagem(familiaId)
+    if (!carregada) throw new HttpsError('not-found', 'Sua família de teste não foi encontrada.')
+    const { respRef, responsavel, criancasSnap } = carregada
+    if (!consentimentoMensagensAtivo(responsavel)) {
+      throw new HttpsError('failed-precondition',
+        'Ligue “Aceitar mensagens do EduPlay” na sua conta para receber o teste no celular.')
+    }
+    const tokens = tokensPushValidos(responsavel)
+    if (!tokens.length) {
+      throw new HttpsError('failed-precondition',
+        'Nenhum aparelho registrado na sua conta. Ligue a chavinha neste aparelho e tente de novo.')
+    }
+    const trialInicioResponsavel = await trialInicioDoResponsavel(familiaId)
+    const criancasValidas = criancasSnap.docs.filter(d =>
+      d.data().status !== 'inativo' &&
+      planoValido(d.data(), new Date(), { trialInicioResponsavel }))
+    if (!criancasValidas.length) {
+      throw new HttpsError('failed-precondition',
+        'Sua família de teste não tem criança ativa com acesso válido agora.')
+    }
+    const hojeISO = fmtDataSPServ(new Date())
+    const segundaISO = segundaDaSemanaISO(hojeISO)
+    const progresso = await progressoSemanaFamilia(criancasValidas, segundaISO, hojeISO)
+    const chave = `incentivo-teste-${Date.now()}`
+    const reserva = await reservarFraseIncentivo(respRef, familiaId, chave)
+    if (!reserva) {
+      throw new HttpsError('failed-precondition',
+        'Já existe um envio de incentivo em andamento para sua conta. Aguarde alguns minutos.')
+    }
+    const { montarMensagemIncentivo } = require('./push')
+    const msg = montarMensagemIncentivo({ frase: reserva.frase, ...progresso })
+    const visual = montarApresentacaoPush('lembrete-quarta')
+    const tokensAtuais = await tokensConsentidosAtuais(respRef, tokens)
+    if (!tokensAtuais.length) {
+      await liberarReservaIncentivo(respRef, chave)
+      throw new HttpsError('failed-precondition',
+        'A chavinha foi desligada ou o aparelho saiu da conta antes do teste.')
+    }
+    let resultado
+    try {
+      resultado = await admin.messaging().sendEachForMulticast({
+        tokens: tokensAtuais,
+        data: {
+          title: `[TESTE] ${msg.title}`, body: msg.body, tipo: 'incentivo-teste',
+          url: visual.url, icon: visual.icon, badge: visual.badge,
+          image: visual.image, tag: 'eduplay-incentivo-teste',
+        },
+        webpush: {
+          headers: { Urgency: 'normal', TTL: '86400' },
+          fcmOptions: { link: visual.link },
+        },
+      })
+    } catch (err) {
+      await liberarReservaIncentivo(respRef, chave)
+      throw new HttpsError('internal', 'O teste não foi aceito pelo Firebase agora. Tente de novo.')
+    }
+    const avancarRotacao = request.data?.avancarRotacao === true &&
+      resultado.successCount > 0
+    if (avancarRotacao) {
+      await gravarResultadoPushSeConsentido(respRef, {},
+        { incentivoPushClaim: admin.firestore.FieldValue.delete() }, reserva.claim)
+    } else {
+      await liberarReservaIncentivo(respRef, chave)
+    }
+    return {
+      ok: resultado.successCount > 0,
+      aparelhos: resultado.successCount,
+      fraseId: msg.fraseId, tema: msg.tema, titulo: msg.title, corpo: msg.body,
+      avancouRotacao: avancarRotacao,
+    }
+  }
+)
+
 // O pedido nasce do RESPONSÁVEL no painel dele. O admin não preenche
 // solicitante/motivo/valor nem manda e-mail: ele só vê a fila e decide.
 exports.solicitarCancelamentoReembolso = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 60 },

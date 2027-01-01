@@ -30,8 +30,8 @@ test("admin simples: mensagem primeiro, grupos, tema, prévia, aprovação", () 
   assert.ok(admin.indexOf('id="admin-mensagem"') < admin.indexOf('id="admin-familias"'));
   assert.ok(admin.indexOf('id="admin-familias"') < admin.indexOf('id="admin-financeiro"'));
   for (const trecho of [
-    "Quem vai receber?", "Tema da mensagem",
-    "Confira a prévia e envie", "Uma família", "Todos", "Em teste", "Pagantes", "Pendentes",
+    "Para quem, quantas famílias e quando?", "Mensagem",
+    "Confira e envie ou programe", "Uma família", "Todos", "Em teste", "Pagantes", "Pendentes",
     "Li a prévia e aprovo enviar", "Para enviar:",
     "Enviar mensagem para esta família",
   ]) assert.match(admin, new RegExp(trecho.replace(/[?]/g, "\\?")));
@@ -42,7 +42,7 @@ test("admin simples: mensagem primeiro, grupos, tema, prévia, aprovação", () 
 
 test("IA só rascunha: editável, aprovação humana, nunca envia sozinha", () => {
   const admin = ler("src/components/AdminFamilias.jsx");
-  assert.match(admin, /Pedir para a IA/);
+  assert.match(admin, /IA só se eu pedir/);
   assert.match(admin, /Gerar mensagem com IA/);
   assert.match(admin, /A IA nunca envia sozinha/);
   const gerar = admin.slice(admin.indexOf("const gerarIA"), admin.indexOf("const usarRascunho"));
@@ -81,7 +81,7 @@ test("sem push/consentimento: bloqueia antes da prévia, motivo no topo", () => 
   assert.match(admin, /disabled=\{!estado\.recebe/);
   assert.match(admin, /⛔ Não dá para enviar para/);
   // Alerta de bloqueio aparece antes do passo 2 (card/prévia).
-  assert.ok(admin.indexOf("não pode receber mensagem agora") < admin.indexOf("Tema da mensagem"));
+  assert.ok(admin.indexOf("não pode receber mensagem agora") < admin.indexOf('titulo="Mensagem"'));
   // Botão desabilitado cinza, não verde clicável.
   assert.match(admin, /disabled \? "#9CA3AF"/);
   assert.match(ler("functions/index.js"), /adminFamiliaId: request\.auth/);

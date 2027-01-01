@@ -17,7 +17,7 @@ test("permissão de notificação só é pedida no painel, nunca na inicial", ()
   assert.match(servico, /Notification\.requestPermission\(\)/);
   const painel = ler("src/components/ResumoPais.jsx");
   assert.match(painel, /Aceitar mensagens do EduPlay/);
-  assert.match(painel, /quarta às 20h e sexta às 16h/);
+  assert.match(painel, /Quarta às 20h:[\s\S]*Sexta às 16h:/);
 });
 
 test("envio real travado por config/push até aprovação dos textos", () => {
@@ -82,7 +82,7 @@ test("push personalizado: ícone, badge, imagem e clique na seção certa", () =
 test("desligar a chavinha barra todo envio no servidor, inclusive manual/teste", () => {
   const servidor = ler("functions/index.js");
   // resumo quarta/sexta, Pix e carência conferem o consentimento
-  assert.ok((servidor.match(/if \(!consentimentoMensagensAtivo\(resp\)\) continue/g) || []).length >= 3);
+  assert.ok((servidor.match(/if \(!consentimentoMensagensAtivo\(resp\)\) (continue|return)/g) || []).length >= 3);
   assert.match(servidor, /tokensConsentidosAtuais/);
   assert.match(servidor, /confirmarConsentimentoAtual/);
   assert.match(ler("functions/pushTeste.js"), /consentimentoMensagensAtivo\(responsavel\)/);

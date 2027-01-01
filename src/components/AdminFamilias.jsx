@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { getFunctions, httpsCallable } from "firebase/functions";
 import { familiaCorrespondeBusca } from "../utils/buscaFamilias";
 import { estadoRecebimento } from "../utils/estadoRecebimento";
+import { formatarAuditoriaAdmin } from "../utils/auditoriaAdmin";
 
 // Painel admin pensado para o celular e para poucos toques:
 // 1) Enviar mensagem (quem → card → texto/IA → prévia/aprovar → enviar)
@@ -149,8 +150,18 @@ export default function AdminFamilias({ c }) {
   const [busca, setBusca] = useState("");
   const [ocupado, setOcupado] = useState("");
   // Fluxo de mensagem: modo + família, card, texto, aprovação.
-  const [modoEnvio, setModoEnvio] = useState("todos"); // todos|teste|pagantes|pendentes|uma
+  const [modoEnvio, setModoEnvio] = useState("todos"); // todos|teste|pagantes|pendentes|uma|varias
   const [familiaId, setFamiliaId] = useState("");
+  const [familiasSelecionadas, setFamiliasSelecionadas] = useState([]);
+  const [buscaMensagem, setBuscaMensagem] = useState("");
+  const [limiteEnvio, setLimiteEnvio] = useState("");
+  const [quandoEnviar, setQuandoEnviar] = useState("agora"); // agora|programar
+  const [agendadoPara, setAgendadoPara] = useState("");
+  const [modoTeste, setModoTeste] = useState(false);
+  const [temaId, setTemaId] = useState("habito-diario");
+  const [fraseId, setFraseId] = useState("");
+  const [chaveEnvio, setChaveEnvio] = useState(() =>
+    `envio-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`);
   const [cardId, setCardId] = useState("boas-vindas");
   const [origemTexto, setOrigemTexto] = useState("escrever"); // "escrever" | "ia"
   const [titulo, setTitulo] = useState("Uma mensagem do EduPlay 🌱");
@@ -192,12 +203,20 @@ export default function AdminFamilias({ c }) {
     : modoEnvio === "pagantes" ? f.categoria === "pagantes"
     : modoEnvio === "pendentes" ? (f.status === "ativo" && !f.plano?.pagante && !f.plano?.trial?.ativo)
     : false;
-  const escolhidasMensagem = modoEnvio === "uma"
+  const escolhidasMensagem = modoTeste
+    ? todasFamilias.filter((f) => f.id === dados?.adminFamiliaId)
+    : modoEnvio === "uma"
     ? (familiaEscolhida ? [familiaEscolhida] : [])
+    : modoEnvio === "varias"
+    ? todasFamilias.filter((f) => familiasSelecionadas.includes(f.id))
     : todasFamilias.filter(noGrupo);
+  const limiteNumero = limiteEnvio === "" ? null : Number(limiteEnvio);
   const avaliadas = escolhidasMensagem.map((f) => ({ familia: f, ...estadoRecebimento(f) }));
   const destinatarios = avaliadas.filter((a) => a.recebe);
   const naoDestinatarios = avaliadas.filter((a) => !a.recebe);
+  const quantidadePrevia = modoTeste ? Math.min(1, destinatarios.length)
+    : limiteNumero ? Math.min(destinatarios.length, limiteNumero)
+    : destinatarios.length;
 
   const familias = useMemo(() => (dados?.familias || []).filter((f) => {
     const noFiltro = filtro === "todas" || f.categoria === filtro ||
@@ -214,14 +233,19 @@ export default function AdminFamilias({ c }) {
   if (dados && dados.pushServidorAtivado === false) {
     faltasParaEnviar.push("o envio de mensagens está desligado no servidor (config/push)");
   }
-  if (modoEnvio === "uma" && !familiaEscolhida) faltasParaEnviar.push("escolha a família no passo 1");
+  if (!modoTeste && modoEnvio === "uma" && !familiaEscolhida) faltasParaEnviar.push("escolha a família no passo 1");
+  if (!modoTeste && modoEnvio === "varias" && !familiasSelecionadas.length) faltasParaEnviar.push("marque pelo menos uma família no passo 1");
+  if (limiteEnvio !== "" && (!Number.isInteger(limiteNumero) || limiteNumero < 1)) faltasParaEnviar.push("informe uma quantidade válida no passo 1");
+  if (quandoEnviar === "programar" && (!agendadoPara || Number.isNaN(new Date(agendadoPara).getTime()) || new Date(agendadoPara) <= new Date())) faltasParaEnviar.push("escolha uma data e hora futuras no passo 1");
+  if (origemTexto === "tema" && !temaId) faltasParaEnviar.push("escolha o tema no passo 2");
+  if (origemTexto === "frase" && !fraseId) faltasParaEnviar.push("escolha a frase pronta no passo 2");
   if (escolhidasMensagem.length && !destinatarios.length) {
     faltasParaEnviar.push(modoEnvio === "uma"
       ? "esta família não pode receber agora (motivo no passo 1)"
       : "nenhuma família pode receber agora (motivos no passo 1)");
   }
   if (!titulo.trim()) faltasParaEnviar.push("escreva o título no passo 2");
-  if (corpo.trim().length < 10) faltasParaEnviar.push("escreva a mensagem com pelo menos 10 letras no passo 2");
+  if (origemTexto !== "tema" && corpo.trim().length < 10) faltasParaEnviar.push("escreva a mensagem com pelo menos 10 letras no passo 2");
   if (!aprovado) faltasParaEnviar.push("marque “Li a prévia e aprovo enviar” no passo 3");
   const podeEnviar = faltasParaEnviar.length === 0 && ocupado !== "mensagem";
   const familiaPropria = todasFamilias.find((f) => f.id === dados?.adminFamiliaId) || null;
@@ -281,24 +305,70 @@ export default function AdminFamilias({ c }) {
     try {
       const resp = await chamar("enviarMensagemManualAdmin", {
         confirmado: true, cardId, titulo: titulo.trim(), corpo: corpo.trim(),
-        ...(modoEnvio === "uma"
+        origemTexto, temaId: origemTexto === "tema" ? temaId : null,
+        fraseId: origemTexto === "frase" ? fraseId : null,
+        limite: modoTeste ? 1 : limiteNumero,
+        agendadoPara: quandoEnviar === "programar"
+          ? new Date(agendadoPara).toISOString() : null,
+        chaveEnvio, modoTeste,
+        ...(modoTeste
+          ? { familiaIds: [dados.adminFamiliaId] }
+          : modoEnvio === "uma" || modoEnvio === "varias"
           ? { familiaIds: escolhidasMensagem.map((f) => f.id) }
           : { filtro: modoEnvio === "todos" ? "todas" : modoEnvio }),
       });
       const resultados = resp.resultados || [];
       setResultadosMensagem(resultados);
-      const aceitas = resultados.filter((r) => r.status === "aceito_firebase").length;
-      const parciais = resultados.filter((r) => r.status === "parcial_firebase").length;
-      const recusadas = resultados.filter((r) => r.status === "falhou").length;
-      const ignoradas = resultados.filter((r) => r.status === "ignorado").length;
-      const guardadas = resultados.filter((r) => r.status === "guardado_painel").length;
-      const noCelular = aceitas + parciais;
-      setAviso(`Pronto: ${noCelular} família(s) receberam no celular e ${guardadas + recusadas} ficaram na caixa de mensagens do painel${ignoradas ? `; ${ignoradas} não receberam` : ""}.`);
+      const job = resp.job || {};
+      const contadores = job.contadores || {};
+      if (job.status === "aguardando" && quandoEnviar === "programar") {
+        setAviso("Mensagem programada. Ela ainda não foi enviada e pode ser cancelada no histórico abaixo.");
+      } else if (job.status === "concluida") {
+        setAviso(`Pronto: ${contadores.celular || 0} família(s) receberam no celular e ${contadores.caixaPainel || 0} ficaram na caixa de mensagens do painel${contadores.falhas ? `; ${contadores.falhas} falha(s)` : ""}.`);
+      } else {
+        setAviso(`Envio em andamento em lotes: ${contadores.processadas || 0} família(s) processada(s) até agora. Você pode acompanhar ou cancelar o restante no histórico abaixo.`);
+      }
       setAprovado(false);
+      setChaveEnvio(`envio-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`);
       await carregar();
     } catch (e) {
       setErro(e?.message || "Não foi possível enviar a mensagem. Confira a conexão e tente de novo.");
     } finally { setOcupado(""); }
+  };
+
+  const cancelarMensagem = async (job) => {
+    if (!window.confirm("Cancelar esta mensagem? O que já foi entregue não pode ser recolhido; o restante da fila para.")) return;
+    setOcupado(`cancelar-${job.id}`); setErro(""); setAviso("");
+    try {
+      const resp = await chamar("cancelarMensagemManualAdmin", { mensagemId: job.id });
+      setAviso(resp.job?.status === "cancelando"
+        ? "Cancelamento pedido: o lote atual termina e o restante da fila para."
+        : "Mensagem cancelada antes do envio do restante.");
+      await carregar();
+    } catch (e) { setErro(e?.message || "Não foi possível cancelar esta mensagem."); }
+    finally { setOcupado(""); }
+  };
+
+  const controlarIncentivo = async (payload, textoSucesso) => {
+    setOcupado("incentivo"); setErro(""); setAviso("");
+    try {
+      await chamar("controlarIncentivoAutomaticoAdmin", payload);
+      setAviso(textoSucesso);
+      await carregar();
+    } catch (e) { setErro(e?.message || "Não foi possível alterar as mensagens automáticas."); }
+    finally { setOcupado(""); }
+  };
+
+  const enviarIncentivoTeste = async () => {
+    setOcupado("incentivo-teste"); setErro(""); setAviso("");
+    try {
+      const resp = await chamar("enviarIncentivoTesteAdmin", { avancarRotacao: false });
+      setAviso(resp.ok
+        ? `Teste enviado só para você (${resp.aparelhos} aparelho(s)): “${resp.titulo}”. A rotação real não avançou.`
+        : "O teste não foi aceito em nenhum aparelho. Confira a chavinha e tente de novo.");
+      await carregar();
+    } catch (e) { setErro(e?.message || "Não foi possível enviar o incentivo de teste."); }
+    finally { setOcupado(""); }
   };
 
   const recusarFinanceiro = async (item) => {
@@ -383,10 +453,10 @@ export default function AdminFamilias({ c }) {
       <section id="admin-mensagem" className="admin-secao" style={secao}>
         <p style={tituloSecao}>✉️ Enviar mensagem</p>
         <p style={{ color: c.textoSub, fontSize: "0.88rem", lineHeight: 1.55, margin: 0 }}>
-          Simples: escolha para quem, o tema, confira a prévia e envie.
-          Quem ativou os avisos recebe no celular; quem não ativou vê na
-          caixa de mensagens do painel ao entrar. A IA gera uma mensagem
-          só — quem aprova e envia é você. Sem limite diário.
+          Simples em 3 passos: 1) para quem, quantas famílias e quando;
+          2) tema automático, frase pronta, sua mensagem ou IA só se você
+          pedir; 3) conferir e enviar ou programar. Quem ativou os avisos
+          recebe no celular; quem não ativou vê na caixa do painel.
         </p>
         {dados.pushServidorAtivado === false && (
           <p role="alert" style={{ color: "var(--danger-text)", fontWeight: 900, lineHeight: 1.55, margin: "12px 0 0" }}>
@@ -395,9 +465,40 @@ export default function AdminFamilias({ c }) {
           </p>
         )}
 
-        <Passo numero={1} titulo="Quem vai receber?" c={c}>
+        <div style={{ marginTop: 16, padding: 14, borderRadius: 14, border: `1.5px solid ${c.borda}`, background: c.card2 }}>
+          <p style={{ margin: 0, color: c.texto, fontWeight: 900 }}>
+            Mensagens automáticas de incentivo: {dados.incentivoAutomaticoPausado ? "pausadas" : "ligadas"}
+          </p>
+          <p style={{ margin: "6px 0 0", color: c.textoSub, fontSize: "0.86rem", lineHeight: 1.55 }}>
+            Quarta às 20h e sexta às 16h, com frases prontas de incentivo
+            ao responsável, sem repetir até acabar o ciclo. Premiação, Pix
+            e cartão não entram nessa rotação.
+          </p>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
+            <Botao c={c} disabled={ocupado === "incentivo"} onClick={() => controlarIncentivo(
+              { pausado: !dados.incentivoAutomaticoPausado },
+              dados.incentivoAutomaticoPausado
+                ? "Mensagens automáticas de incentivo retomadas."
+                : "Mensagens automáticas de incentivo pausadas. Nenhum novo disparo sai enquanto estiver pausado.")}>
+              {dados.incentivoAutomaticoPausado ? "Retomar automáticas" : "Pausar automáticas"}
+            </Botao>
+            <Botao c={c} disabled={ocupado === "incentivo"} onClick={() => {
+              if (window.confirm("Cancelar os lembretes automáticos que ainda estão pendentes? O que já chegou no celular não pode ser recolhido.")) {
+                controlarIncentivo({ cancelarLembretesPendentes: true },
+                  "Lembretes automáticos pendentes cancelados.");
+              }
+            }}>
+              Cancelar lembretes pendentes
+            </Botao>
+            <Botao c={c} primario disabled={ocupado === "incentivo-teste"} onClick={enviarIncentivoTeste}>
+              {ocupado === "incentivo-teste" ? "Enviando teste..." : "Enviar incentivo de teste só para mim"}
+            </Botao>
+          </div>
+        </div>
+
+        <Passo numero={1} titulo="Para quem, quantas famílias e quando?" c={c}>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }} role="group" aria-label="Quem vai receber">
-            {[["todos", "Todos"], ["teste", "Em teste"], ["pagantes", "Pagantes"], ["pendentes", "Pendentes"], ["uma", "Uma família"]].map(([id, nome]) => (
+            {[["todos", "Todos"], ["teste", "Em teste"], ["pagantes", "Pagantes"], ["pendentes", "Pendentes"], ["uma", "Uma família"], ["varias", "Várias famílias"]].map(([id, nome]) => (
               <button key={id} aria-pressed={modoEnvio === id}
                 onClick={() => { setModoEnvio(id); setAprovado(false); }}
                 style={{
@@ -409,7 +510,18 @@ export default function AdminFamilias({ c }) {
                 }}>{nome}</button>
             ))}
           </div>
-          {bloqueadoUma && (
+          <label style={{ display: "flex", gap: 12, alignItems: "flex-start", marginTop: 12, padding: "12px 14px", borderRadius: 12, cursor: "pointer", border: `2px solid ${modoTeste ? c.accent : c.borda}`, background: c.card2 }}>
+            <input type="checkbox" checked={modoTeste}
+              onChange={(e) => { setModoTeste(e.target.checked); setAprovado(false); }}
+              style={{ width: 24, height: 24, marginTop: 1, flexShrink: 0 }} />
+            <span style={{ color: c.texto, fontWeight: 800, lineHeight: 1.5, fontSize: "0.92rem" }}>
+              Modo teste seguro: enviar só para a minha família
+              <span style={{ display: "block", color: c.textoSub, fontWeight: 700 }}>
+                O servidor trava em 1 família, a sua. Não vira envio para todos.
+              </span>
+            </span>
+          </label>
+          {bloqueadoUma && !modoTeste && (
             <p role="alert" style={{
               margin: "12px 0 0", padding: "14px 16px", borderRadius: 12,
               border: "2px solid #DC2626", background: "rgba(220,38,38,.08)",
@@ -439,15 +551,100 @@ export default function AdminFamilias({ c }) {
               </select>
             </label>
           )}
+          {!modoTeste && modoEnvio === "varias" && (
+            <div style={{ marginTop: 12 }}>
+              <label style={rotulo}>
+                Buscar família para marcar
+                <input value={buscaMensagem} aria-label="Buscar família para marcar"
+                  onChange={(e) => setBuscaMensagem(e.target.value)}
+                  placeholder="Nome do responsável ou da criança"
+                  style={{ ...input, marginTop: 6 }} />
+              </label>
+              <p style={{ color: c.textoSub, fontSize: "0.86rem", fontWeight: 800, margin: "8px 0" }}>
+                {familiasSelecionadas.length} família(s) marcada(s)
+              </p>
+              <div style={{ display: "flex", flexDirection: "column", gap: 8, maxHeight: 320, overflowY: "auto" }}>
+                {todasFamilias
+                  .filter((f) => familiaCorrespondeBusca(f, buscaMensagem, {
+                    series: NOMES_SERIE, bimestres: NOMES_BIM, disciplinas: NOMES_DISC,
+                  }))
+                  .slice(0, 100)
+                  .map((f) => {
+                    const marcada = familiasSelecionadas.includes(f.id);
+                    const estado = estadoRecebimento(f);
+                    return (
+                      <label key={f.id} style={{ display: "flex", gap: 10, alignItems: "flex-start", padding: "10px 12px", borderRadius: 12, cursor: "pointer", border: `1.5px solid ${marcada ? c.accent : c.borda}`, background: c.card2 }}>
+                        <input type="checkbox" checked={marcada}
+                          onChange={(e) => {
+                            setFamiliasSelecionadas((atuais) => e.target.checked
+                              ? [...new Set([...atuais, f.id])].slice(0, 1000)
+                              : atuais.filter((id) => id !== f.id));
+                            setAprovado(false);
+                          }}
+                          style={{ width: 22, height: 22, marginTop: 1, flexShrink: 0 }} />
+                        <span style={{ color: c.texto, fontWeight: 800, lineHeight: 1.45 }}>
+                          {f.responsavel}
+                          {(f.filhos || []).length ? ` · ${(f.filhos || []).map((x) => x.nome).join(", ")}` : ""}
+                          <span style={{ display: "block", color: c.textoSub, fontSize: "0.82rem" }}>
+                            {estado.recebe ? "✅ " : "⚠️ "}{estado.texto}
+                          </span>
+                        </span>
+                      </label>
+                    );
+                  })}
+              </div>
+              {familiasSelecionadas.length > 0 && (
+                <Botao c={c} onClick={() => { setFamiliasSelecionadas([]); setAprovado(false); }}
+                  style={{ marginTop: 10 }}>
+                  Limpar seleção
+                </Botao>
+              )}
+            </div>
+          )}
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(min(220px,100%),1fr))", gap: 12, marginTop: 12 }}>
+            <label style={rotulo}>
+              Quantidade máxima de famílias
+              <select aria-label="Quantidade máxima de famílias" value={limiteEnvio}
+                disabled={modoTeste}
+                onChange={(e) => { setLimiteEnvio(e.target.value); setAprovado(false); }}
+                style={{ ...input, marginTop: 6 }}>
+                <option value="">Todas as escolhidas</option>
+                {[10, 50, 100, 200, 500, 1000].map((n) => (
+                  <option key={n} value={n}>Até {n} famílias</option>
+                ))}
+              </select>
+            </label>
+            <label style={rotulo}>
+              Quando enviar
+              <select aria-label="Quando enviar" value={quandoEnviar}
+                onChange={(e) => { setQuandoEnviar(e.target.value); setAprovado(false); }}
+                style={{ ...input, marginTop: 6 }}>
+                <option value="agora">Enviar agora, em lotes</option>
+                <option value="programar">Programar para depois</option>
+              </select>
+            </label>
+            {quandoEnviar === "programar" && (
+              <label style={rotulo}>
+                Data e hora do envio
+                <input type="datetime-local" aria-label="Data e hora do envio"
+                  value={agendadoPara}
+                  onChange={(e) => { setAgendadoPara(e.target.value); setAprovado(false); }}
+                  style={{ ...input, marginTop: 6 }} />
+              </label>
+            )}
+          </div>
           <div aria-live="polite" style={{
             marginTop: 12, padding: "12px 14px", borderRadius: 12,
             border: `1.5px solid ${c.borda}`, background: c.card2,
             color: c.texto, fontSize: "0.88rem", lineHeight: 1.55,
           }}>
-            {modoEnvio === "uma" && !familiaEscolhida && (
+            {modoTeste && (
+              <><strong>Teste seguro:</strong> só a sua família recebe, no máximo 1 família. Nenhum outro usuário entra.</>
+            )}
+            {!modoTeste && modoEnvio === "uma" && !familiaEscolhida && (
               <>Nenhuma família escolhida ainda. Toque na lista acima e escolha quem vai receber.</>
             )}
-            {modoEnvio === "uma" && familiaEscolhida && (
+            {!modoTeste && modoEnvio === "uma" && familiaEscolhida && (
               <>
                 <strong>{familiaEscolhida.responsavel}</strong>
                 {(familiaEscolhida.filhos || []).length > 0 && (
@@ -458,10 +655,13 @@ export default function AdminFamilias({ c }) {
                 <br />{avaliadas[0]?.recebe ? "✅ " : "⚠️ "}{avaliadas[0]?.texto}
               </>
             )}
-            {modoEnvio !== "uma" && (
+            {!modoTeste && modoEnvio !== "uma" && (
               <>
-                <strong>{destinatarios.length} família(s) neste grupo recebe(m)</strong>
+                <strong>{quantidadePrevia} família(s) entra(m) neste envio</strong>
+                {limiteNumero && destinatarios.length > limiteNumero
+                  ? <> pelo limite escolhido</> : null}
                 {naoDestinatarios.length > 0 && <> · {naoDestinatarios.length} não recebe(m) (conta desativada/excluída)</>}.
+                <br />O servidor confere de novo na hora de enviar e processa em lotes.
               </>
             )}
           </div>
@@ -469,9 +669,9 @@ export default function AdminFamilias({ c }) {
 
         <fieldset disabled={semDestinatario} aria-disabled={semDestinatario}
           style={{ border: "none", margin: 0, padding: 0, minWidth: 0, opacity: semDestinatario ? 0.45 : 1 }}>
-        <Passo numero={2} titulo="Tema da mensagem" c={c}>
+        <Passo numero={2} titulo="Mensagem" c={c}>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }} role="group" aria-label="Como criar o texto">
-            {[["escrever", "✍️ Eu escrevo"], ["ia", "🤖 Pedir para a IA"]].map(([id, nome]) => (
+            {[["tema", "🌱 Tema automático"], ["frase", "💬 Frase pronta"], ["escrever", "✍️ Eu escrevo"], ["ia", "🤖 IA só se eu pedir"]].map(([id, nome]) => (
               <button key={id} aria-pressed={origemTexto === id}
                 onClick={() => setOrigemTexto(id)}
                 style={{
@@ -483,6 +683,54 @@ export default function AdminFamilias({ c }) {
                 }}>{nome}</button>
             ))}
           </div>
+          {origemTexto === "tema" && (
+            <div style={{ marginBottom: 12 }}>
+              <label style={rotulo}>
+                Tema de incentivo para o responsável
+                <select aria-label="Tema de incentivo" value={temaId}
+                  onChange={(e) => { setTemaId(e.target.value); setAprovado(false); }}
+                  style={{ ...input, marginTop: 6 }}>
+                  {(dados.temasIncentivo || []).map((tema) => (
+                    <option key={tema.id} value={tema.id}>{tema.nome}</option>
+                  ))}
+                </select>
+              </label>
+              <p style={{ color: c.textoSub, fontSize: "0.86rem", lineHeight: 1.55, margin: "8px 0 0" }}>
+                Cada família recebe a próxima frase desse tema, sem repetir
+                até acabar o ciclo. Só entram nome e progresso reais.
+                Premiação, Pix e cartão não entram neste tema.
+              </p>
+            </div>
+          )}
+          {origemTexto === "frase" && (
+            <div style={{ marginBottom: 12 }}>
+              <label style={rotulo}>
+                Escolha uma frase pronta
+                <select aria-label="Frase pronta" value={fraseId}
+                  onChange={(e) => {
+                    const frase = (dados.frasesIncentivo || []).find((f) => f.id === e.target.value);
+                    setFraseId(e.target.value);
+                    if (frase) { setTitulo(frase.title); setCorpo(frase.body); }
+                    setAprovado(false);
+                  }}
+                  style={{ ...input, marginTop: 6 }}>
+                  <option value="">— tocar para escolher —</option>
+                  {(dados.temasIncentivo || []).map((tema) => (
+                    <optgroup key={tema.id} label={tema.nome}>
+                      {(dados.frasesIncentivo || []).filter((f) => f.tema === tema.id).map((frase) => (
+                        <option key={frase.id} value={frase.id}>{frase.title}</option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+              </label>
+              <p style={{ color: c.textoSub, fontSize: "0.86rem", lineHeight: 1.55, margin: "8px 0 0" }}>
+                A frase entra no título e no texto abaixo. Você pode editar
+                antes de aprovar. {"{nome}"} vira o nome real da criança;
+                com vários filhos, vira “seus filhos”.
+              </p>
+            </div>
+          )}
           {origemTexto === "ia" && (
             <div style={{ marginBottom: 12 }}>
               <label style={rotulo}>
@@ -514,9 +762,17 @@ export default function AdminFamilias({ c }) {
               placeholder="Escreva a mensagem que a família vai receber"
               style={{ ...input, marginTop: 6, resize: "vertical" }} />
           </label>
+          {origemTexto !== "tema" && (
+            <p style={{ color: c.textoSub, fontSize: "0.82rem", lineHeight: 1.55, margin: "8px 0 0" }}>
+              Personalizar com dados reais: use {"{nomeResponsavel}"},
+              {" "}{"{nomeCrianca}"}, {"{nomesCriancas}"},
+              {" "}{"{missoesSemana}"} e {"{diasSemana}"}. O servidor troca
+              pelos dados de cada família; nada é inventado.
+            </p>
+          )}
         </Passo>
 
-        <Passo numero={3} titulo="Confira a prévia e envie" c={c}>
+        <Passo numero={3} titulo="Confira e envie ou programe" c={c}>
           <div aria-label="Prévia da notificação" style={{
             border: `2px solid ${c.borda}`, borderRadius: 18, overflow: "hidden",
             background: c.card2, maxWidth: 480,
@@ -546,10 +802,14 @@ export default function AdminFamilias({ c }) {
             </div>
             <div style={{ padding: 16 }}>
               <p style={{ margin: 0, color: c.texto, fontWeight: 900, lineHeight: 1.4, fontSize: "1rem" }}>
-                {titulo.trim() || "Título da mensagem"}
+                {origemTexto === "tema"
+                  ? "Frase de incentivo do tema escolhido"
+                  : titulo.trim() || "Título da mensagem"}
               </p>
               <p style={{ margin: "6px 0 0", color: c.textoSub, lineHeight: 1.55 }}>
-                {corpo.trim() || "A mensagem aparece aqui antes do envio."}
+                {origemTexto === "tema"
+                  ? "Cada família recebe a próxima frase do tema, com nome e progresso reais da semana, sem repetir até acabar o ciclo."
+                  : corpo.trim() || "A mensagem aparece aqui antes do envio."}
               </p>
               <p style={{ margin: "12px 0 0", color: c.accent, fontWeight: 900 }}>Ver no EduPlay</p>
             </div>
@@ -568,21 +828,27 @@ export default function AdminFamilias({ c }) {
               onChange={(e) => setAprovado(e.target.checked)}
               style={{ width: 24, height: 24, marginTop: 1, flexShrink: 0 }} />
             <span style={{ color: c.texto, fontWeight: 800, lineHeight: 1.5, fontSize: "0.92rem" }}>
-              Li a prévia e aprovo enviar
-              {modoEnvio === "uma" && familiaEscolhida
+              Li a prévia e aprovo {quandoEnviar === "programar" ? "programar" : "enviar"}
+              {modoTeste
+                ? " só para a minha família, em modo teste"
+                : modoEnvio === "uma" && familiaEscolhida
                 ? ` para ${familiaEscolhida.responsavel}`
-                : ` para ${destinatarios.length} família(s) que pode(m) receber`}.
+                : ` para até ${quantidadePrevia} família(s) que pode(m) receber`}.
             </span>
           </label>
           <Botao c={c} primario disabled={!podeEnviar} onClick={enviarMensagem}
             style={{ width: "100%", minHeight: 56, marginTop: 12, fontSize: "1rem" }}>
             {ocupado === "mensagem"
-              ? "Enviando..."
-              : bloqueadoUma
+              ? "Preparando o envio em lotes..."
+              : bloqueadoUma && !modoTeste
                 ? `⛔ Não dá para enviar para ${familiaEscolhida.responsavel}`
+                : quandoEnviar === "programar"
+                ? `🕘 Programar para ${quantidadePrevia} família(s)`
+                : modoTeste
+                ? "🧪 Enviar teste só para a minha família"
                 : modoEnvio === "uma" && familiaEscolhida
                 ? `✉️ Enviar para ${familiaEscolhida.responsavel}`
-                : `✉️ Enviar para ${destinatarios.length} família(s)`}
+                : `✉️ Enviar para ${quantidadePrevia} família(s)`}
           </Botao>
           {!podeEnviar && ocupado !== "mensagem" && (
             <p aria-live="polite" style={{ color: c.textoSub, fontWeight: 800, fontSize: "0.86rem", lineHeight: 1.55, margin: "8px 0 0" }}>
@@ -591,6 +857,53 @@ export default function AdminFamilias({ c }) {
           )}
         </Passo>
         </fieldset>
+      </section>
+
+      <section aria-label="Histórico de mensagens" className="admin-secao" style={secao}>
+        <p style={tituloSecao}>🕘 Mensagens programadas e enviadas</p>
+        <p style={{ color: c.textoSub, fontSize: "0.86rem", lineHeight: 1.55, margin: 0 }}>
+          Envios grandes andam em lotes. Você pode cancelar o que ainda
+          não foi processado; push já entregue não pode ser recolhido.
+        </p>
+        <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 14 }}>
+          {(dados.mensagens || []).slice(0, 20).map((job) => {
+            const contadores = job.contadores || {};
+            const statusTexto = {
+              aguardando: job.agendadoPara && new Date(job.agendadoPara) > new Date()
+                ? `Programada para ${new Date(job.agendadoPara).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}`
+                : "Na fila, aguardando o próximo lote",
+              processando: "Enviando em lotes agora",
+              cancelando: "Cancelando o restante da fila",
+              cancelada: "Cancelada",
+              concluida: "Concluída",
+            }[job.status] || job.status;
+            const podeCancelar = ["aguardando", "processando"].includes(job.status);
+            return (
+              <article key={job.id} style={{ padding: 14, borderRadius: 14, border: `1.5px solid ${c.borda}`, background: c.card2 }}>
+                <p style={{ margin: 0, color: c.texto, fontWeight: 900, lineHeight: 1.5 }}>
+                  {job.modoTeste ? "🧪 Teste só para você · " : ""}{job.titulo || "Mensagem do EduPlay"}
+                </p>
+                <p style={{ margin: "5px 0 0", color: c.textoSub, fontSize: "0.86rem", lineHeight: 1.55 }}>
+                  {statusTexto}
+                  <br />
+                  {contadores.processadas || 0} processada(s) · {contadores.celular || 0} no celular ·
+                  {" "}{contadores.caixaPainel || 0} na caixa do painel ·
+                  {" "}{contadores.falhas || 0} falha(s) · {contadores.ignoradas || 0} ignorada(s)
+                  {job.limite ? <><br />Limite escolhido: até {job.limite} família(s).</> : null}
+                </p>
+                {podeCancelar && (
+                  <Botao c={c} perigo disabled={ocupado === `cancelar-${job.id}`}
+                    onClick={() => cancelarMensagem(job)} style={{ marginTop: 10 }}>
+                    {ocupado === `cancelar-${job.id}` ? "Cancelando..." : "Cancelar o que ainda não foi enviado"}
+                  </Botao>
+                )}
+              </article>
+            );
+          })}
+          {!(dados.mensagens || []).length && (
+            <p style={{ color: c.textoSub }}>Nenhuma mensagem manual programada ou enviada ainda.</p>
+          )}
+        </div>
       </section>
 
       {/* ── 2. Famílias ────────────────────────────────────── */}
@@ -779,12 +1092,19 @@ export default function AdminFamilias({ c }) {
       {/* ── 4. Auditoria ───────────────────────────────────── */}
       <section id="admin-auditoria" className="admin-secao" style={secao}>
         <p style={tituloSecao}>🧾 Auditoria recente</p>
-        {(dados.auditoria || []).slice(0, 20).map((item) => (
-          <p key={item.id} style={{ margin: "0 0 8px", color: c.textoSub, fontSize: "0.84rem", lineHeight: 1.55, overflowWrap: "anywhere" }}>
-            {dataCurta(item.criadoEm)} · {item.acao} · {item.adminEmail}
-            {item.detalhes?.motivo ? ` · ${item.detalhes.motivo}` : ""}
-          </p>
-        ))}
+        {(dados.auditoria || []).slice(0, 20).map((item) => {
+          const registro = formatarAuditoriaAdmin(item);
+          return (
+            <article key={item.id} style={{ margin: "0 0 8px", padding: "10px 12px", borderRadius: 12, border: `1.5px solid ${c.borda}`, background: c.card2, overflowWrap: "anywhere" }}>
+              <p style={{ margin: 0, color: c.texto, fontWeight: 900, fontSize: "0.88rem", lineHeight: 1.5 }}>
+                {registro.titulo}
+              </p>
+              <p style={{ margin: "3px 0 0", color: c.textoSub, fontSize: "0.84rem", lineHeight: 1.55 }}>
+                {registro.quando}{registro.detalhe ? ` · ${registro.detalhe}` : ""}
+              </p>
+            </article>
+          );
+        })}
         {!(dados.auditoria || []).length && <p style={{ color: c.textoSub }}>Nenhuma ação registrada ainda.</p>}
       </section>
     </div>

@@ -45,7 +45,7 @@ test("ferias: sem geracao automatica, sem push, atraso nao conta ferias", () => 
   const index = ler("../../functions/index.js");
   // Férias opcionais: geração automática e push decidem por criança.
   assert.match(index, /hojeEhFerias && !continuarNasFerias\(criancaData\)/);
-  assert.match(index, /ferias: ehFeriasEscolaresISO\(hojeISO\) && !continuarNasFerias/);
+  assert.match(index, /ferias: ehFeriasEscolaresISO\(hojeISO\) &&\s+criancasValidas\.every\(d => !continuarNasFerias\(d\.data\(\)\)\)/);
   assert.match(index, /bimestreEfetivo\(criancaData\.bimestreManual\)/);
   const pais = ler("../pages/PaisPage.jsx");
   assert.match(pais, /ehDiaLetivoISO\(cursor, \{ continuarNasFerias \}\)/);

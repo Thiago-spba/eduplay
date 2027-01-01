@@ -144,6 +144,181 @@ const BANCO_PUSH = {
   ],
 }
 
+
+// ── Incentivo automático para o responsável ──────────────────────
+// Pedido do Thiago (31/12/2026): frases prontas, sem IA/prompt, só
+// para incentivar e conscientizar o responsável. Premiação, Pix e
+// cartão NÃO entram nesta rotação: são avisos operacionais separados,
+// somente quando necessários ou por mensagem manual dele.
+// 5 temas × 8 frases = 40. Com quarta+sexta (e repetições eventuais),
+// uma família leva semanas para ver o ciclo inteiro.
+const TEMAS_INCENTIVO = [
+  { id: 'habito-diario', nome: 'Hábito de estudar um pouco todo dia' },
+  { id: 'acompanhar', nome: 'Acompanhar de perto' },
+  { id: 'cuidar-observar', nome: 'Cuidar, prestar atenção e observar' },
+  { id: 'esforco-constancia', nome: 'Valorizar esforço e constância' },
+  { id: 'presenca-familia', nome: 'Presença da família na aprendizagem' },
+]
+const BANCO_INCENTIVO = [
+  // Hábito diário
+  { id:'habito-1', tema:'habito-diario', title:'Um pouco hoje já ajuda 🌱', body:'Poucos minutos de estudo hoje ajudam {nome} a manter o hábito, sem precisar transformar a rotina em cobrança.' },
+  { id:'habito-2', tema:'habito-diario', title:'Constância começa no simples', body:'Um horário curto e combinado pode ajudar {nome} a voltar ao estudo com mais leveza.' },
+  { id:'habito-3', tema:'habito-diario', title:'Hoje pode ser um bom dia 🌱', body:'Incentive {nome} a fazer uma missão curta hoje. O importante é continuar, um passo de cada vez.' },
+  { id:'habito-4', tema:'habito-diario', title:'Pequenos dias constroem o hábito', body:'Estudar um pouco em vários dias costuma ser mais leve para {nome} do que deixar tudo para depois.' },
+  { id:'habito-5', tema:'habito-diario', title:'Um momento curto de estudo', body:'Separe alguns minutos com {nome} hoje. A regularidade ajuda a aprendizagem a fazer parte da rotina.' },
+  { id:'habito-6', tema:'habito-diario', title:'Recomeçar também conta 🌱', body:'Se algum dia não deu, tudo bem. Hoje é uma nova chance de ajudar {nome} a retomar o ritmo.' },
+  { id:'habito-7', tema:'habito-diario', title:'Ritmo leve, presença constante', body:'Um estudo curto hoje mantém {nome} conectado com a aprendizagem, sem pressa e sem peso.' },
+  { id:'habito-8', tema:'habito-diario', title:'Um passo de cada vez', body:'Ajude {nome} a escolher um momento tranquilo para estudar um pouco hoje.' },
+  // Acompanhar
+  { id:'acompanhar-1', tema:'acompanhar', title:'Acompanhar faz diferença 🌱', body:'Quando você olha o progresso de {nome}, mostra que o estudo dele importa para a família.' },
+  { id:'acompanhar-2', tema:'acompanhar', title:'Veja como {nome} está indo', body:'Abrir o relatório por alguns minutos ajuda você a perceber avanços e pontos que pedem atenção.' },
+  { id:'acompanhar-3', tema:'acompanhar', title:'Sua atenção incentiva', body:'Perguntar a {nome} o que ele estudou hoje pode fortalecer o interesse e a confiança.' },
+  { id:'acompanhar-4', tema:'acompanhar', title:'Perto do caminho de {nome}', body:'Acompanhar um pouco a cada semana ajuda você a apoiar {nome} no momento certo.' },
+  { id:'acompanhar-5', tema:'acompanhar', title:'Olhar junto também ensina', body:'Conversar sobre uma missão feita ajuda {nome} a perceber o valor do próprio esforço.' },
+  { id:'acompanhar-6', tema:'acompanhar', title:'Um minuto para conferir 🌱', body:'Veja o resumo de {nome} e celebre o que já foi feito, mesmo que seja pouco.' },
+  { id:'acompanhar-7', tema:'acompanhar', title:'Acompanhamento é cuidado', body:'Estar por perto da aprendizagem de {nome} ajuda a família a caminhar junto, sem cobrança pesada.' },
+  { id:'acompanhar-8', tema:'acompanhar', title:'Como foi o estudo de {nome}?', body:'Uma pergunta simples hoje pode abrir uma boa conversa sobre o que {nome} aprendeu.' },
+  // Cuidar/observar
+  { id:'cuidar-1', tema:'cuidar-observar', title:'Observar também é cuidar 🌱', body:'Repare como {nome} reage ao estudo: atenção e carinho ajudam a perceber o que ele precisa.' },
+  { id:'cuidar-2', tema:'cuidar-observar', title:'Um olhar atento para {nome}', body:'Observar cansaço, interesse e dificuldade ajuda você a apoiar {nome} com mais equilíbrio.' },
+  { id:'cuidar-3', tema:'cuidar-observar', title:'Cuidado que se percebe', body:'Quando {nome} sente que você presta atenção, o estudo ganha mais sentido dentro de casa.' },
+  { id:'cuidar-4', tema:'cuidar-observar', title:'Escutar antes de cobrar', body:'Pergunte a {nome} como ele está se sentindo com os estudos. Escutar também é uma forma de cuidar.' },
+  { id:'cuidar-5', tema:'cuidar-observar', title:'Atenção aos sinais de {nome}', body:'Pequenas mudanças no ritmo podem mostrar quando {nome} precisa de incentivo, descanso ou ajuda.' },
+  { id:'cuidar-6', tema:'cuidar-observar', title:'Presença que acolhe 🌱', body:'Um ambiente tranquilo e sua atenção ajudam {nome} a estudar com mais segurança.' },
+  { id:'cuidar-7', tema:'cuidar-observar', title:'Cuidar do caminho, não só do acerto', body:'Valorize o processo de {nome}: observar, conversar e apoiar também fazem parte da aprendizagem.' },
+  { id:'cuidar-8', tema:'cuidar-observar', title:'Veja {nome} com carinho', body:'Cada criança tem seu ritmo. Observar {nome} de perto ajuda a incentivar sem comparar.' },
+  // Esforço/constância
+  { id:'esforco-1', tema:'esforco-constancia', title:'Esforço merece ser reconhecido 🌱', body:'Reconhecer a dedicação de {nome} ajuda a manter a vontade de continuar.' },
+  { id:'esforco-2', tema:'esforco-constancia', title:'Constância vale muito', body:'Voltar a estudar em dias diferentes mostra dedicação de {nome}, mesmo quando o avanço é pequeno.' },
+  { id:'esforco-3', tema:'esforco-constancia', title:'Celebre a dedicação de {nome}', body:'Um elogio sincero pelo esforço pode incentivar {nome} a seguir no próximo dia.' },
+  { id:'esforco-4', tema:'esforco-constancia', title:'Não é perfeição, é continuidade', body:'O caminho de {nome} se constrói com tentativas, retomadas e constância.' },
+  { id:'esforco-5', tema:'esforco-constancia', title:'Cada retorno conta 🌱', body:'Quando {nome} volta a estudar depois de uma pausa, isso também é dedicação.' },
+  { id:'esforco-6', tema:'esforco-constancia', title:'Valorize o caminho de {nome}', body:'Olhar para o esforço, e não só para o acerto, ajuda {nome} a não desistir diante de uma dificuldade.' },
+  { id:'esforco-7', tema:'esforco-constancia', title:'Dedicação se constrói aos poucos', body:'A constância de {nome} merece atenção e incentivo da família.' },
+  { id:'esforco-8', tema:'esforco-constancia', title:'Um reconhecimento hoje', body:'Diga a {nome} que você percebeu o esforço dele. Isso pode fazer diferença para continuar.' },
+  // Presença família
+  { id:'presenca-1', tema:'presenca-familia', title:'Família presente, estudo com sentido 🌱', body:'Sua presença na aprendizagem de {nome} mostra que estudar é um valor da família.' },
+  { id:'presenca-2', tema:'presenca-familia', title:'Aprender também é vínculo', body:'Um momento junto, mesmo curto, pode aproximar você de {nome} e do estudo dele.' },
+  { id:'presenca-3', tema:'presenca-familia', title:'Juntos no caminho de {nome}', body:'Quando a família participa, {nome} percebe que não está sozinho na aprendizagem.' },
+  { id:'presenca-4', tema:'presenca-familia', title:'Um tempo de qualidade', body:'Conversar sobre o estudo de {nome} é também cuidar da relação e da confiança.' },
+  { id:'presenca-5', tema:'presenca-familia', title:'Sua presença incentiva 🌱', body:'Estar por perto, com atenção e carinho, ajuda {nome} a manter o ritmo.' },
+  { id:'presenca-6', tema:'presenca-familia', title:'Estudo em família', body:'Um pequeno momento de acompanhamento pode tornar a aprendizagem de {nome} mais leve.' },
+  { id:'presenca-7', tema:'presenca-familia', title:'Caminhar junto faz diferença', body:'A presença da família ajuda {nome} a enfrentar dificuldades sem se sentir sozinho.' },
+  { id:'presenca-8', tema:'presenca-familia', title:'Cuidado que vira incentivo', body:'Quando você acompanha {nome}, o estudo deixa de ser só tarefa e vira parte do cuidado em casa.' },
+]
+const FRASES_INCENTIVO_POR_ID = new Map(BANCO_INCENTIVO.map(f => [f.id, f]))
+
+function normalizarEstadoIncentivo(estado) {
+  const cicloBruto = Math.trunc(Number(estado?.ciclo))
+  const usados = [...new Set((Array.isArray(estado?.usados) ? estado.usados : [])
+    .filter(id => FRASES_INCENTIVO_POR_ID.has(id)))]
+  return {
+    ciclo: Number.isFinite(cicloBruto) && cicloBruto > 0 ? cicloBruto : 0,
+    usados,
+    ultimaId: FRASES_INCENTIVO_POR_ID.has(estado?.ultimaId) ? estado.ultimaId : null,
+  }
+}
+
+// Ordem determinística por família+ciclo (Fisher-Yates com semente
+// estável): cada ciclo tem outra ordem, sem IA e sem aleatoriedade
+// que impeça testar ou repetir uma reserva com segurança.
+function ordemIncentivo(responsavelId, ciclo, banco = BANCO_INCENTIVO) {
+  const ids = banco.map(f => f.id)
+  let semente = hashEstavel(`${responsavelId || 'familia'}|incentivo|${ciclo}`) || 1
+  const proximo = () => {
+    semente = (semente * 1664525 + 1013904223) >>> 0
+    return semente / 4294967296
+  }
+  for (let i = ids.length - 1; i > 0; i--) {
+    const j = Math.floor(proximo() * (i + 1))
+    ;[ids[i], ids[j]] = [ids[j], ids[i]]
+  }
+  return ids
+}
+
+/**
+ * Reserva a próxima frase sem avançar o histórico. A confirmação só
+ * acontece depois de sucesso no FCM (confirmarFraseIncentivo).
+ * - Mesma chave de envio: reaproveita a reserva (retry idempotente).
+ * - Outra chave com reserva fresca: bloqueia para duas execuções não
+ *   escolherem a mesma frase; reserva velha pode ser substituída.
+ * - temaId opcional restringe ao tema (mensagem manual por tema),
+ *   sem repetir naquele tema até esgotar as frases dele no ciclo.
+ */
+function resolverFraseIncentivo({ estado, claim, chave, responsavelId, temaId = null, agoraMs = Date.now() } = {}) {
+  const atual = normalizarEstadoIncentivo(estado)
+  const banco = temaId ? BANCO_INCENTIVO.filter(f => f.tema === temaId) : BANCO_INCENTIVO
+  if (!banco.length || !chave) return null
+  if (claim?.chave === chave && FRASES_INCENTIVO_POR_ID.has(claim.fraseId)) {
+    return { frase: FRASES_INCENTIVO_POR_ID.get(claim.fraseId), claim, estado: atual, reaproveitada: true }
+  }
+  const claimEm = Number(claim?.emMs) || 0
+  if (claim?.chave && claim.chave !== chave && agoraMs - claimEm < 15 * 60 * 1000) {
+    return { bloqueado: true, estado: atual }
+  }
+  let ciclo = atual.ciclo
+  let usados = atual.usados
+  let ordem = ordemIncentivo(responsavelId, ciclo, banco)
+  let fraseId = ordem.find(id => !usados.includes(id))
+  if (!fraseId) {
+    ciclo += 1
+    // Novo ciclo: limpa só o banco/tema em uso, preservando o
+    // histórico dos outros temas quando a escolha foi temática.
+    const idsBanco = new Set(banco.map(f => f.id))
+    usados = usados.filter(id => !idsBanco.has(id))
+    ordem = ordemIncentivo(responsavelId, ciclo, banco)
+    if (ordem.length > 1 && ordem[0] === atual.ultimaId) {
+      ;[ordem[0], ordem[1]] = [ordem[1], ordem[0]]
+    }
+    fraseId = ordem[0]
+  }
+  const frase = FRASES_INCENTIVO_POR_ID.get(fraseId)
+  return {
+    frase,
+    estado: { ...atual, ciclo, usados },
+    claim: { chave, fraseId, tema: frase.tema, ciclo, emMs: agoraMs },
+    reaproveitada: false,
+  }
+}
+
+function confirmarFraseIncentivo(estado, claim) {
+  const atual = normalizarEstadoIncentivo(estado)
+  if (!claim || !FRASES_INCENTIVO_POR_ID.has(claim.fraseId)) return atual
+  const cicloClaim = Math.max(0, Math.trunc(Number(claim.ciclo)) || 0)
+  if (cicloClaim > atual.ciclo) {
+    return { ciclo: cicloClaim, usados: [claim.fraseId], ultimaId: claim.fraseId }
+  }
+  return {
+    ciclo: atual.ciclo,
+    usados: atual.usados.includes(claim.fraseId)
+      ? atual.usados : [...atual.usados, claim.fraseId],
+    ultimaId: claim.fraseId,
+  }
+}
+
+function fatoSemana({ nome, n, d, variasCriancas }) {
+  if (variasCriancas) {
+    return n > 0
+      ? `Nesta semana, seus filhos fizeram ${n} ${n === 1 ? 'missão' : 'missões'} em ${d} ${d === 1 ? 'dia' : 'dias'} de estudo.`
+      : 'Nesta semana, seus filhos ainda não fizeram missão.'
+  }
+  return n > 0
+    ? `${nome} fez ${n} ${n === 1 ? 'missão' : 'missões'} em ${d} ${d === 1 ? 'dia' : 'dias'} de estudo nesta semana.`
+    : `${nome} ainda não fez missão nesta semana.`
+}
+
+function montarMensagemIncentivo({ frase, nome, missoesSemana, diasSemana, variasCriancas = false }) {
+  const dados = dadosMensagem({ nome: variasCriancas ? 'seus filhos' : nome, missoesSemana, diasSemana })
+  const modelo = frase && FRASES_INCENTIVO_POR_ID.has(frase.id) ? frase : BANCO_INCENTIVO[0]
+  const preencherNome = (texto) => texto.replaceAll('{nome}', dados.nome)
+  return {
+    title: preencherNome(modelo.title),
+    body: `${fatoSemana({ ...dados, variasCriancas })} ${preencherNome(modelo.body)}`,
+    fraseId: modelo.id,
+    tema: modelo.tema,
+  }
+}
+
 /**
  * Rotação determinística, sem IA e sem leitura extra: o índice sai
  * de (responsável + número da semana + posição do aviso na semana).
@@ -208,7 +383,8 @@ function dadosMensagem({ nome, missoesSemana, diasSemana }) {
  * semana. Sem responsavelId/semanaISO cai na primeira variação,
  * que é o texto aprovado pelo Thiago.
  */
-function montarMensagemPush({ tipo, nome, missoesSemana, diasSemana, responsavelId, semanaISO }) {
+function montarMensagemPush({ tipo, nome, missoesSemana, diasSemana, responsavelId, semanaISO, frase = null, variasCriancas = false }) {
+  if (frase) return montarMensagemIncentivo({ frase, nome, missoesSemana, diasSemana, variasCriancas })
   const dados = dadosMensagem({ nome, missoesSemana, diasSemana })
   const situacao = `${tipo === 'resumo-sexta' ? 'sexta' : 'quarta'}-${dados.n > 0 ? 'com' : 'sem'}`
   return preencher(escolherVariacao({ situacao, tipo, etapa: 0, responsavelId, semanaISO }), dados)
@@ -219,7 +395,8 @@ function montarMensagemPush({ tipo, nome, missoesSemana, diasSemana, responsavel
  * ciclo; para ao abrir o painel). Importância sem culpa, sem
  * promessa, número real recalculado na hora do envio.
  */
-function montarMensagemRepeticao({ tipo, etapa, nome, missoesSemana, responsavelId, semanaISO }) {
+function montarMensagemRepeticao({ tipo, etapa, nome, missoesSemana, diasSemana = 0, responsavelId, semanaISO, frase = null, variasCriancas = false }) {
+  if (frase) return montarMensagemIncentivo({ frase, nome, missoesSemana, diasSemana, variasCriancas })
   const dados = dadosMensagem({ nome, missoesSemana, diasSemana: 0 })
   const e = etapa === 1 ? 1 : 2
   const situacao = `repeticao${e}-${dados.n > 0 ? 'com' : 'sem'}`
@@ -502,4 +679,4 @@ function montarMensagemCarenciaCartao({ nome = null, diasRestantes } = {}) {
   }
 }
 
-module.exports = { tokensPushValidos, consentimentoMensagensAtivo, IMAGENS_PUSH, TIPOS_PUSH, TIPO_PUSH_RENOVACAO_PIX, TIPO_PUSH_CARENCIA_CARTAO, HORAS_AVISO_CARENCIA, MAX_AVISOS_CARENCIA_DIA, MAX_AVISOS_CARENCIA_CICLO, decidirAvisoRenovacaoPix, montarMensagemRenovacaoPix, candidatoCarenciaCartao, decidirAvisoCarenciaCartao, montarMensagemCarenciaCartao, HORARIOS_PUSH, ADIAR_PUSH_HORAS, BANCO_PUSH, escolherVariacao, montarMensagemRepeticao, ajustarForaDoSono, validarPedidoAdiar, decidirPush, montarMensagemPush, montarApresentacaoPush, tokenMorto }
+module.exports = { TEMAS_INCENTIVO, BANCO_INCENTIVO, normalizarEstadoIncentivo, ordemIncentivo, resolverFraseIncentivo, confirmarFraseIncentivo, montarMensagemIncentivo, tokensPushValidos, consentimentoMensagensAtivo, IMAGENS_PUSH, TIPOS_PUSH, TIPO_PUSH_RENOVACAO_PIX, TIPO_PUSH_CARENCIA_CARTAO, HORAS_AVISO_CARENCIA, MAX_AVISOS_CARENCIA_DIA, MAX_AVISOS_CARENCIA_CICLO, decidirAvisoRenovacaoPix, montarMensagemRenovacaoPix, candidatoCarenciaCartao, decidirAvisoCarenciaCartao, montarMensagemCarenciaCartao, HORARIOS_PUSH, ADIAR_PUSH_HORAS, BANCO_PUSH, escolherVariacao, montarMensagemRepeticao, ajustarForaDoSono, validarPedidoAdiar, decidirPush, montarMensagemPush, montarApresentacaoPush, tokenMorto }
