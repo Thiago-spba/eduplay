@@ -2721,7 +2721,6 @@ function OrientacaoTab({ c, e, filho, getMissoesConcluidas, totalConcluidas }) {
             color: c.texto,
             fontSize: "0.88rem",
             fontFamily: "'Nunito', sans-serif",
-            outline: "none",
             lineHeight: 1.5,
           }}
         />
@@ -5084,7 +5083,7 @@ export default function PaisPage({ userPai, timer }) {
                     style={{
                       width: "100%", padding: "12px 16px", borderRadius: 12, boxSizing: "border-box",
                       border: `2px solid ${c.borda}`, background: c.card2, color: c.texto,
-                      fontSize: "1rem", fontFamily: "'Nunito', sans-serif", outline: "none",
+                      fontSize: "1rem", fontFamily: "'Nunito', sans-serif",
                     }}
                   />
                   <label style={{ fontSize: "0.8rem", fontWeight: 800, color: c.textoSub, textTransform: "uppercase", letterSpacing: 1, display: "block" }}>

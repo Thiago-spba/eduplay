@@ -16,7 +16,7 @@ export default function FooterEduPlay() {
   };
 
   const estiloLink = {
-    fontSize: 13,
+    fontSize: "0.85rem",
     color: cor.link,
     textDecoration: "underline",
     textUnderlineOffset: 3,
@@ -65,7 +65,7 @@ export default function FooterEduPlay() {
           </span>
           <a
             href="mailto:contato@olloapp.com.br"
-            style={{ ...estiloLink, color: "#00A57A" }}
+            style={{ ...estiloLink, color: e ? "#5DCAA5" : "#0A7C66" }}
           >
             contato@olloapp.com.br
           </a>
@@ -88,7 +88,7 @@ export default function FooterEduPlay() {
             border: "none",
             cursor: "pointer",
             color: cor.label,
-            fontSize: 12,
+            fontSize: "0.8rem",
             fontWeight: 800,
             letterSpacing: 0.5,
             fontFamily: "'Nunito', sans-serif",
@@ -166,7 +166,7 @@ export default function FooterEduPlay() {
                       padding: "3px 9px",
                       border: `1px solid ${b.cor}60`,
                       borderRadius: 99,
-                      fontSize: 12,
+                      fontSize: "0.8rem",
                       fontWeight: 700,
                       color: b.cor,
                     }}
@@ -178,7 +178,7 @@ export default function FooterEduPlay() {
 
               <p
                 style={{
-                  fontSize: 12,
+                  fontSize: "0.8rem",
                   color: cor.label,
                   fontWeight: 500,
                   margin: 0,

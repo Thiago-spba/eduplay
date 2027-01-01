@@ -1467,7 +1467,7 @@ export default function SubjectPage() {
                     <input value={chatInput} onChange={e => setChatInput(e.target.value)}
                       onKeyDown={e => { if (e.key === "Enter") enviarChatArquivo(chatInput); }}
                       placeholder="Digite sua dúvida..."
-                      style={{ flex: 1, padding: "8px 12px", borderRadius: 10, border: `0.5px solid ${c.borda}`, background: c.card, color: c.texto, fontSize: "0.82rem", fontFamily: "'Nunito', sans-serif", outline: "none" }} />
+                      style={{ flex: 1, padding: "8px 12px", borderRadius: 10, border: `0.5px solid ${c.borda}`, background: c.card, color: c.texto, fontSize: "0.82rem", fontFamily: "'Nunito', sans-serif" }} />
                     <button onClick={() => enviarChatArquivo(chatInput)}
                       style={{ padding: "8px 14px", borderRadius: 10, border: "none", background: "#0F6E56", color: "#E1F5EE", fontSize: "0.82rem", fontWeight: 800, cursor: "pointer", fontFamily: "'Nunito', sans-serif" }}>
                       Enviar

@@ -1,0 +1,38 @@
+diff --git a/.github/workflows/publicar.yml b/.github/workflows/publicar.yml
+index 969761f..3c6931a 100644
+--- a/.github/workflows/publicar.yml
++++ b/.github/workflows/publicar.yml
+@@ -13,6 +13,8 @@ jobs:
+           node-version: 20
+           cache: npm
+       - run: npm ci
++      - name: Rodar a suíte completa de testes (antes de publicar)
++        run: npm test
+       - name: Montar o site
+         env:
+           VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY }}
+diff --git a/.github/workflows/testes.yml b/.github/workflows/testes.yml
+index b3c1428..120df44 100644
+--- a/.github/workflows/testes.yml
++++ b/.github/workflows/testes.yml
+@@ -2,7 +2,8 @@ name: Testes EduPlay
+ 
+ on:
+   push:
+-    branches: [fix/desempenho-bloqueantes]
++    branches: [main]
++  pull_request:
+   workflow_dispatch:
+ 
+ jobs:
+@@ -20,8 +21,8 @@ jobs:
+           java-version: 17
+       - name: Instalar dependências
+         run: npm ci
+-      - name: Testes da regra de plano
+-        run: node --test functions/plano.test.js
++      - name: Suíte completa de testes
++        run: npm test
+       - name: Testes das regras de segurança (Firestore)
+         run: npx -y firebase-tools@13 emulators:exec --only firestore --project demo-eduplay "node --test tests/firestore.rules.test.mjs"
+       - name: Build

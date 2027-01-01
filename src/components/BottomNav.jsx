@@ -24,6 +24,7 @@ export default function BottomNav() {
 
   return (
     <nav
+      aria-label="Navegação principal"
       style={{
         position: "fixed",
         bottom: 0,
@@ -46,6 +47,7 @@ export default function BottomNav() {
         return (
           <button
             key={path}
+            aria-current={ativo ? "page" : undefined}
             onClick={() => navigate(path)}
             style={{
               display: "flex",

@@ -180,6 +180,8 @@ export function SeloMensagensNaoLidas({ uid }) {
 export function CaixaMensagens({ c, uid }) {
   const [itens, setItens] = useState([]);
   const [aberta, setAberta] = useState("");
+  const [confirmarExcluirId, setConfirmarExcluirId] = useState("");
+  const [erroExcluir, setErroExcluir] = useState("");
   useEffect(() => {
     if (!uid) return;
     let vivo = true;
@@ -235,16 +237,31 @@ export function CaixaMensagens({ c, uid }) {
     }
   };
   const excluir = async (m) => {
-    if (!window.confirm("Excluir esta mensagem do seu histórico?")) return;
+    // Confirmação na própria tela: confirm() nativo pode não aparecer
+    // no navegador do aparelho. Falha ao excluir volta a mensagem e
+    // mostra o erro — nunca some em silêncio.
+    if (confirmarExcluirId !== m.id) { setConfirmarExcluirId(m.id); setErroExcluir(""); return; }
+    setConfirmarExcluirId("");
+    const anteriores = itens;
     setItens((lista) => lista.filter((x) => x.id !== m.id));
-    await deleteDoc(doc(db, "responsaveis", uid, "mensagens", m.id)).catch(() => {});
-    window.dispatchEvent(new Event("eduplay-mensagens-mudaram"));
+    try {
+      await deleteDoc(doc(db, "responsaveis", uid, "mensagens", m.id));
+      window.dispatchEvent(new Event("eduplay-mensagens-mudaram"));
+    } catch {
+      setItens(anteriores);
+      setErroExcluir("Não foi possível excluir esta mensagem agora. Confira a conexão e tente de novo.");
+    }
   };
   return (
     <div id="caixa-mensagens-eduplay" style={{ background: c.card, border: `1.5px solid ${c.borda}`, borderRadius: 16, padding: "14px 16px", boxSizing: "border-box", marginBottom: 16, scrollMarginTop: 80 }}>
       <p style={{ margin: "0 0 6px", fontSize: "0.75rem", fontWeight: 800, color: c.textoSub, textTransform: "uppercase", letterSpacing: 1 }}>
         ✉️ Mensagens do EduPlay{novas ? ` · ${novas} nova(s)` : ""}
       </p>
+      {erroExcluir && (
+        <p role="alert" style={{ margin: "0 0 10px", color: "var(--danger-text)", fontWeight: 800, fontSize: "0.86rem", lineHeight: 1.5 }}>
+          ⚠️ {erroExcluir}
+        </p>
+      )}
       {itens.map((m, i) => (
         <div key={m.id} style={{ borderTop: i ? `1px solid ${c.borda}` : "none" }}>
           <button onClick={() => alternar(m)} aria-expanded={aberta === m.id}
@@ -261,8 +278,13 @@ export function CaixaMensagens({ c, uid }) {
             <div style={{ padding: "0 0 14px" }}>
               {m.imagem && <img src={m.imagem} alt="Card do EduPlay" style={{ display: "block", width: "100%", aspectRatio: "2 / 1", objectFit: "cover", borderRadius: 12, marginBottom: 10 }} />}
               <p style={{ margin: 0, fontSize: "0.88rem", color: c.texto, lineHeight: 1.6, overflowWrap: "anywhere" }}>{m.corpo}</p>
-              <button onClick={() => excluir(m)} style={{ marginTop: 12, padding: "9px 14px", borderRadius: 10, border: `1.5px solid ${c.borda}`, background: "transparent", color: "#DC2626", fontWeight: 800, fontSize: "0.82rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif" }}>
-                🗑️ Excluir mensagem
+              {confirmarExcluirId === m.id && (
+                <p role="status" style={{ margin: "12px 0 0", color: c.texto, fontWeight: 800, fontSize: "0.86rem", lineHeight: 1.5 }}>
+                  Excluir esta mensagem do seu histórico? Toque em “Confirmar exclusão” para apagar, ou feche a mensagem para manter.
+                </p>
+              )}
+              <button onClick={() => excluir(m)} style={{ marginTop: 12, minHeight: 48, padding: "9px 14px", borderRadius: 10, border: `1.5px solid ${confirmarExcluirId === m.id ? "#DC2626" : c.borda}`, background: confirmarExcluirId === m.id ? "#DC2626" : "transparent", color: confirmarExcluirId === m.id ? "#fff" : "var(--danger-text)", fontWeight: 800, fontSize: "0.82rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif" }}>
+                {confirmarExcluirId === m.id ? "Confirmar exclusão" : "🗑️ Excluir mensagem"}
               </button>
             </div>
           )}
@@ -602,12 +624,11 @@ export function AvisosPush({ c, uid }) {
           fontFamily: "'Nunito', sans-serif", boxSizing: "border-box",
           border: `2px solid ${ligado ? "#3B82F6" : c.borda}`,
           background: ligado ? "#3B82F615" : "transparent",
-          opacity: podeAlternar ? 1 : 0.65,
         }}
       >
         <span aria-hidden="true" style={{
           flexShrink: 0, width: 52, height: 30, borderRadius: 999, position: "relative",
-          background: ligado ? "#3B82F6" : c.borda, transition: "background .15s",
+          background: ligado ? "#3B82F6" : "var(--borda-forte)", transition: "background .15s",
         }}>
           <span style={{
             position: "absolute", top: 3, left: ligado ? 25 : 3, width: 24, height: 24,

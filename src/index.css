@@ -110,6 +110,27 @@ button {
   outline: 3px solid var(--accent);
   outline-offset: 2px;
 }
+summary:focus-visible,
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[role="switch"]:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Quem pediu menos movimento no aparelho: sem animação/transição
+   decorativa em nenhuma tela (antes só o card de notificações). */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
 
 /* Imagem nunca estoura a largura da tela nem deforma. */
 img {

@@ -395,7 +395,6 @@ export default function CodigoPage({ onRegister, onVoltar, mostrarDemo = true })
               color: c.texto,
               fontSize: "clamp(0.85rem, 4.5vw, 1.05rem)",
               fontFamily: "'Nunito', sans-serif",
-              outline: "none",
               boxSizing: "border-box",
               letterSpacing: "0.02em",
               textAlign: "center",

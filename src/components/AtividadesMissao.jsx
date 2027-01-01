@@ -484,7 +484,7 @@ export function Explique({ pergunta, avaliar, onFinal, cor, c }) {
         placeholder="Eu entendi que..."
         style={{
           width: "100%", boxSizing: "border-box", borderRadius: 14, border: `2px solid ${c.borda}`, background: c.card,
-          color: c.texto, padding: "12px 14px", fontSize: "0.95rem", fontFamily: "'Nunito', sans-serif", resize: "vertical", outline: "none",
+          color: c.texto, padding: "12px 14px", fontSize: "0.95rem", fontFamily: "'Nunito', sans-serif", resize: "vertical",
         }}
       />
       {!avaliacao && (

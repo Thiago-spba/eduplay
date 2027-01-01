@@ -257,7 +257,7 @@ export default function PremiacaoConfig({ c, e, filhos = [], functions, onResumo
         style={{
           width: "100%", minHeight: 58, padding: 12, borderRadius: 12,
           border: `1px solid ${c.borda}`, background: e ? "rgba(0,0,0,0.2)" : "#FFFFFF",
-          color: c.texto, outline: "none", resize: "vertical", fontSize: "0.9rem",
+          color: c.texto, resize: "vertical", fontSize: "0.9rem",
           fontFamily: "'Nunito', sans-serif", boxSizing: "border-box", lineHeight: 1.45,
         }}
       />
