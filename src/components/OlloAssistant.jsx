@@ -479,7 +479,6 @@ export default function OlloAssistant({ missao, c, tema, compacto = false }) {
                 fontSize: "0.85rem",
                 fontFamily: "'Nunito', sans-serif",
                 resize: "none",
-                outline: "none",
                 lineHeight: 1.5,
               }}
             />

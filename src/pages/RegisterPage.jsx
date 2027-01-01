@@ -339,7 +339,6 @@ export default function RegisterPage({ onRegister, onVoltar }) {
                     border: `3px solid ${erro ? cor.alertaTexto : cor.inputBorda}`,
                     background: cor.input,
                     color: cor.inputTexto,
-                    outline: "none",
                     marginBottom: 20,
                     boxSizing: "border-box",
                   }}

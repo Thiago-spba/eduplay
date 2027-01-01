@@ -1250,7 +1250,7 @@ export default function DemoPage() {
                       padding: "12px 14px", borderRadius: 14,
                       border: `2px solid ${c.borda}`, background: c.card2,
                       color: c.texto, fontSize: "1rem", fontFamily: "'Nunito', sans-serif",
-                      outline: "none", marginBottom: 12,
+                      marginBottom: 12,
                     }}
                   />
                   {avisoEmail && (

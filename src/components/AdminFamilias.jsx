@@ -3,6 +3,8 @@ import { getFunctions, httpsCallable } from "firebase/functions";
 import { familiaCorrespondeBusca } from "../utils/buscaFamilias";
 import { estadoRecebimento } from "../utils/estadoRecebimento";
 import { formatarAuditoriaAdmin } from "../utils/auditoriaAdmin";
+import { validarConfirmacaoCritica } from "../utils/adminConfirmacao";
+import { avisosCorteAdmin, textoCorte } from "../utils/adminCortes";
 
 // Painel admin pensado para o celular e para poucos toques:
 // 1) Enviar mensagem (quem → card → texto/IA → prévia/aprovar → enviar)
@@ -118,7 +120,7 @@ function Botao({ children, onClick, disabled, primario, perigo, c, style }) {
       minHeight: 48, padding: "11px 14px", borderRadius: 12,
       border: primario || perigo ? "none" : `2px solid ${c.borda}`,
       background: disabled ? "#9CA3AF" : perigo ? "#DC2626" : primario ? c.accent : "transparent",
-      color: disabled ? "#374151" : primario || perigo ? "#fff" : c.texto,
+      color: disabled ? "#374151" : perigo ? "#fff" : primario ? (c.sobreAccent || "#fff") : c.texto,
       fontWeight: 900, fontSize: "0.88rem", cursor: disabled ? "not-allowed" : "pointer",
       opacity: disabled ? 0.75 : 1, fontFamily: "'Nunito', sans-serif",
       ...style,
@@ -132,12 +134,94 @@ function Passo({ numero, titulo, children, c }) {
       <p style={{ margin: "0 0 8px", color: c.texto, fontWeight: 900, fontSize: "0.95rem", lineHeight: 1.4 }}>
         <span aria-hidden="true" style={{
           display: "inline-flex", alignItems: "center", justifyContent: "center",
-          width: 26, height: 26, borderRadius: "50%", background: c.accent, color: "#fff",
+          width: 26, height: 26, borderRadius: "50%", background: c.accent, color: c.sobreAccent || "#fff",
           fontSize: "0.82rem", marginRight: 8, verticalAlign: -6,
         }}>{numero}</span>
         {titulo}
       </p>
       {children}
+    </div>
+  );
+}
+
+// Confirmação crítica dentro da própria tela: prompt()/confirm()
+// nativos podem ser suprimidos pelo navegador do aparelho (a ação
+// parecia morta). Motivo e palavra digitada (EXCLUIR/RECUSAR/
+// EXECUTAR) continuam obrigatórios e o servidor confere de novo.
+function DialogoCritico({ dialogo, c, ocupado, onCancelar, onConfirmar }) {
+  const [motivo, setMotivo] = useState("");
+  const [digitado, setDigitado] = useState("");
+  const [erroLocal, setErroLocal] = useState("");
+  if (!dialogo) return null;
+  const validacao = validarConfirmacaoCritica({
+    palavra: dialogo.palavra, digitado, motivo, exigeMotivo: dialogo.exigeMotivo,
+  });
+  const input = {
+    width: "100%", boxSizing: "border-box", minHeight: 48, padding: "11px 13px",
+    borderRadius: 12, border: `2px solid ${c.borda}`, background: c.card2,
+    color: c.texto, fontFamily: "'Nunito', sans-serif", fontSize: "0.95rem",
+  };
+  const confirmar = () => {
+    if (!validacao.ok) { setErroLocal(validacao.erro); return; }
+    onConfirmar({ motivo: motivo.trim(), confirmacao: digitado });
+  };
+  return (
+    <div style={{
+      position: "fixed", inset: 0, zIndex: 200, display: "flex",
+      alignItems: "center", justifyContent: "center", padding: 16,
+      background: "rgba(0,0,0,.55)", boxSizing: "border-box",
+    }}>
+      <div role="alertdialog" aria-modal="true"
+        aria-labelledby="admin-dialogo-titulo"
+        aria-describedby="admin-dialogo-descricao"
+        onKeyDown={(e) => { if (e.key === "Escape") onCancelar(); }}
+        style={{
+          width: "min(480px, 100%)", maxHeight: "calc(100dvh - 32px)",
+          overflowY: "auto", background: c.card, color: c.texto,
+          border: `2px solid ${c.borda}`, borderRadius: 20, padding: 20,
+          boxSizing: "border-box", fontFamily: "'Nunito', sans-serif",
+        }}>
+        <p id="admin-dialogo-titulo" style={{ margin: 0, fontWeight: 900, fontSize: "1.05rem", lineHeight: 1.4 }}>
+          {dialogo.titulo}
+        </p>
+        <p id="admin-dialogo-descricao" style={{ margin: "8px 0 0", color: c.textoSub, lineHeight: 1.55, fontSize: "0.9rem" }}>
+          {dialogo.descricao}
+        </p>
+        {dialogo.exigeMotivo && (
+          <label style={{ display: "block", marginTop: 14, fontSize: "0.85rem", fontWeight: 900, color: c.textoSub }}>
+            Motivo (fica registrado na auditoria)
+            <textarea autoFocus value={motivo} rows={3} maxLength={500}
+              aria-label="Motivo para registrar na auditoria"
+              onChange={(e) => { setMotivo(e.target.value); setErroLocal(""); }}
+              style={{ ...input, marginTop: 6, resize: "vertical" }} />
+          </label>
+        )}
+        {dialogo.palavra && (
+          <label style={{ display: "block", marginTop: 14, fontSize: "0.85rem", fontWeight: 900, color: c.textoSub }}>
+            Digite {dialogo.palavra} para confirmar
+            <input autoFocus={!dialogo.exigeMotivo} value={digitado}
+              autoComplete="off" autoCapitalize="characters" spellCheck={false}
+              aria-label={`Digite ${dialogo.palavra} para confirmar`}
+              onChange={(e) => { setDigitado(e.target.value); setErroLocal(""); }}
+              style={{ ...input, marginTop: 6 }} />
+          </label>
+        )}
+        {(erroLocal || (!validacao.ok && (motivo || digitado))) && (
+          <p role="alert" style={{ margin: "10px 0 0", color: "var(--danger-text)", fontWeight: 800, lineHeight: 1.5, fontSize: "0.88rem" }}>
+            {erroLocal || validacao.erro}
+          </p>
+        )}
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 18 }}>
+          <Botao c={c} onClick={onCancelar} style={{ flex: "1 1 140px" }}>
+            Voltar, não fazer
+          </Botao>
+          <Botao c={c} perigo={dialogo.perigo} primario={!dialogo.perigo}
+            disabled={ocupado || !validacao.ok} onClick={confirmar}
+            style={{ flex: "1 1 160px" }}>
+            {ocupado ? "Fazendo..." : dialogo.rotuloConfirmar}
+          </Botao>
+        </div>
+      </div>
     </div>
   );
 }
@@ -172,6 +256,13 @@ export default function AdminFamilias({ c }) {
   const [aprovado, setAprovado] = useState(false);
   const [resultadosMensagem, setResultadosMensagem] = useState([]);
   const [confirmarCancelamentoId, setConfirmarCancelamentoId] = useState("");
+  const [dialogo, setDialogo] = useState(null);
+  const [limiteMensagensVisiveis, setLimiteMensagensVisiveis] = useState(20);
+  const [limiteAuditoriaVisivel, setLimiteAuditoriaVisivel] = useState(20);
+  const [limiteFinanceiroVisivel, setLimiteFinanceiroVisivel] = useState(20);
+  const [limiteFamiliasVisiveis, setLimiteFamiliasVisiveis] = useState(50);
+  const [limiteSelecaoVisivel, setLimiteSelecaoVisivel] = useState(100);
+  const [limiteResultadosVisiveis, setLimiteResultadosVisiveis] = useState(20);
 
   const chamar = async (nome, payload = {}) => {
     const fn = httpsCallable(getFunctions(undefined, "us-central1"), nome);
@@ -179,12 +270,15 @@ export default function AdminFamilias({ c }) {
   };
   const carregar = async () => {
     setErro("");
+    // Recarregar muda contagens/público: aprovação anterior não vale
+    // para os dados novos — conferir a prévia de novo.
+    setAprovado(false);
     try {
       const resp = await chamar("listarFamiliasAdmin", { limite: 500 });
       setDados(resp);
     } catch {
-      setErro("Não foi possível carregar as famílias. Confira a conexão e toque em Atualizar.");
-      setDados({ familias: [], cards: [], financeiro: [], auditoria: [], mensagens: [] });
+      setErro("Não foi possível carregar/atualizar as famílias. Confira a conexão e toque em Atualizar. Se já havia dados na tela, eles continuam abaixo, mas podem estar desatualizados.");
+      setDados((anteriores) => anteriores || { familias: [], cards: [], financeiro: [], auditoria: [], mensagens: [] });
     }
   };
   useEffect(() => { carregar(); }, []);
@@ -253,20 +347,30 @@ export default function AdminFamilias({ c }) {
   const bloqueadoUma = modoEnvio === "uma" && familiaEscolhida && !avaliadas[0]?.recebe;
   const semDestinatario = escolhidasMensagem.length > 0 && destinatarios.length === 0;
 
-  const alterarStatus = async (familia, acao) => {
-    let motivo = "";
-    let confirmacao = "";
-    if (acao !== "ativar") {
-      motivo = window.prompt(`Motivo para ${acao === "excluir" ? "excluir" : "desativar"} ${familia.responsavel}:`) || "";
-      if (motivo.trim().length < 5) { setErro("Informe o motivo para registrar na auditoria."); return; }
-    }
-    if (acao === "excluir") {
-      confirmacao = window.prompt("Exclusão apaga dados pessoais/pedagógicos e cancela assinatura. Digite EXCLUIR para confirmar:") || "";
-      if (confirmacao !== "EXCLUIR") { setErro("Exclusão não confirmada."); return; }
-    } else if (!window.confirm(`${acao === "ativar" ? "Ativar" : "Desativar"} ${familia.responsavel}?`)) return;
+  const alterarStatus = (familia, acao) => {
+    setErro(""); setAviso("");
+    setDialogo({
+      tipo: "status", familia, acao,
+      titulo: acao === "excluir" ? `Excluir ${familia.responsavel}?`
+        : acao === "ativar" ? `Ativar ${familia.responsavel}?`
+        : `Desativar ${familia.responsavel}?`,
+      descricao: acao === "excluir"
+        ? "Exclusão apaga dados pessoais/pedagógicos e cancela a assinatura. Informe o motivo e digite EXCLUIR para confirmar."
+        : acao === "ativar"
+        ? "A família volta a ter acesso conforme o plano/teste dela."
+        : "A família perde o acesso até ser ativada de novo. Informe o motivo para a auditoria.",
+      exigeMotivo: acao !== "ativar",
+      palavra: acao === "excluir" ? "EXCLUIR" : "",
+      perigo: acao !== "ativar",
+      rotuloConfirmar: acao === "excluir" ? "Excluir família"
+        : acao === "ativar" ? "Ativar família" : "Desativar família",
+    });
+  };
+  const executarAlterarStatus = async (familia, acao, motivo, confirmacao) => {
     setOcupado(familia.id + acao); setErro(""); setAviso("");
     try {
       await chamar("alterarStatusFamiliaAdmin", { familiaId: familia.id, acao, motivo, confirmacao });
+      setDialogo(null);
       setAviso(`Família ${acao === "ativar" ? "ativada" : acao === "desativar" ? "desativada" : "excluída"} e registrada na auditoria.`);
       await carregar();
     } catch (e) {
@@ -379,30 +483,61 @@ export default function AdminFamilias({ c }) {
     finally { setOcupado(""); }
   };
 
-  const recusarFinanceiro = async (item) => {
-    const motivoRecusa = window.prompt(`Motivo da recusa do pedido de ${item.responsavelEmail || item.familiaId}:`) || "";
-    if (motivoRecusa.trim().length < 5) { setErro("Informe o motivo da recusa para a auditoria."); return; }
-    const confirmacao = window.prompt("Digite RECUSAR para confirmar a recusa:") || "";
-    if (confirmacao !== "RECUSAR") return;
+  const recusarFinanceiro = (item) => {
+    setErro(""); setAviso("");
+    setDialogo({
+      tipo: "recusar", item,
+      titulo: `Recusar o pedido de ${item.responsavelEmail || item.familiaId}?`,
+      descricao: "Informe o motivo da recusa (fica na auditoria) e digite RECUSAR para confirmar.",
+      exigeMotivo: true, palavra: "RECUSAR", perigo: true,
+      rotuloConfirmar: "Recusar pedido",
+    });
+  };
+  const executarRecusaFinanceira = async (item, motivoRecusa, confirmacao) => {
     setOcupado(item.id); setErro(""); setAviso("");
     try {
       await chamar("recusarSolicitacaoFinanceiraAdmin", { id: item.id, motivoRecusa: motivoRecusa.trim(), confirmacao });
+      setDialogo(null);
       setAviso("Pedido recusado e registrado na auditoria.");
       await carregar();
     } catch (e) { setErro(e?.message || "Não foi possível recusar o pedido."); }
     finally { setOcupado(""); }
   };
 
-  const executarFinanceiro = async (item) => {
-    const confirmacao = window.prompt(`Executar ${item.tipo} de ${dinheiro(item.valor)} para ${item.responsavelEmail || item.familiaId}? Digite EXECUTAR:`) || "";
-    if (confirmacao !== "EXECUTAR") return;
+  const executarFinanceiro = (item) => {
+    setErro(""); setAviso("");
+    setDialogo({
+      tipo: "executar", item,
+      titulo: `Executar ${item.tipo} de ${dinheiro(item.valor)}?`,
+      descricao: `Pedido de ${item.responsavelEmail || item.familiaId}. Esta ação mexe com dinheiro/assinatura de verdade. Digite EXECUTAR para confirmar.`,
+      exigeMotivo: false, palavra: "EXECUTAR", perigo: true,
+      rotuloConfirmar: "Aprovar e executar",
+    });
+  };
+  const executarFinanceiroConfirmado = async (item, confirmacao) => {
     setOcupado(item.id); setErro(""); setAviso("");
     try {
       await chamar("executarSolicitacaoFinanceiraAdmin", { id: item.id, confirmacao });
+      setDialogo(null);
       setAviso("Ação financeira executada e registrada na auditoria.");
       await carregar();
     } catch (e) { setErro(e?.message || "A ação financeira falhou e ficou registrada."); await carregar(); }
     finally { setOcupado(""); }
+  };
+
+  const confirmarDialogo = async ({ motivo, confirmacao }) => {
+    if (!dialogo) return;
+    if (dialogo.tipo === "status") {
+      await executarAlterarStatus(dialogo.familia, dialogo.acao, motivo, confirmacao);
+    } else if (dialogo.tipo === "recusar") {
+      await executarRecusaFinanceira(dialogo.item, motivo, confirmacao);
+    } else if (dialogo.tipo === "executar") {
+      await executarFinanceiroConfirmado(dialogo.item, confirmacao);
+    } else if (dialogo.tipo === "cancelarLembretes") {
+      setDialogo(null);
+      await controlarIncentivo({ cancelarLembretesPendentes: true },
+        "Lembretes automáticos pendentes cancelados.");
+    }
   };
 
   const input = {
@@ -419,7 +554,10 @@ export default function AdminFamilias({ c }) {
     fontSize: "0.85rem", fontWeight: 900, color: c.textoSub,
     textTransform: "uppercase", letterSpacing: 1, margin: "0 0 8px",
   };
-  const irPara = (id) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  const irPara = (id) => document.getElementById(id)?.scrollIntoView({
+    behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+    block: "start",
+  });
   const mensagemParaFamilia = (f) => {
     setModoEnvio("uma");
     setFamiliaId(f.id);
@@ -456,6 +594,20 @@ export default function AdminFamilias({ c }) {
       </nav>
       {erro && <p role="alert" style={{ margin: 0, color: "var(--danger-text)", fontWeight: 800, lineHeight: 1.5 }}>{erro}</p>}
       {aviso && <p role="status" style={{ margin: 0, color: c.accent, fontWeight: 900, lineHeight: 1.5 }}>{aviso}</p>}
+      {(dados.errosParciais || []).map((texto) => (
+        <p key={texto} role="alert" style={{ margin: 0, color: "var(--danger-text)", fontWeight: 800, lineHeight: 1.55 }}>
+          ⚠️ {texto}
+        </p>
+      ))}
+      {avisosCorteAdmin(dados).map((texto) => (
+        <p key={texto} role="status" style={{
+          margin: 0, padding: "12px 14px", borderRadius: 12, lineHeight: 1.55,
+          border: `2px solid ${c.aviso || "#92400E"}`, color: c.texto,
+          background: c.card2, fontWeight: 700, fontSize: "0.88rem",
+        }}>{texto}</p>
+      ))}
+      <DialogoCritico dialogo={dialogo} c={c} ocupado={!!ocupado}
+        onCancelar={() => setDialogo(null)} onConfirmar={confirmarDialogo} />
 
       {/* ── 1. Enviar mensagem ─────────────────────────────── */}
       <section id="admin-mensagem" className="admin-secao" style={secao}>
@@ -490,12 +642,13 @@ export default function AdminFamilias({ c }) {
                 : "Mensagens automáticas de incentivo pausadas. Nenhum novo disparo sai enquanto estiver pausado.")}>
               {dados.incentivoAutomaticoPausado ? "Retomar automáticas" : "Pausar automáticas"}
             </Botao>
-            <Botao c={c} disabled={ocupado === "incentivo"} onClick={() => {
-              if (window.confirm("Cancelar os lembretes automáticos que ainda estão pendentes? O que já chegou no celular não pode ser recolhido.")) {
-                controlarIncentivo({ cancelarLembretesPendentes: true },
-                  "Lembretes automáticos pendentes cancelados.");
-              }
-            }}>
+            <Botao c={c} disabled={ocupado === "incentivo"} onClick={() => setDialogo({
+              tipo: "cancelarLembretes",
+              titulo: "Cancelar os lembretes automáticos pendentes?",
+              descricao: "O que já chegou no celular não pode ser recolhido. Só os lembretes que ainda estão pendentes são cancelados.",
+              exigeMotivo: false, palavra: "", perigo: true,
+              rotuloConfirmar: "Cancelar lembretes pendentes",
+            })}>
               Cancelar lembretes pendentes
             </Botao>
             <Botao c={c} primario disabled={ocupado === "incentivo-teste"} onClick={enviarIncentivoTeste}>
@@ -513,7 +666,7 @@ export default function AdminFamilias({ c }) {
                   flex: "1 1 140px", minHeight: 52, padding: "12px", borderRadius: 12, cursor: "pointer",
                   border: `2px solid ${modoEnvio === id ? c.accent : c.borda}`,
                   background: modoEnvio === id ? c.accent : "transparent",
-                  color: modoEnvio === id ? "#fff" : c.texto, fontWeight: 900,
+                  color: modoEnvio === id ? (c.sobreAccent || "#fff") : c.texto, fontWeight: 900,
                   fontFamily: "'Nunito', sans-serif", fontSize: "0.95rem",
                 }}>{nome}</button>
             ))}
@@ -576,7 +729,7 @@ export default function AdminFamilias({ c }) {
                   .filter((f) => familiaCorrespondeBusca(f, buscaMensagem, {
                     series: NOMES_SERIE, bimestres: NOMES_BIM, disciplinas: NOMES_DISC,
                   }))
-                  .slice(0, 100)
+                  .slice(0, limiteSelecaoVisivel)
                   .map((f) => {
                     const marcada = familiasSelecionadas.includes(f.id);
                     const estado = estadoRecebimento(f);
@@ -601,6 +754,22 @@ export default function AdminFamilias({ c }) {
                     );
                   })}
               </div>
+              {(() => {
+                const encontradas = todasFamilias.filter((f) => familiaCorrespondeBusca(f, buscaMensagem, {
+                  series: NOMES_SERIE, bimestres: NOMES_BIM, disciplinas: NOMES_DISC,
+                })).length;
+                const corte = textoCorte({ mostradas: Math.min(limiteSelecaoVisivel, encontradas), total: encontradas, rotulo: "famílias encontradas nesta busca" });
+                return corte ? (
+                  <div style={{ marginTop: 10 }}>
+                    <p role="status" style={{ color: c.textoSub, fontWeight: 800, fontSize: "0.86rem", lineHeight: 1.55, margin: "0 0 8px" }}>
+                      {corte} Refine a busca ou toque em mostrar mais.
+                    </p>
+                    <Botao c={c} onClick={() => setLimiteSelecaoVisivel((v) => v + 100)}>
+                      Mostrar mais famílias na seleção
+                    </Botao>
+                  </div>
+                ) : null;
+              })()}
               {familiasSelecionadas.length > 0 && (
                 <Botao c={c} onClick={() => { setFamiliasSelecionadas([]); setAprovado(false); }}
                   style={{ marginTop: 10 }}>
@@ -681,12 +850,12 @@ export default function AdminFamilias({ c }) {
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }} role="group" aria-label="Como criar o texto">
             {[["tema", "🌱 Tema automático"], ["frase", "💬 Frase pronta"], ["escrever", "✍️ Eu escrevo"], ["ia", "🤖 IA só se eu pedir"]].map(([id, nome]) => (
               <button key={id} aria-pressed={origemTexto === id}
-                onClick={() => setOrigemTexto(id)}
+                onClick={() => { setOrigemTexto(id); setAprovado(false); }}
                 style={{
                   flex: "1 1 140px", minHeight: 52, padding: "12px", borderRadius: 12, cursor: "pointer",
                   border: `2px solid ${origemTexto === id ? c.accent : c.borda}`,
                   background: origemTexto === id ? c.accent : "transparent",
-                  color: origemTexto === id ? "#fff" : c.texto, fontWeight: 900,
+                  color: origemTexto === id ? (c.sobreAccent || "#fff") : c.texto, fontWeight: 900,
                   fontFamily: "'Nunito', sans-serif", fontSize: "0.95rem",
                 }}>{nome}</button>
             ))}
@@ -743,7 +912,7 @@ export default function AdminFamilias({ c }) {
             <div style={{ marginBottom: 12 }}>
               <label style={rotulo}>
                 Tema: a IA gera uma mensagem bem feita, com o card do EduPlay. Você pode editar depois.
-                <input value={objetivoIA} aria-label="Objetivo da mensagem para a IA" onChange={(e) => setObjetivoIA(e.target.value)}
+                <input value={objetivoIA} aria-label="Objetivo da mensagem para a IA" onChange={(e) => { setObjetivoIA(e.target.value); setAprovado(false); }}
                   placeholder="Ex.: financeiro, voltar a estudar, promoção"
                   style={{ ...input, marginTop: 6 }} />
               </label>
@@ -758,6 +927,16 @@ export default function AdminFamilias({ c }) {
             </div>
           )}
           <label style={rotulo}>
+            Card (imagem) que vai junto
+            <select aria-label="Card que vai junto da mensagem" value={cardId}
+              onChange={(e) => { setCardId(e.target.value); setAprovado(false); }}
+              style={{ ...input, marginTop: 6 }}>
+              {(dados.cards || []).map((card) => (
+                <option key={card.id} value={card.id}>{card.nome}</option>
+              ))}
+            </select>
+          </label>
+          <label style={{ ...rotulo, marginTop: 12 }}>
             Título
             <input value={titulo} maxLength={90} aria-label="Título da mensagem"
               onChange={(e) => mexer(setTitulo)(e.target.value)}
@@ -865,6 +1044,37 @@ export default function AdminFamilias({ c }) {
           )}
         </Passo>
         </fieldset>
+        {resultadosMensagem.length > 0 && (
+          <div style={{ marginTop: 16 }}>
+            <p style={{ color: c.texto, fontWeight: 900, margin: "0 0 8px" }}>
+              Resultado por família neste lote ({resultadosMensagem.length})
+            </p>
+            {resultadosMensagem.slice(0, limiteResultadosVisiveis).map((r, i) => {
+              const entregue = ["enviado", "guardado_painel", "parcial_firebase"].includes(r.status);
+              const rotuloStatus = {
+                enviado: "recebeu no celular",
+                guardado_painel: "guardada na caixa do painel",
+                parcial_firebase: "parte dos aparelhos recebeu; mensagem na caixa do painel",
+                ignorado: "não entrou neste envio",
+                falhou: "sem entrega",
+              }[r.status] || r.status || "sem status";
+              return (
+                <p key={r.familiaId || i} style={{
+                  margin: "0 0 6px", color: entregue ? c.textoSub : "var(--danger-text)",
+                  fontSize: "0.86rem", lineHeight: 1.55, overflowWrap: "anywhere",
+                }}>
+                  {entregue ? "✅" : "⚠️"} {r.responsavel || r.familiaId || "Família"}: {rotuloStatus}
+                  {r.motivoTexto ? ` — ${r.motivoTexto}` : ""}
+                </p>
+              );
+            })}
+            {resultadosMensagem.length > limiteResultadosVisiveis && (
+              <Botao c={c} onClick={() => setLimiteResultadosVisiveis((v) => v + 20)}>
+                Mostrar mais resultados ({resultadosMensagem.length - limiteResultadosVisiveis} restantes)
+              </Botao>
+            )}
+          </div>
+        )}
       </section>
 
       <section aria-label="Histórico de mensagens" className="admin-secao" style={secao}>
@@ -874,7 +1084,7 @@ export default function AdminFamilias({ c }) {
           não foi processado; push já entregue não pode ser recolhido.
         </p>
         <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 14 }}>
-          {(dados.mensagens || []).slice(0, 20).map((job) => {
+          {(dados.mensagens || []).slice(0, limiteMensagensVisiveis).map((job) => {
             const contadores = job.contadores || {};
             const statusTexto = {
               aguardando: job.agendadoPara && new Date(job.agendadoPara) > new Date()
@@ -915,6 +1125,11 @@ export default function AdminFamilias({ c }) {
           {!(dados.mensagens || []).length && (
             <p style={{ color: c.textoSub }}>Nenhuma mensagem manual programada ou enviada ainda.</p>
           )}
+          {(dados.mensagens || []).length > limiteMensagensVisiveis && (
+            <Botao c={c} onClick={() => setLimiteMensagensVisiveis((v) => v + 20)}>
+              Mostrar mais mensagens ({(dados.mensagens || []).length - limiteMensagensVisiveis} carregadas restantes)
+            </Botao>
+          )}
         </div>
       </section>
 
@@ -935,7 +1150,7 @@ export default function AdminFamilias({ c }) {
                 ["encerrados", "Encerrados/cancelados", dados.contagens.encerrados],
                 ["todas", "Total de cadastros", dados.contagens.totalPessoas],
               ].map(([id, nome, valor]) => (
-                <button key={id} onClick={() => setFiltro(id)} style={{
+                <button key={id} aria-pressed={filtro === id} onClick={() => setFiltro(id)} style={{
                   textAlign: "left", padding: 12, borderRadius: 16, cursor: "pointer", minWidth: 0, overflowWrap: "anywhere",
                   border: `2px solid ${filtro === id ? c.accent : c.borda}`,
                   background: c.card2, color: c.texto, fontFamily: "'Nunito', sans-serif",
@@ -961,20 +1176,24 @@ export default function AdminFamilias({ c }) {
               minHeight: 48, padding: "10px 14px", borderRadius: 999, cursor: "pointer",
               border: `2px solid ${filtro === id ? c.accent : c.borda}`,
               background: filtro === id ? c.accent : "transparent",
-              color: filtro === id ? "#fff" : c.texto, fontWeight: 900,
+              color: filtro === id ? (c.sobreAccent || "#fff") : c.texto, fontWeight: 900,
               fontFamily: "'Nunito', sans-serif",
             }}>{nome}</button>
           ))}
         </div>
-        <input aria-label="Buscar família" placeholder="Buscar responsável, e-mail ou criança"
-          value={busca} onChange={(e) => setBusca(e.target.value)} style={input} />
+        <label style={rotulo}>
+          Buscar família
+          <input aria-label="Buscar família" placeholder="Buscar responsável, e-mail ou criança"
+            value={busca} onChange={(e) => { setBusca(e.target.value); setLimiteFamiliasVisiveis(50); }}
+            style={{ ...input, marginTop: 6 }} />
+        </label>
         <div style={{ display: "flex", flexDirection: "column", gap: 12, marginTop: 16 }}>
           {familias.length === 0 && <p style={{ color: c.textoSub }}>Nenhum cadastro neste filtro/busca.</p>}
-          {familias.map((f) => {
+          {familias.slice(0, limiteFamiliasVisiveis).map((f) => {
             const estado = estadoRecebimento(f);
             return (
               <details key={f.id} className="admin-familia" style={{ background: c.card2, border: `1.5px solid ${c.borda}`, borderRadius: 16, padding: 16 }}>
-                <summary style={{ cursor: "pointer", color: c.texto, fontWeight: 900, lineHeight: 1.5, overflowWrap: "anywhere" }}>
+                <summary style={{ cursor: "pointer", color: c.texto, fontWeight: 900, lineHeight: 1.5, overflowWrap: "anywhere", minHeight: 48, padding: "6px 0", boxSizing: "border-box" }}>
                   {f.responsavel} · {(f.filhos || []).map((x) => x.nome).join(", ") || "sem criança cadastrada"}
                   <span style={{ display: "block", color: c.textoSub, fontSize: "0.82rem", fontWeight: 800 }}>
                     {f.tipo === "familia"
@@ -1067,6 +1286,16 @@ export default function AdminFamilias({ c }) {
             );
           })}
         </div>
+        {familias.length > limiteFamiliasVisiveis && (
+          <div style={{ marginTop: 12 }}>
+            <p role="status" style={{ color: c.textoSub, fontWeight: 800, fontSize: "0.86rem", lineHeight: 1.55, margin: "0 0 8px" }}>
+              Mostrando {limiteFamiliasVisiveis} de {familias.length} cadastros neste filtro/busca.
+            </p>
+            <Botao c={c} onClick={() => setLimiteFamiliasVisiveis((v) => v + 50)}>
+              Mostrar mais famílias
+            </Botao>
+          </div>
+        )}
       </section>
 
       {/* ── 3. Financeiro ──────────────────────────────────── */}
@@ -1077,7 +1306,7 @@ export default function AdminFamilias({ c }) {
           Você só analisa e decide: aprovar/executar ou recusar. Nada é enviado automaticamente.
         </p>
         <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 16 }}>
-          {(dados.financeiro || []).map((item) => (
+          {(dados.financeiro || []).slice(0, limiteFinanceiroVisivel).map((item) => (
             <article key={item.id} style={{ background: c.card2, border: `1.5px solid ${c.borda}`, borderRadius: 14, padding: 14 }}>
               <p style={{ margin: 0, color: c.texto, fontWeight: 900, lineHeight: 1.5 }}>
                 {item.tipo === "estorno" ? "Reembolso" : "Cancelamento"} · {item.valor == null ? "valor total do pagamento" : dinheiro(item.valor)} · {item.metodo || "método a conferir"} · {item.status}
@@ -1098,13 +1327,18 @@ export default function AdminFamilias({ c }) {
             </article>
           ))}
           {!(dados.financeiro || []).length && <p style={{ color: c.textoSub }}>Nenhum pedido de cancelamento ou reembolso feito pelos responsáveis.</p>}
+          {(dados.financeiro || []).length > limiteFinanceiroVisivel && (
+            <Botao c={c} onClick={() => setLimiteFinanceiroVisivel((v) => v + 20)}>
+              Mostrar mais pedidos ({(dados.financeiro || []).length - limiteFinanceiroVisivel} carregados restantes)
+            </Botao>
+          )}
         </div>
       </section>
 
       {/* ── 4. Auditoria ───────────────────────────────────── */}
       <section id="admin-auditoria" className="admin-secao" style={secao}>
         <p style={tituloSecao}>🧾 Auditoria recente</p>
-        {(dados.auditoria || []).slice(0, 20).map((item) => {
+        {(dados.auditoria || []).slice(0, limiteAuditoriaVisivel).map((item) => {
           const registro = formatarAuditoriaAdmin(item);
           return (
             <article key={item.id} style={{ margin: "0 0 8px", padding: "10px 12px", borderRadius: 12, border: `1.5px solid ${c.borda}`, background: c.card2, overflowWrap: "anywhere" }}>
@@ -1118,6 +1352,11 @@ export default function AdminFamilias({ c }) {
           );
         })}
         {!(dados.auditoria || []).length && <p style={{ color: c.textoSub }}>Nenhuma ação registrada ainda.</p>}
+        {(dados.auditoria || []).length > limiteAuditoriaVisivel && (
+          <Botao c={c} onClick={() => setLimiteAuditoriaVisivel((v) => v + 20)}>
+            Mostrar mais registros de auditoria ({(dados.auditoria || []).length - limiteAuditoriaVisivel} carregados restantes)
+          </Botao>
+        )}
       </section>
     </div>
   );

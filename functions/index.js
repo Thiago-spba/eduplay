@@ -5742,7 +5742,7 @@ async function carregarFamiliasAdmin(limite = 500) {
     if (!emailsFamilias.has(email)) familias.push(resumirInteressado(d.id, d.data()))
   }
   familias.sort((a, b) => String(b.criadoEm || '').localeCompare(String(a.criadoEm || '')))
-  return { familias, responsaveisBrutos, criancasPorPai }
+  return { familias, responsaveisBrutos, criancasPorPai, limiteFamilias: teto, responsaveisCarregados: respSnap.docs.length, interessadosCarregados: interessadosSnap.docs.length }
 }
 function serializarRegistroAdmin(d) {
   const dados = d.data()
@@ -5756,16 +5756,40 @@ function serializarRegistroAdmin(d) {
 exports.listarFamiliasAdmin = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 60 },
   async (request) => {
     exigirAdmin(request)
-    const { familias } = await carregarFamiliasAdmin(request.data?.limite)
+    const { familias, limiteFamilias, responsaveisCarregados, interessadosCarregados } = await carregarFamiliasAdmin(request.data?.limite)
     const filtradas = filtrarFamilias(familias, {
       filtro: request.data?.filtro,
       busca: request.data?.busca,
     })
-    const [auditoriaSnap, financeiroSnap, mensagensSnap, cfgPushSnap] = await Promise.all([
-      db.collection('adminAuditoria').orderBy('criadoEm', 'desc').limit(50).get().catch(() => ({ docs: [] })),
-      db.collection('adminSolicitacoesFinanceiras').orderBy('criadoEm', 'desc').limit(100).get().catch(() => ({ docs: [] })),
-      db.collection('adminMensagens').orderBy('criadoEm', 'desc').limit(50).get().catch(() => ({ docs: [] })),
-      db.collection('config').doc('push').get().catch(() => null),
+    // Falha parcial nunca vira lista vazia silenciosa: o Admin recebe
+    // o erro em errosParciais e mostra na tela (auditoria/mensagens/
+    // financeiro/configuração). Totais reais vêm de count() para o
+    // aviso de corte (500 famílias, 50/100 registros) ser verdadeiro.
+    const errosParciais = []
+    const tentarAdmin = async (rotulo, promessa, padrao) => {
+      try { return await promessa } catch {
+        errosParciais.push(`Não foi possível carregar ${rotulo} agora. A lista pode estar incompleta; toque em Atualizar.`)
+        return padrao
+      }
+    }
+    const contarAdmin = async (colecao) => {
+      try {
+        const snap = await db.collection(colecao).count().get()
+        return snap.data().count
+      } catch { return null }
+    }
+    const [auditoriaSnap, financeiroSnap, mensagensSnap, cfgPushSnap,
+      totalResponsaveis, totalInteressados, totalAuditoria,
+      totalFinanceiro, totalMensagens] = await Promise.all([
+      tentarAdmin('a auditoria', db.collection('adminAuditoria').orderBy('criadoEm', 'desc').limit(50).get(), { docs: [] }),
+      tentarAdmin('os pedidos financeiros', db.collection('adminSolicitacoesFinanceiras').orderBy('criadoEm', 'desc').limit(100).get(), { docs: [] }),
+      tentarAdmin('o histórico de mensagens', db.collection('adminMensagens').orderBy('criadoEm', 'desc').limit(50).get(), { docs: [] }),
+      tentarAdmin('a configuração de mensagens do servidor', db.collection('config').doc('push').get(), null),
+      contarAdmin('responsaveis'),
+      contarAdmin('interessadosDemo'),
+      contarAdmin('adminAuditoria'),
+      contarAdmin('adminSolicitacoesFinanceiras'),
+      contarAdmin('adminMensagens'),
     ])
     return {
       ok: true,
@@ -5784,6 +5808,19 @@ exports.listarFamiliasAdmin = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region
       pushServidorAtivado: cfgPushSnap?.exists === true && cfgPushSnap.data().ativado === true,
       // Família do próprio admin: padrão óbvio para testar em si mesmo.
       adminFamiliaId: request.auth?.uid || null,
+      errosParciais,
+      cortes: {
+        limiteFamilias,
+        familiasCarregadas: responsaveisCarregados,
+        interessadosCarregados,
+        totalResponsaveis,
+        totalInteressados,
+        familiasTruncadas: (totalResponsaveis != null && totalResponsaveis > limiteFamilias) ||
+          (totalInteressados != null && totalInteressados > limiteFamilias),
+        auditoria: { carregadas: auditoriaSnap.docs.length, total: totalAuditoria },
+        financeiro: { carregadas: financeiroSnap.docs.length, total: totalFinanceiro },
+        mensagens: { carregadas: mensagensSnap.docs.length, total: totalMensagens },
+      },
     }
   }
 )

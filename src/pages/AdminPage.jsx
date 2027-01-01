@@ -80,12 +80,12 @@ function FilaRevisao({ c }) {
         revisão humana — você e a Lu conferem estes. O restante das missões
         passa pela revisão automática de coerência.
       </p>
-      <button onClick={carregar} style={{ padding: "8px 16px", borderRadius: 10, border: `2px solid ${c.accent}`, background: "transparent", color: c.accent, fontWeight: 800, fontSize: "0.82rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", marginBottom: 12 }}>
+      <button onClick={carregar} style={{ minHeight: 48, padding: "8px 16px", borderRadius: 10, border: `2px solid ${c.accent}`, background: "transparent", color: c.accent, fontWeight: 800, fontSize: "0.82rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", marginBottom: 12 }}>
         Atualizar fila
       </button>
-      {erro && <p style={{ fontSize: "0.82rem", color: "var(--danger-text)", fontWeight: 700, margin: "0 0 12px", lineHeight: 1.45 }}>{erro}</p>}
+      {erro && <p role="alert" style={{ fontSize: "0.82rem", color: "var(--danger-text)", fontWeight: 700, margin: "0 0 12px", lineHeight: 1.45 }}>⚠️ {erro}</p>}
       {itens === null ? (
-        <p style={{ color: c.textoSub, fontSize: "0.85rem" }}>Carregando a fila...</p>
+        <p role="status" style={{ color: c.textoSub, fontSize: "0.85rem" }}>Carregando a fila...</p>
       ) : itens.length === 0 ? (
         <p style={{ color: c.textoSub, fontSize: "0.88rem", lineHeight: 1.5, margin: 0 }}>
           ✅ Nenhum item aguardando revisão. Quando o validador sinalizar
@@ -102,7 +102,7 @@ function FilaRevisao({ c }) {
               </p>
               <p style={{ fontSize: "0.95rem", fontWeight: 800, color: c.texto, margin: "0 0 6px", lineHeight: 1.4 }}>{item.titulo || item.tema || "Missão sem título"}</p>
               {(item.motivos || []).map((m, i) => (
-                <p key={i} style={{ fontSize: "0.82rem", color: "#B45309", background: "#F59E0B18", border: "1.5px solid #F59E0B44", borderRadius: 10, padding: "8px 10px", margin: "0 0 6px", lineHeight: 1.45 }}>
+                <p key={i} style={{ fontSize: "0.82rem", color: c.aviso, background: "#F59E0B18", border: `1.5px solid ${c.aviso}`, borderRadius: 10, padding: "8px 10px", margin: "0 0 6px", lineHeight: 1.45 }}>
                   ⚠️ {m}
                 </p>
               ))}
@@ -125,10 +125,10 @@ function FilaRevisao({ c }) {
                 </p>
               )}
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 14 }}>
-                <button disabled={!!concluindo} onClick={() => concluir(item.id, "revisado")} style={{ flex: "1 1 150px", padding: 12, borderRadius: 12, border: "none", background: c.accent, color: "#fff", fontWeight: 900, fontSize: "0.88rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif" }}>
+                <button disabled={!!concluindo} onClick={() => concluir(item.id, "revisado")} style={{ flex: "1 1 150px", minHeight: 48, padding: 12, borderRadius: 12, border: "none", background: c.accent, color: c.sobreAccent, fontWeight: 900, fontSize: "0.88rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif" }}>
                   {concluindo === item.id + "revisado" ? "Salvando..." : "✅ Revisado — está certo"}
                 </button>
-                <button disabled={!!concluindo} onClick={() => concluir(item.id, "corrigido")} style={{ flex: "1 1 150px", padding: 12, borderRadius: 12, border: `2px solid ${c.azul}`, background: "transparent", color: c.azul, fontWeight: 900, fontSize: "0.88rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif" }}>
+                <button disabled={!!concluindo} onClick={() => concluir(item.id, "corrigido")} style={{ flex: "1 1 150px", minHeight: 48, padding: 12, borderRadius: 12, border: `2px solid ${c.azul}`, background: "transparent", color: c.azul, fontWeight: 900, fontSize: "0.88rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif" }}>
                   {concluindo === item.id + "corrigido" ? "Salvando..." : "🛠️ Corrigido"}
                 </button>
               </div>
@@ -144,6 +144,7 @@ function ListaInteressadosDemo({ c }) {
   const [itens, setItens] = useState(null);
   const [total, setTotal] = useState(0);
   const [erro, setErro] = useState("");
+  const [limiteVisivel, setLimiteVisivel] = useState(20);
 
   const carregar = async () => {
     setErro("");
@@ -165,7 +166,10 @@ function ListaInteressadosDemo({ c }) {
       const fn = httpsCallable(getFunctions(undefined, "us-central1"), "listarInteressadosDemo");
       const resp = await fn({ limite: 5000 });
       lista = resp.data?.interessados || lista;
-    } catch { /* exporta a lista já carregada */ }
+    } catch {
+      // Sem silêncio: exporta o que já está na tela e avisa do corte.
+      setErro("Não foi possível buscar a lista completa para exportar. O CSV saiu só com os interessados já carregados nesta tela.");
+    }
     const csv = "\uFEFF" + interessadosParaCsv(lista);
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
     const a = document.createElement("a");
@@ -192,13 +196,13 @@ function ListaInteressadosDemo({ c }) {
         <button onClick={carregar} style={{ flex: "1 1 140px", minHeight: 44, padding: "8px 16px", borderRadius: 10, border: `2px solid ${c.accent}`, background: "transparent", color: c.accent, fontWeight: 800, fontSize: "0.82rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif" }}>
           Atualizar lista
         </button>
-        <button onClick={exportarCsv} disabled={!itens?.length} style={{ flex: "1 1 140px", minHeight: 44, padding: "8px 16px", borderRadius: 10, border: "none", background: itens?.length ? c.accent : c.borda, color: "#fff", fontWeight: 800, fontSize: "0.82rem", cursor: itens?.length ? "pointer" : "not-allowed", fontFamily: "'Nunito', sans-serif" }}>
+        <button onClick={exportarCsv} disabled={!itens?.length} style={{ flex: "1 1 140px", minHeight: 44, padding: "8px 16px", borderRadius: 10, border: "none", background: itens?.length ? c.accent : c.borda, color: itens?.length ? c.sobreAccent : c.texto, fontWeight: 800, fontSize: "0.82rem", cursor: itens?.length ? "pointer" : "not-allowed", fontFamily: "'Nunito', sans-serif" }}>
           ⬇️ Exportar CSV
         </button>
       </div>
-      {erro && <p style={{ fontSize: "0.82rem", color: "var(--danger-text)", fontWeight: 700, margin: "0 0 12px", lineHeight: 1.45 }}>{erro}</p>}
+      {erro && <p role="alert" style={{ fontSize: "0.82rem", color: "var(--danger-text)", fontWeight: 700, margin: "0 0 12px", lineHeight: 1.45 }}>⚠️ {erro}</p>}
       {itens === null ? (
-        <p style={{ color: c.textoSub, fontSize: "0.85rem" }}>Carregando interessados...</p>
+        <p role="status" style={{ color: c.textoSub, fontSize: "0.85rem" }}>Carregando interessados...</p>
       ) : itens.length === 0 ? (
         <p style={{ color: c.textoSub, fontSize: "0.88rem", lineHeight: 1.5, margin: 0 }}>
           Nenhum interessado ainda. Quando alguém deixar o e-mail na
@@ -206,7 +210,7 @@ function ListaInteressadosDemo({ c }) {
         </p>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          {itens.map((item) => (
+          {itens.slice(0, limiteVisivel).map((item) => (
             <div key={item.id} style={{ background: c.card2, border: `1.5px solid ${c.borda}`, borderRadius: 14, padding: "12px 14px" }}>
               <p style={{ fontSize: "0.92rem", fontWeight: 800, color: c.texto, margin: "0 0 4px", lineHeight: 1.45, overflowWrap: "anywhere" }}>
                 {item.email}
@@ -218,9 +222,14 @@ function ListaInteressadosDemo({ c }) {
               </p>
             </div>
           ))}
+          {itens.length > limiteVisivel && (
+            <button onClick={() => setLimiteVisivel((v) => v + 20)} style={{ minHeight: 48, padding: "10px 16px", borderRadius: 10, border: `2px solid ${c.accent}`, background: "transparent", color: c.accent, fontWeight: 800, fontSize: "0.85rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif" }}>
+              Mostrar mais interessados ({itens.length - limiteVisivel} carregados restantes)
+            </button>
+          )}
           {total > itens.length && (
-            <p style={{ fontSize: "0.8rem", color: c.textoSub, lineHeight: 1.5, margin: 0 }}>
-              Mostrando os {itens.length} mais recentes de {total}.
+            <p role="status" style={{ fontSize: "0.8rem", color: c.textoSub, lineHeight: 1.5, margin: 0 }}>
+              ⚠️ Mostrando os {itens.length} mais recentes de {total} interessados. O restante não foi carregado nesta tela; exporte o CSV para a lista maior.
             </p>
           )}
         </div>
@@ -248,10 +257,14 @@ export default function AdminPage({ userPai }) {
     card: e ? "#1A2B3C" : "#FFFFFF",
     card2: e ? "#0D1820" : "#F8FBFF",
     texto: e ? "#E8F4F8" : "#1A2B3C",
-    textoSub: e ? "#6B8A9A" : "#7A9AAA",
-    borda: e ? "#1A3347" : "#EEF5FF",
-    accent: "#00D4AA",
-    azul: "#3B82F6",
+    // Contraste de texto >= 4,5:1 nos dois temas (antes textoSub e
+    // branco sobre #00D4AA ficavam ilegíveis no tema claro).
+    textoSub: e ? "#A8C4D4" : "#46616F",
+    borda: e ? "#48657A" : "#8FB0C2",
+    accent: e ? "#00D4AA" : "#0A7C66",
+    sobreAccent: e ? "#06231B" : "#FFFFFF",
+    azul: e ? "#93C5FD" : "#1D4ED8",
+    aviso: e ? "#FBBF24" : "#92400E",
   };
 
   // Verifica se é admin
@@ -278,7 +291,8 @@ export default function AdminPage({ userPai }) {
               borderRadius: 12,
               border: "none",
               background: c.accent,
-              color: "#fff",
+              color: c.sobreAccent,
+              minHeight: 48,
               fontWeight: 700,
               cursor: "pointer",
               fontFamily: "'Nunito', sans-serif",
@@ -317,12 +331,15 @@ export default function AdminPage({ userPai }) {
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <button
             onClick={() => navigate("/pais")}
+            aria-label="Voltar ao painel do responsável"
             style={{
               background: "transparent",
               border: "none",
               cursor: "pointer",
               fontSize: "1.2rem",
               color: c.texto,
+              minWidth: 48,
+              minHeight: 48,
             }}
           >
             ←
@@ -340,9 +357,11 @@ export default function AdminPage({ userPai }) {
         </div>
         <button
           onClick={alternarTema}
+          aria-label={e ? "Usar tema claro" : "Usar tema escuro"}
+          aria-pressed={e}
           style={{
-            width: 34,
-            height: 34,
+            width: 48,
+            height: 48,
             borderRadius: 10,
             border: `2px solid ${c.borda}`,
             background: e ? "#1A2B3C" : "#fff",
@@ -369,11 +388,11 @@ export default function AdminPage({ userPai }) {
       >
         <nav aria-label="Áreas do administrador" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           {[["familias", "✉️ Mensagens e famílias"], ["revisao", "🧑‍🏫 Revisão"], ["interessados", "📧 Interessados"]].map(([id, nome]) => (
-            <button key={id} onClick={() => setAbaAdmin(id)} style={{
-              minHeight: 46, padding: "10px 15px", borderRadius: 999, cursor: "pointer",
+            <button key={id} aria-pressed={abaAdmin === id} onClick={() => setAbaAdmin(id)} style={{
+              minHeight: 48, padding: "10px 15px", borderRadius: 999, cursor: "pointer",
               border: `2px solid ${abaAdmin === id ? c.accent : c.borda}`,
               background: abaAdmin === id ? c.accent : c.card,
-              color: abaAdmin === id ? "#fff" : c.texto, fontWeight: 900,
+              color: abaAdmin === id ? c.sobreAccent : c.texto, fontWeight: 900,
               fontFamily: "'Nunito', sans-serif",
             }}>{nome}</button>
           ))}

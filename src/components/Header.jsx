@@ -32,6 +32,7 @@ export default function Header({ timer, nivelAtual, fragmentos }) {
       {/* Logo */}
       <button
         onClick={() => navigate("/")}
+        aria-label="Instituto do Saber — voltar ao início"
         style={{
           display: "flex",
           alignItems: "center",
@@ -39,6 +40,8 @@ export default function Header({ timer, nivelAtual, fragmentos }) {
           background: "none",
           border: "none",
           cursor: "pointer",
+          minHeight: 48,
+          padding: "4px 2px",
         }}
       >
         <div
@@ -111,7 +114,7 @@ export default function Header({ timer, nivelAtual, fragmentos }) {
           <div
             style={{
               background: timer.alertaProximo ? "#FF6B6B22" : `${c.accent}22`,
-              color: timer.alertaProximo ? "#FF6B6B" : c.accent,
+              color: timer.alertaProximo ? "var(--danger-text)" : c.accent,
               padding: "5px 10px",
               borderRadius: "16px",
               fontSize: "0.78rem",
@@ -129,9 +132,11 @@ export default function Header({ timer, nivelAtual, fragmentos }) {
         {/* Botão tema */}
         <button
           onClick={alternarTema}
+          aria-label={tema === "escuro" ? "Usar tema claro" : "Usar tema escuro"}
+          aria-pressed={tema === "escuro"}
           style={{
-            width: "34px",
-            height: "34px",
+            width: "48px",
+            height: "48px",
             background: c.card2,
             border: `2px solid ${c.borda}`,
             borderRadius: "10px",
