@@ -490,7 +490,7 @@ export default function AgentePage() {
               animation: "pulsar 1.5s ease-in-out infinite",
             }}
           >
-            🎮
+            🌱
           </div>
           <p style={{ color: c.textoSub, fontWeight: 700, fontSize: "0.9rem" }}>
             Verificando seu acesso...
@@ -636,7 +636,7 @@ export default function AgentePage() {
             animation: "pulsar 1.5s ease-in-out infinite",
           }}
         >
-          🎮
+          🌱
         </div>
         <h1
           style={{

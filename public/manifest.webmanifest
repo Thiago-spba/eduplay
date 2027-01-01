@@ -1,7 +1,7 @@
 {
   "name": "EduPlay — Instituto do Saber",
   "short_name": "EduPlay",
-  "description": "Plataforma educacional gamificada para o Ensino Fundamental II",
+  "description": "Missões de estudo para o Ensino Fundamental II, com resumo para a família",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#0D1820",

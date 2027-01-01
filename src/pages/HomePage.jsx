@@ -344,7 +344,7 @@ export default function HomePage({ playerName }) {
               animation: "pulsar 1.4s ease-in-out infinite",
             }}
           >
-            🎮
+            🌱
           </div>
           <p
             style={{ color: c.textoSub, fontWeight: 700, fontSize: "0.88rem" }}
@@ -389,7 +389,7 @@ export default function HomePage({ playerName }) {
                 fontSize: "1rem",
               }}
             >
-              🎮
+              🌱
             </div>
             <span
               style={{

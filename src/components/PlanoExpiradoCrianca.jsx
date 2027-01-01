@@ -1091,7 +1091,7 @@ export default function PlanoExpiradoCrianca({ navigate, nome = "", codigo = "" 
           {tabelaPrecosTexto()}.
         </p>
         <p style={{ ...texto, marginTop: "0.65rem", fontSize: "0.9rem", fontWeight: 750 }}>
-          Cancele quando quiser • Sem fidelidade • Pagamento seguro via
+          Sem fidelidade nem multa • Pagamento seguro via
           Mercado Pago
         </p>
         <div style={{ display: "grid", gap: "0.7rem", marginTop: "1rem" }}>

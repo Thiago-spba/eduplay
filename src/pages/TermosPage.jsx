@@ -167,26 +167,17 @@ export default function TermosPage() {
         {/* ── SEÇÃO 1 — ATUALIZADA ── */}
         <Section titulo="1. Sobre a plataforma e modelo de acesso">
           <P>
-            O EduPlay &#233; uma plataforma educacional gamificada do Instituto
+            O EduPlay &#233; uma plataforma educacional de miss&#245;es de estudo do Instituto
             do Saber, destinada a estudantes do Ensino Fundamental II (6&#186;
             ao 9&#186; ano). Seu prop&#243;sito &#233; acompanhar a vida escolar
             da crian&#231;a do in&#237;cio ao fim do Ensino Fundamental,
             auxiliando na aprendizagem e fixa&#231;&#227;o dos conte&#250;dos
             por meio de miss&#245;es geradas por Intelig&#234;ncia Artificial,
-            baseadas no Curr&#237;culo Paulista. A plataforma
-            prepara o aluno para processos seletivos de escolas de
-            excel&#234;ncia, como o{" "}
-            <strong style={{ color: cor.titulo }}>Vestibulinho da ETEC</strong>,{" "}
-            <strong style={{ color: cor.titulo }}>IFSP</strong>,{" "}
-            <strong style={{ color: cor.titulo }}>
-              Liceu de Artes e Of&#237;cios
-            </strong>
-            , <strong style={{ color: cor.titulo }}>SENAI Aprendizagem</strong>{" "}
-            e{" "}
-            <strong style={{ color: cor.titulo }}>
-              concursos de bolsas por m&#233;rito
-            </strong>
-            . Ao criar a conta, o respons&#225;vel legal declara ter lido e
+            baseadas no Curr&#237;culo Paulista. O EduPlay reforça a base
+            das matérias do 6º ao 9º ano; ele não é simulado, curso
+            preparatório de vestibulinho (como ETEC ou IFSP) nem garante
+            aprovação em processo seletivo, bolsa ou nota na escola. Ao
+            criar a conta, o respons&#225;vel legal declara ter lido e
             concordado com estes Termos.
           </P>
           <P>
@@ -299,9 +290,11 @@ export default function TermosPage() {
             car&#234;ncia para regularizar; depois o acesso pausa at&#233; a
             confirma&#231;&#227;o do pagamento. Reembolso parcial reduz o
             per&#237;odo proporcionalmente ao valor devolvido.
-            O cancelamento pode ser feito quando o respons&#225;vel
-            legal quiser, no painel do responsável, aba Assinar, em “Cancelar plano ou pedir reembolso”, ou pelo Mercado Pago, sem fidelidade e sem multa. Ao
-            cancelar a assinatura paga no cart&#227;o, nenhuma nova cobran&#231;a &#233;
+            Sem fidelidade e sem multa: o pedido de cancelamento é feito
+            pelo responsável legal no painel, aba Assinar, em “Cancelar
+            plano ou pedir reembolso”, respondendo às perguntas do pedido
+            para a equipe entender o motivo e analisar. Aprovado o
+            cancelamento da assinatura paga no cart&#227;o, nenhuma nova cobran&#231;a &#233;
             feita e o acesso continua ativo at&#233; o fim do per&#237;odo
             j&#225; pago; encerrado esse per&#237;odo, o acesso &#233;
             bloqueado at&#233; nova contrata&#231;&#227;o. Cancelar uma
@@ -342,7 +335,7 @@ export default function TermosPage() {
             </strong>{" "}
             se, nos primeiros 30 dias corridos ap&#243;s o primeiro pagamento,
             cada filho mantido no plano pago concluir as 3 miss&#245;es di&#225;rias em todos
-            os dias &#250;teis desse per&#237;odo e o respons&#225;vel n&#227;o
+            os dias &#250;teis desse per&#237;odo (segunda a sexta, sem feriado nacional) e o respons&#225;vel n&#227;o
             notar evolu&#231;&#227;o, ele pode pedir o reembolso integral do
             valor pago nesse per&#237;odo. O pedido deve ser feito em
             at&#233; 7 dias corridos ap&#243;s o fim dos 30 dias, no painel

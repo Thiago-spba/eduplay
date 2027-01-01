@@ -80,3 +80,31 @@ export function avisoTrialCadastro({
   }
   return { tipo: "conferindo", texto: TEXTO_TRIAL_CONFERINDO };
 }
+
+/**
+ * Frase sobre o teste grátis na seção Assinar. Só oferece o teste
+ * quando ele está realmente disponível; quem já usa, já usou ou já
+ * paga não recebe a oferta de novo. `aviso` é o retorno de
+ * avisoTrialCadastro. Retorna null quando nada deve ser dito.
+ */
+export function fraseTrialAssinar(aviso) {
+  if (!aviso) return null;
+  if (aviso.tipo === "disponivel") {
+    return "e 5 dias úteis grátis, sem cartão, para testar antes de pagar";
+  }
+  if (aviso.tipo === "ativo") {
+    const dias = aviso.diasRestantes;
+    return `e o restante do seu teste grátis (${dias} ${dias === 1 ? "dia útil" : "dias úteis"}) continua valendo`;
+  }
+  return null;
+}
+
+/**
+ * Login de retorno: quando o estado neste aparelho já indica teste
+ * usado ou sessão de responsável salva, a tela de entrada não
+ * reoferece os 5 dias grátis como se fosse conta nova. Sem indicação
+ * (aparelho novo), a oferta continua.
+ */
+export function deveOferecerTrialNoLogin({ testeUsadoNesteAparelho = false, sessaoResponsavelSalva = false } = {}) {
+  return !testeUsadoNesteAparelho && !sessaoResponsavelSalva;
+}

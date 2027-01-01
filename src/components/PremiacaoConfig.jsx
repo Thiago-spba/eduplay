@@ -4,7 +4,7 @@ import ModalPremiacao from "./ModalPremiacao";
 import {
   validarArquivoFoto, mensagemErroFoto, fotoParaDataUrl, LIMITE_DATA_URL_PREMIO,
 } from "../utils/fotoUpload";
-import { METAS_DIAS, META_PADRAO, previaProgressoPremiacao } from "../utils/premiacao";
+import { METAS_DIAS, META_PADRAO, previaProgressoPremiacao, podeEditarPremiacao } from "../utils/premiacao";
 
 const itemVazio = () => ({ texto: "", imagemUrl: null, metaDias: META_PADRAO, vigenteDesde: null });
 const configVazia = () => ({
@@ -31,6 +31,8 @@ export default function PremiacaoConfig({ c, e, filhos = [], functions, onResumo
   const [familiaAtual, setFamiliaAtual] = useState(null);
   const [historico, setHistorico] = useState([]);
   const [carregando, setCarregando] = useState(true);
+  const [erroCarga, setErroCarga] = useState(false);
+  const [recarregar, setRecarregar] = useState(0);
   const [salvando, setSalvando] = useState(false);
   const [msg, setMsg] = useState("");
   const [confirmarExcluir, setConfirmarExcluir] = useState(false);
@@ -50,26 +52,37 @@ export default function PremiacaoConfig({ c, e, filhos = [], functions, onResumo
 
   useEffect(() => {
     let vivo = true;
+    setCarregando(true);
+    setErroCarga(false);
     (async () => {
       try {
         const res = await httpsCallable(functions, "obterPremiacaoResponsavel")({});
         if (vivo) aplicarResposta(res.data);
       } catch (_) {
-        if (vivo) setMsg("Não consegui carregar a premiação agora. Confira a conexão e abra Config de novo.");
+        // Falha de carga: o rascunho vazio NÃO é a configuração real.
+        // Edição fica bloqueada (podeEditarPremiacao) para não apagar
+        // prêmio/foto já combinados salvando por cima do vazio.
+        if (vivo) {
+          setErroCarga(true);
+          setMsg("Não consegui carregar a premiação agora, então a edição está bloqueada para não apagar o combinado que já existe. Confira a conexão e toque em Tentar de novo.");
+        }
       } finally {
         if (vivo) setCarregando(false);
       }
     })();
     return () => { vivo = false; };
-    // Carrega uma vez ao abrir Config; filhosAtivos só completa o rascunho.
+    // Carrega ao abrir Config e no retry; filhosAtivos só completa o rascunho.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [recarregar]);
+
+  const editavel = podeEditarPremiacao({ carregando, erroCarga, salvando });
 
   useEffect(() => {
     setDraft((prev) => normalizarDraft(prev, filhosAtivos));
   }, [filhosAtivos]);
 
   const atualizarItem = (alvo, campo, valor) => {
+    if (!editavel) return;
     setDraft((prev) => {
       if (alvo === "familia") return { ...prev, familia: { ...prev.familia, [campo]: valor } };
       return {
@@ -83,7 +96,7 @@ export default function PremiacaoConfig({ c, e, filhos = [], functions, onResumo
   };
 
   const enviarFoto = async (alvo, file) => {
-    if (!file) return;
+    if (!file || !editavel) return;
     const problema = validarArquivoFoto(file);
     if (problema) { setMsg(problema); return; }
     setEnviandoFoto(alvo);
@@ -101,6 +114,10 @@ export default function PremiacaoConfig({ c, e, filhos = [], functions, onResumo
   };
 
   const salvar = async (configSalvar = draft, excluir = false) => {
+    if (!podeEditarPremiacao({ carregando, erroCarga, salvando: false })) {
+      setMsg("A premiação ainda não carregou, então não vou salvar nem excluir nada agora. Toque em Tentar de novo.");
+      return;
+    }
     if (configSalvar.ativa && configSalvar.modo === "familia" &&
         (configSalvar.familia?.texto || "").trim().length < 3) {
       setMsg("Escreva qual será o prêmio da família antes de salvar.");
@@ -142,6 +159,7 @@ export default function PremiacaoConfig({ c, e, filhos = [], functions, onResumo
           <button
             key={meta}
             type="button"
+            disabled={!editavel}
             onClick={() => atualizarItem(alvo, "metaDias", meta)}
             style={{
               flex: "1 1 96px", minWidth: 0, padding: "10px 8px", borderRadius: 12,
@@ -171,6 +189,7 @@ export default function PremiacaoConfig({ c, e, filhos = [], functions, onResumo
           />
           <button
             type="button"
+            disabled={!editavel}
             aria-label="Remover foto do prêmio"
             onClick={() => atualizarItem(alvo, "imagemUrl", null)}
             style={{
@@ -193,6 +212,7 @@ export default function PremiacaoConfig({ c, e, filhos = [], functions, onResumo
           {enviandoFoto === alvo ? "Enviando foto..." : "Adicionar foto do prêmio (opcional)"}
           <input
             type="file"
+            disabled={!editavel}
             accept="image/*"
             style={{ display: "none" }}
             onChange={(ev) => {
@@ -250,6 +270,7 @@ export default function PremiacaoConfig({ c, e, filhos = [], functions, onResumo
         Qual será o prêmio?
       </label>
       <textarea
+        disabled={!editavel}
         value={item.texto || ""}
         onChange={(ev) => atualizarItem(alvo, "texto", ev.target.value)}
         placeholder={alvo === "familia" ? "Ex.: noite da pizza em família" : "Ex.: sorvete no fim do bimestre"}
@@ -321,7 +342,7 @@ export default function PremiacaoConfig({ c, e, filhos = [], functions, onResumo
         <input
           type="checkbox"
           checked={draft.ativa}
-          disabled={carregando || salvando}
+          disabled={!editavel}
           onChange={(ev) => {
             const ativa = ev.target.checked;
             const proximo = normalizarDraft({ ...draft, ativa }, filhosAtivos);
@@ -338,7 +359,22 @@ export default function PremiacaoConfig({ c, e, filhos = [], functions, onResumo
         </p>
       )}
 
-      {!carregando && draft.ativa && (
+      {!carregando && erroCarga && (
+        <button
+          type="button"
+          onClick={() => setRecarregar((v) => v + 1)}
+          style={{
+            width: "100%", padding: "11px 12px", borderRadius: 12,
+            border: `1.5px solid ${c.borda}`, background: "transparent",
+            color: c.texto, fontWeight: 800, cursor: "pointer",
+            fontFamily: "'Nunito', sans-serif",
+          }}
+        >
+          Tentar de novo
+        </button>
+      )}
+
+      {!carregando && !erroCarga && draft.ativa && (
         <>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 14 }} role="group" aria-label="Modo da premiação">
             {[
@@ -350,6 +386,7 @@ export default function PremiacaoConfig({ c, e, filhos = [], functions, onResumo
                 <button
                   key={modo}
                   type="button"
+                  disabled={!editavel}
                   onClick={() => setDraft((prev) => normalizarDraft({ ...prev, modo }, filhosAtivos))}
                   style={{
                     flex: "1 1 180px", minWidth: 0, padding: "12px", borderRadius: 14,
@@ -422,7 +459,7 @@ export default function PremiacaoConfig({ c, e, filhos = [], functions, onResumo
           </p>
           <button
             type="button"
-            disabled={salvando}
+            disabled={!editavel}
             onClick={() => salvar()}
             style={{
               width: "100%", padding: 14, marginTop: 14, background: "#00D4AA",
@@ -436,10 +473,10 @@ export default function PremiacaoConfig({ c, e, filhos = [], functions, onResumo
         </>
       )}
 
-      {!carregando && (
+      {!carregando && !erroCarga && (
         <button
           type="button"
-          disabled={salvando}
+          disabled={!editavel}
           onClick={() => {
             if (!confirmarExcluir) {
               setConfirmarExcluir(true);
@@ -469,7 +506,7 @@ export default function PremiacaoConfig({ c, e, filhos = [], functions, onResumo
         </p>
       )}
 
-      {!carregando && (draft.ativa || historico.length > 0) && (
+      {!carregando && !erroCarga && (draft.ativa || historico.length > 0) && (
         <div style={{ marginTop: 16 }}>
           <p style={{ margin: "0 0 8px", fontSize: "0.8rem", fontWeight: 900, color: c.texto, textTransform: "uppercase", letterSpacing: 0.8 }}>
             Prêmios conquistados

@@ -35,7 +35,7 @@ test("card de renovação: redação humanizada exata, sem promessa falsa", () =
   assert.equal(aviso.texto,
     "Você acompanhou de perto: cada missão feita virou confiança para a próxima. Seu Pix termina em 7 dias, mas Onze não precisa parar bem agora.");
   assert.equal(aviso.textoCartao,
-    "Ativando no cartão, você garante a continuidade sem precisar lembrar de renovar todo mês. A primeira cobrança só entra quando o Pix acabar — nada de pagar duas vezes pelo mesmo período. E, se um dia precisar parar, cancela quando quiser, sem fidelidade.");
+    "Ativando no cartão, você garante a continuidade sem precisar lembrar de renovar todo mês. A primeira cobrança só entra quando o Pix acabar — nada de pagar duas vezes pelo mesmo período. E, se um dia precisar parar, o pedido de cancelamento é feito no painel, em Assinar, sem fidelidade nem multa.");
   assert.equal(aviso.botaoCartao, "Quero manter Onze no ritmo");
   assert.equal(aviso.botaoPix, "Prefiro renovar no Pix");
   assert.equal(aviso.nota,

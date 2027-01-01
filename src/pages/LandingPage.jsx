@@ -203,7 +203,7 @@ const BENEFICIOS = [
   {
     icone: "🏫",
     titulo: "Base para os próximos passos",
-    desc: "Reforço do conteúdo do 6º ao 9º ano, que também ajuda na preparação para processos seletivos como os da ETEC e do IFSP.",
+    desc: "Reforço do conteúdo do 6º ao 9º ano, no ritmo da escola. Não é simulado nem curso preparatório de vestibulinho.",
   },
 ];
 
@@ -557,7 +557,7 @@ export default function LandingPage({ onComecar, onResponsavel, mostrarDemo = tr
               textAlign: "center",
             }}
           >
-            5 dias úteis grátis, sem cartão · Sem fidelidade
+            5 dias úteis grátis, sem cartão · Sem fidelidade nem multa
           </p>
 
           {/* Benefícios depois dos botões: no celular, o próximo passo

@@ -199,12 +199,12 @@ const VARIACOES_CRIANCA_PARA_COLEGA = [
     "Foi isso que eu fiz na mini-missão do EduPlay. Dá para testar grátis, sem cadastro:",
     `${LINK_EDUPLAY}/demo`,
   ],
-  // Celular virando jogo de estudo.
+  // Celular para estudar.
   ({ temPercentual, disciplinaTexto, percentual }) => [
     temPercentual
       ? `Usei o celular para fazer uma mini-missão${disciplinaTexto} e tirei ${percentual}%! 📱🔥`
       : "Usei o celular para fazer missão e juntar XP no EduPlay! 📱🔥",
-    "Parece jogo, mas tem leitura, quiz e atividade de verdade. Faz a sua mini-missão grátis, sem cadastro:",
+    "Tem leitura, quiz e atividade de verdade. Faz a sua mini-missão grátis, sem cadastro:",
     `${LINK_EDUPLAY}/demo`,
   ],
   // Revanche/competição amigável.
