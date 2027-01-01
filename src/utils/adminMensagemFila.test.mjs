@@ -36,6 +36,23 @@ test("fila em lotes, retry, pausa e regras fechadas", () => {
   assert.match(rules, /adminMensagens\/\{id\}\/\{document=\*\*\}/);
 });
 
+test("fila não trava: interrompido retoma, contador reconcilia, erro isola por trabalho", () => {
+  // Destinatário interrompido volta ao claim (fresco pula, vencido
+  // finaliza só pela caixa); 'incerto' nunca reenvia push.
+  assert.match(index, /where\('status', 'in', \['enviando', 'incerto'\]\)/);
+  assert.match(index, /atual\?\.status === 'incerto'/);
+  assert.doesNotMatch(index, /\['concluido', 'enviando'\]\.includes\(dest\.data\(\)\.status\)/);
+  // Todos concluídos conclui o trabalho mesmo com contador atrasado.
+  assert.match(index, /destinatariosConcluidos/);
+  assert.match(index, /Math\.max\(atual\.contadores\?\.processadas \|\| 0, destinatariosConcluidos\)/);
+  // Erro de um trabalho não derruba a rodada nem bloqueia os outros.
+  assert.match(index, /processarJobMensagemAdmin\(jobDoc, maxFamilias, agoraMs\)/);
+  assert.match(index, /tentativasFila/);
+  assert.match(index, /ultimoErroFila/);
+  // Legado aparece como concluído antigo, não como fila aguardando.
+  assert.match(admin, /envio antigo, já feito na época/);
+});
+
 test("chavinha explica em tópicos curtos sem mudar funcionamento", () => {
   assert.match(resumo, /Quarta às 20h:<\/strong> incentivo e acompanhamento/);
   assert.match(resumo, /Sexta às 16h:<\/strong> resumo da semana/);

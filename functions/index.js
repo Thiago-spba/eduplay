@@ -6110,6 +6110,11 @@ async function processarDestinatarioMensagem(jobRef, job, familiaId) {
     }
     const atual = snap.exists ? snap.data() : null
     if (atual?.status === 'concluido') return { pular: true }
+    if (atual?.status === 'incerto') {
+      // A execução anterior morreu depois de marcar incerto e antes de
+      // finalizar. Continua incerto: só caixa do painel, sem novo push.
+      return { incerto: true, tentativas: atual.tentativas || 1 }
+    }
     if (atual?.status === 'enviando') {
       const em = atual.atualizadoEm?.toMillis ? atual.atualizadoEm.toMillis() : 0
       if (Date.now() - em < 15 * 60 * 1000) return { pular: true, emAndamento: true }
@@ -6285,158 +6290,212 @@ async function processarFilaMensagensAdmin({ maxFamilias = 100, jobId = null } =
   }
   const resultadosGerais = []
   for (const jobDoc of jobsSnap.docs) {
-    const jobRef = jobDoc.ref
-    const lease = await db.runTransaction(async (tx) => {
-      const snap = await tx.get(jobRef)
-      if (!snap.exists) return null
-      const job = snap.data()
-      if (['concluida', 'cancelada'].includes(job.status)) return null
-      const agendadoMs = job.agendadoPara?.toMillis ? job.agendadoPara.toMillis() : 0
-      if (agendadoMs > agoraMs && job.status === 'aguardando') return null
-      const leaseMs = job.leaseAte?.toMillis ? job.leaseAte.toMillis() : 0
-      if (leaseMs > agoraMs && job.status === 'processando') return null
-      tx.set(jobRef, {
-        status: job.status === 'cancelando' ? 'cancelando' : 'processando',
-        iniciadoEm: job.iniciadoEm || admin.firestore.FieldValue.serverTimestamp(),
-        leaseAte: admin.firestore.Timestamp.fromMillis(agoraMs + 3 * 60 * 1000),
-        atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
-      }, { merge: true })
-      return { id: jobDoc.id, ...job }
-    })
-    if (!lease) continue
-    let job = lease
-    let restantes = maxFamilias
-    const resultadosJob = []
-
-    const cancelarSePedido = async () => {
-      const snap = await jobRef.get()
-      job = { id: jobDoc.id, ...snap.data() }
-      return job.status === 'cancelando' || job.status === 'cancelada'
+    try {
+      resultadosGerais.push(
+        ...await processarJobMensagemAdmin(jobDoc, maxFamilias, agoraMs))
+    } catch (err) {
+      // Um trabalho quebrado não pode derrubar a rodada nem bloquear
+      // os seguintes todo minuto: registra o erro, libera o lease e
+      // volta para a fila para a próxima tentativa.
+      console.error('[filaMensagens] trabalho falhou:', jobDoc.id, err.message)
+      await db.runTransaction(async (tx) => {
+        const snap = await tx.get(jobDoc.ref)
+        if (!snap.exists) return
+        const atual = snap.data()
+        if (['concluida', 'cancelada', 'cancelando'].includes(atual.status)) return
+        tx.set(jobDoc.ref, {
+          status: 'aguardando', leaseAte: null,
+          tentativasFila: (atual.tentativasFila || 0) + 1,
+          ultimoErroFila: String(err.message || 'erro').slice(0, 300),
+          atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+        }, { merge: true })
+      }).catch(() => {})
     }
+  }
+  return resultadosGerais
+}
 
-    // Retries primeiro.
-    const retrySnap = await jobRef.collection('destinatarios')
-      .where('status', '==', 'aguardando_retry').limit(100).get()
-    for (const dest of retrySnap.docs) {
-      if (restantes <= 0 || await cancelarSePedido()) break
-      const quando = dest.data().proximaTentativaEm?.toMillis
-        ? dest.data().proximaTentativaEm.toMillis() : 0
-      if (quando > Date.now()) continue
-      const r = await processarDestinatarioMensagem(jobRef, job, dest.id)
-      if (r) { resultadosJob.push(r); restantes-- }
-    }
+async function processarJobMensagemAdmin(jobDoc, maxFamilias, agoraMs) {
+  const jobRef = jobDoc.ref
+  const lease = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(jobRef)
+    if (!snap.exists) return null
+    const job = snap.data()
+    if (['concluida', 'cancelada'].includes(job.status)) return null
+    const agendadoMs = job.agendadoPara?.toMillis ? job.agendadoPara.toMillis() : 0
+    if (agendadoMs > agoraMs && job.status === 'aguardando') return null
+    const leaseMs = job.leaseAte?.toMillis ? job.leaseAte.toMillis() : 0
+    if (leaseMs > agoraMs && job.status === 'processando') return null
+    tx.set(jobRef, {
+      status: job.status === 'cancelando' ? 'cancelando' : 'processando',
+      iniciadoEm: job.iniciadoEm || admin.firestore.FieldValue.serverTimestamp(),
+      leaseAte: admin.firestore.Timestamp.fromMillis(agoraMs + 3 * 60 * 1000),
+      atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true })
+    return { id: jobDoc.id, ...job }
+  })
+  if (!lease) return []
+  let job = lease
+  let restantes = maxFamilias
+  const resultadosJob = []
 
-    if (restantes > 0 && !(await cancelarSePedido())) {
-      if (Array.isArray(job.familiaIds) && job.familiaIds.length) {
-        for (const familiaId of job.familiaIds) {
-          if (restantes <= 0 || await cancelarSePedido()) break
-          const dest = await jobRef.collection('destinatarios').doc(familiaId).get()
-          if (dest.exists && ['concluido', 'enviando'].includes(dest.data().status)) continue
-          if (dest.exists && dest.data().status === 'aguardando_retry') continue
-          const r = await processarDestinatarioMensagem(jobRef, job, familiaId)
-          if (r) { resultadosJob.push(r); restantes-- }
+  const cancelarSePedido = async () => {
+    const snap = await jobRef.get()
+    job = { id: jobDoc.id, ...snap.data() }
+    return job.status === 'cancelando' || job.status === 'cancelada'
+  }
+
+  // Retries primeiro.
+  const retrySnap = await jobRef.collection('destinatarios')
+    .where('status', '==', 'aguardando_retry').limit(100).get()
+  for (const dest of retrySnap.docs) {
+    if (restantes <= 0 || await cancelarSePedido()) break
+    const quando = dest.data().proximaTentativaEm?.toMillis
+      ? dest.data().proximaTentativaEm.toMillis() : 0
+    if (quando > Date.now()) continue
+    const r = await processarDestinatarioMensagem(jobRef, job, dest.id)
+    if (r) { resultadosJob.push(r); restantes-- }
+  }
+
+  // Interrompidos primeiro: destinatário 'enviando'/'incerto' de uma
+  // execução que morreu não pode ficar para trás — no envio por
+  // filtro o cursor já passou dele e ele nunca seria revisitado.
+  // O claim pula quem ainda está fresco e finaliza o vencido só
+  // pela caixa do painel, sem duplicar push.
+  const interrompidosSnap = await jobRef.collection('destinatarios')
+    .where('status', 'in', ['enviando', 'incerto']).limit(100).get()
+  for (const dest of interrompidosSnap.docs) {
+    if (restantes <= 0 || await cancelarSePedido()) break
+    const r = await processarDestinatarioMensagem(jobRef, job, dest.id)
+    if (r) { resultadosJob.push(r); restantes-- }
+  }
+
+  if (restantes > 0 && !(await cancelarSePedido())) {
+    if (Array.isArray(job.familiaIds) && job.familiaIds.length) {
+      for (const familiaId of job.familiaIds) {
+        if (restantes <= 0 || await cancelarSePedido()) break
+        const dest = await jobRef.collection('destinatarios').doc(familiaId).get()
+        if (dest.exists && dest.data().status === 'concluido') continue
+        if (dest.exists && dest.data().status === 'aguardando_retry') continue
+        // 'enviando'/'incerto' de execução que morreu precisa voltar
+        // ao claim: ele pula se ainda está fresco e, se venceu,
+        // finaliza só pela caixa do painel. Pular aqui travava o
+        // trabalho em "aguardando" para sempre.
+        const r = await processarDestinatarioMensagem(jobRef, job, familiaId)
+        if (r) { resultadosJob.push(r); restantes-- }
+      }
+    } else if (job.filtro) {
+      let cursor = job.cursorId || null
+      let selecionadas = job.contadores?.selecionadas || 0
+      while (restantes > 0 && !job.fimSelecao &&
+             (!job.limite || selecionadas < job.limite)) {
+        if (await cancelarSePedido()) break
+        let consulta = db.collection('responsaveis')
+          .orderBy(admin.firestore.FieldPath.documentId()).limit(200)
+        if (cursor) consulta = consulta.startAfter(cursor)
+        const pagina = await consulta.get()
+        if (pagina.empty) {
+          await jobRef.set({ fimSelecao: true, cursorId: cursor }, { merge: true })
+          job.fimSelecao = true
+          break
         }
-      } else if (job.filtro) {
-        let cursor = job.cursorId || null
-        let selecionadas = job.contadores?.selecionadas || 0
-        while (restantes > 0 && !job.fimSelecao &&
-               (!job.limite || selecionadas < job.limite)) {
-          if (await cancelarSePedido()) break
-          let consulta = db.collection('responsaveis')
-            .orderBy(admin.firestore.FieldPath.documentId()).limit(200)
-          if (cursor) consulta = consulta.startAfter(cursor)
-          const pagina = await consulta.get()
-          if (pagina.empty) {
-            await jobRef.set({ fimSelecao: true, cursorId: cursor }, { merge: true })
-            job.fimSelecao = true
-            break
-          }
-          for (const respDoc of pagina.docs) {
-            cursor = respDoc.id
-            if (job.limite && selecionadas >= job.limite) break
-            const carregada = await carregarFamiliaParaMensagem(respDoc.id)
-            if (!carregada || !familiaNoFiltroMensagem(carregada.familia, job.filtro)) continue
-            const dest = await jobRef.collection('destinatarios').doc(respDoc.id).get()
-            if (dest.exists) continue
-            selecionadas++
-            await db.runTransaction(async (tx) => {
-              const atualSnap = await tx.get(jobRef)
-              const contadores = { ...(atualSnap.data()?.contadores || {}) }
-              contadores.selecionadas = Math.max(contadores.selecionadas || 0, selecionadas)
-              tx.set(jobRef, { cursorId: cursor, contadores }, { merge: true })
-            })
-            const r = await processarDestinatarioMensagem(jobRef, job, respDoc.id)
-            if (r) { resultadosJob.push(r); restantes-- }
-            if (restantes <= 0 || await cancelarSePedido()) break
-          }
+        for (const respDoc of pagina.docs) {
+          cursor = respDoc.id
+          if (job.limite && selecionadas >= job.limite) break
+          const carregada = await carregarFamiliaParaMensagem(respDoc.id)
+          if (!carregada || !familiaNoFiltroMensagem(carregada.familia, job.filtro)) continue
+          const dest = await jobRef.collection('destinatarios').doc(respDoc.id).get()
+          if (dest.exists) continue
+          selecionadas++
           await db.runTransaction(async (tx) => {
             const atualSnap = await tx.get(jobRef)
             const contadores = { ...(atualSnap.data()?.contadores || {}) }
             contadores.selecionadas = Math.max(contadores.selecionadas || 0, selecionadas)
-            tx.set(jobRef, {
-              cursorId: cursor, fimSelecao: pagina.size < 200, contadores,
-            }, { merge: true })
+            tx.set(jobRef, { cursorId: cursor, contadores }, { merge: true })
           })
-          job.cursorId = cursor
-          job.fimSelecao = pagina.size < 200
-          if (pagina.size < 200) break
+          const r = await processarDestinatarioMensagem(jobRef, job, respDoc.id)
+          if (r) { resultadosJob.push(r); restantes-- }
+          if (restantes <= 0 || await cancelarSePedido()) break
         }
+        await db.runTransaction(async (tx) => {
+          const atualSnap = await tx.get(jobRef)
+          const contadores = { ...(atualSnap.data()?.contadores || {}) }
+          contadores.selecionadas = Math.max(contadores.selecionadas || 0, selecionadas)
+          tx.set(jobRef, {
+            cursorId: cursor, fimSelecao: pagina.size < 200, contadores,
+          }, { merge: true })
+        })
+        job.cursorId = cursor
+        job.fimSelecao = pagina.size < 200
+        if (pagina.size < 200) break
       }
     }
-
-    const retryPendente = await jobRef.collection('destinatarios')
-      .where('status', '==', 'aguardando_retry').limit(1).get()
-    // Transição final transacional: um cancelamento que chega entre a
-    // última leitura e a gravação não pode ser sobrescrito por
-    // “concluída”/“aguardando” do scheduler.
-    job = await db.runTransaction(async (tx) => {
-      const finalSnap = await tx.get(jobRef)
-      const atual = { id: jobDoc.id, ...(finalSnap.data() || {}) }
-      const idsConcluidos = Array.isArray(atual.familiaIds) && atual.familiaIds.length
-        ? (atual.contadores?.processadas || 0) >= atual.familiaIds.length
-        : atual.fimSelecao === true || (atual.limite && (atual.contadores?.selecionadas || 0) >= atual.limite)
-      let statusFinal = atual.status
-      if (atual.status === 'cancelando' || atual.status === 'cancelada') statusFinal = 'cancelada'
-      else if (idsConcluidos && retryPendente.empty) statusFinal = 'concluida'
-      else statusFinal = 'aguardando'
-      tx.set(jobRef, {
-        status: statusFinal, leaseAte: null,
-        ...(statusFinal === 'cancelada'
-          ? { canceladoEm: atual.canceladoEm || admin.firestore.FieldValue.serverTimestamp() }
-          : statusFinal === 'concluida'
-            ? { concluidoEm: admin.firestore.FieldValue.serverTimestamp() } : {}),
-        atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
-      }, { merge: true })
-      return { ...atual, status: statusFinal, idsConcluidos }
-    })
-    const idsConcluidos = job.idsConcluidos
-    if (job.status === 'cancelada') {
-      await db.collection('adminAuditoria').add({
-        acao: 'mensagem_manual_cancelada', ator: 'admin', familiaId: 'grupo',
-        detalhes: {
-          titulo: job.titulo, processadas: job.contadores?.processadas || 0,
-          selecionadas: job.contadores?.selecionadas || 0,
-        },
-        criadoEm: admin.firestore.FieldValue.serverTimestamp(),
-      }).catch(() => {})
-    } else if (job.status === 'concluida') {
-      await db.collection('adminAuditoria').add({
-        acao: 'mensagem_manual_enviada', ator: 'admin', familiaId: 'grupo',
-        detalhes: {
-          mensagemId: jobDoc.id, titulo: job.titulo,
-          selecionadas: job.contadores?.selecionadas || job.contadores?.processadas || 0,
-          aceitas: job.contadores?.celular || 0,
-          guardadasPainel: job.contadores?.caixaPainel || 0,
-          recusadas: job.contadores?.falhas || 0,
-          ignoradas: job.contadores?.ignoradas || 0,
-          temaId: job.temaId || null,
-        },
-        criadoEm: admin.firestore.FieldValue.serverTimestamp(),
-      }).catch(() => {})
-    }
-    resultadosGerais.push(...resultadosJob)
   }
-  return resultadosGerais
+
+  const retryPendente = await jobRef.collection('destinatarios')
+    .where('status', '==', 'aguardando_retry').limit(1).get()
+  // Reconciliação: destinatário concluído é a verdade; o contador é
+  // só resumo. Se todos já concluíram mas o contador ficou para
+  // trás, o trabalho conclui em vez de ficar "aguardando" eterno.
+  let destinatariosConcluidos = 0
+  if (Array.isArray(job.familiaIds) && job.familiaIds.length) {
+    const concluidosSnap = await jobRef.collection('destinatarios')
+      .where('status', '==', 'concluido').limit(job.familiaIds.length).get()
+    destinatariosConcluidos = concluidosSnap.size
+  }
+  // Transição final transacional: um cancelamento que chega entre a
+  // última leitura e a gravação não pode ser sobrescrito por
+  // “concluída”/“aguardando” do scheduler.
+  job = await db.runTransaction(async (tx) => {
+    const finalSnap = await tx.get(jobRef)
+    const atual = { id: jobDoc.id, ...(finalSnap.data() || {}) }
+    const idsConcluidos = Array.isArray(atual.familiaIds) && atual.familiaIds.length
+      ? Math.max(atual.contadores?.processadas || 0, destinatariosConcluidos) >= atual.familiaIds.length
+      : atual.fimSelecao === true || (atual.limite && (atual.contadores?.selecionadas || 0) >= atual.limite)
+    let statusFinal = atual.status
+    if (atual.status === 'cancelando' || atual.status === 'cancelada') statusFinal = 'cancelada'
+    else if (idsConcluidos && retryPendente.empty) statusFinal = 'concluida'
+    else statusFinal = 'aguardando'
+    const contadoresFinais = { ...(atual.contadores || {}) }
+    if (destinatariosConcluidos > (contadoresFinais.processadas || 0)) {
+      contadoresFinais.processadas = destinatariosConcluidos
+    }
+    tx.set(jobRef, {
+      status: statusFinal, leaseAte: null, contadores: contadoresFinais,
+      ...(statusFinal === 'cancelada'
+        ? { canceladoEm: atual.canceladoEm || admin.firestore.FieldValue.serverTimestamp() }
+        : statusFinal === 'concluida'
+          ? { concluidoEm: admin.firestore.FieldValue.serverTimestamp() } : {}),
+      atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true })
+    return { ...atual, status: statusFinal, contadores: contadoresFinais, idsConcluidos }
+  })
+  const idsConcluidos = job.idsConcluidos
+  if (job.status === 'cancelada') {
+    await db.collection('adminAuditoria').add({
+      acao: 'mensagem_manual_cancelada', ator: 'admin', familiaId: 'grupo',
+      detalhes: {
+        titulo: job.titulo, processadas: job.contadores?.processadas || 0,
+        selecionadas: job.contadores?.selecionadas || 0,
+      },
+      criadoEm: admin.firestore.FieldValue.serverTimestamp(),
+    }).catch(() => {})
+  } else if (job.status === 'concluida') {
+    await db.collection('adminAuditoria').add({
+      acao: 'mensagem_manual_enviada', ator: 'admin', familiaId: 'grupo',
+      detalhes: {
+        mensagemId: jobDoc.id, titulo: job.titulo,
+        selecionadas: job.contadores?.selecionadas || job.contadores?.processadas || 0,
+        aceitas: job.contadores?.celular || 0,
+        guardadasPainel: job.contadores?.caixaPainel || 0,
+        recusadas: job.contadores?.falhas || 0,
+        ignoradas: job.contadores?.ignoradas || 0,
+        temaId: job.temaId || null,
+      },
+      criadoEm: admin.firestore.FieldValue.serverTimestamp(),
+    }).catch(() => {})
+  }
+  return resultadosJob
 }
 
 exports.processarFilaMensagensAdminAgendada = onSchedule(

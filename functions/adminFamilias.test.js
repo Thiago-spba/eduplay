@@ -521,6 +521,34 @@ test('fila manual: personalização só com dados reais e resumo sem e-mail', ()
   assert.equal('adminEmail' in resumo, false)
 })
 
+test('fila manual: registro antigo sem status reconcilia como concluída, sem reenviar', () => {
+  const { resumirJobMensagem, ehJobLegadoMensagem } = require('./adminFamilias')
+  // Formato do Admin anterior à fila em lotes (29/12): envio na hora,
+  // documento só com resultados, sem status nem contadores.
+  const legado = {
+    id: 'legado-29-12', titulo: 'Mensagem antiga', corpo: 'Texto',
+    criadoEm: new Date('2026-12-29T15:00:00-03:00'),
+    resultados: [
+      { familiaId: 'a', status: 'aceito_firebase', guardadoPainel: true, aparelhos: 1, aparelhosTentados: 1 },
+      { familiaId: 'b', status: 'guardado_painel', guardadoPainel: true },
+      { familiaId: 'c', status: 'ignorado', guardadoPainel: false },
+      { familiaId: 'd', status: 'falhou', guardadoPainel: false, aparelhos: 0, aparelhosTentados: 1, falhas: 1 },
+    ],
+  }
+  assert.equal(ehJobLegadoMensagem(legado), true)
+  const resumo = resumirJobMensagem(legado)
+  assert.equal(resumo.legado, true)
+  assert.equal(resumo.status, 'concluida')
+  assert.deepEqual(resumo.contadores, {
+    selecionadas: 4, processadas: 4, celular: 1, caixaPainel: 2,
+    falhas: 1, pushFalhas: 1, ignoradas: 1,
+  })
+  assert.equal(resumo.concluidoEm, resumo.criadoEm)
+  // Trabalho da fila nova nunca é legado, mesmo com resultados soltos.
+  assert.equal(ehJobLegadoMensagem({ status: 'aguardando', resultados: [] }), false)
+  assert.equal(resumirJobMensagem({ status: 'aguardando', contadores: {} }).legado, false)
+})
+
 test('cancelamento programada: ID legado aceito, estados idempotentes', () => {
   const { idMensagemManualValido, decidirCancelamentoMensagem } = require('./adminFamilias')
   assert.equal(idMensagemManualValido('msg_0123456789abcdef0123456789abcdef'), true)
