@@ -22,6 +22,7 @@ import { avisoRenovacaoPix } from "../utils/renovacaoPix";
 import { avisoCarenciaCartao } from "../utils/carenciaCartao";
 import { avisoTrialCadastro } from "../utils/avisoTrialCadastro";
 import { nomesLista, selecaoInicialPrimeiroPagamento, alternarFilhoSelecionado, resumoSelecao } from "../utils/escolhaFilhosCliente";
+import { resumoAssinaturaFamilia } from "../utils/resumoAssinaturaFamilia";
 import { agregarHistoricoOrientacao, sugestoesOrientacao, montarTextoWhatsAppOrientacao, montarTextoWhatsAppUltimaOrientacao } from "../utils/orientacaoFamilia";
 import { validarEmailPagamento } from "../utils/emailPagamento";
 import { filhosAtivosDe, qtdFilhosAtivosDe, podeAdicionarFilho } from "../utils/familia";
@@ -2923,7 +2924,7 @@ function SelecaoFilhosPrimeiroPagamento({
   );
 }
 
-function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1, metodoInicial = "cartao", metodoNonce = 0, filhosAtivos = [], primeiroPagamentoEm = null, selecaoPendente = null, cartaoAgendado = false, periodoAgendado = "mensal", primeiraCobrancaAgendada = null }) {
+function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1, metodoInicial = "cartao", metodoNonce = 0, filhosAtivos = [], primeiroPagamentoEm = null, selecaoPendente = null, cartaoAgendado = false, periodoAgendado = "mensal", primeiraCobrancaAgendada = null, planoFamiliaAtual = null }) {
   const [metodo, setMetodo] = useState(metodoInicial === "pix" ? "pix" : "cartao");
   // Pré-seleção real: o nonce muda a cada toque no card de
   // renovação, então funciona mesmo se o responsável já tinha
@@ -2957,7 +2958,7 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
   const [erro, setErro] = useState("");
   const [linkCheckout, setLinkCheckout] = useState("");
   const [primeiraCobrancaEm, setPrimeiraCobrancaEm] = useState("");
-  const planoAtualCheckout = planoAtivoCliente(filho);
+  const planoAtualCheckout = planoFamiliaAtual || planoAtivoCliente(filho);
   const pixVigenteAte = planoAtualCheckout.tipo === "pix"
     ? planoAtualCheckout.expiraEm : null;
   const [emailManual, setEmailManual] = useState("");
@@ -3581,6 +3582,7 @@ export default function PaisPage({ userPai, timer }) {
   const [trialServidor, setTrialServidor] = useState({ conhecido: false, inicio: null, jaUsado: false });
   const [estadoEscolhaServidor, setEstadoEscolhaServidor] = useState({
     conhecido: false, primeiroPagamentoEm: null, selecaoPendente: null,
+    assinaturaFamilia: null,
   });
   const registrarTrialServidor = (dados) => {
     if (!dados || typeof dados !== "object") return;
@@ -3589,12 +3591,14 @@ export default function PaisPage({ userPai, timer }) {
       inicio: dados.trialInicio || null,
       jaUsado: dados.trialJaUsado === true,
     });
-    if ("primeiroPagamentoEm" in dados || "selecaoPrimeiroPagamentoPendente" in dados) {
-      setEstadoEscolhaServidor({
+    if ("primeiroPagamentoEm" in dados || "selecaoPrimeiroPagamentoPendente" in dados ||
+        "assinaturaFamilia" in dados) {
+      setEstadoEscolhaServidor((atual) => ({
         conhecido: true,
         primeiroPagamentoEm: dados.primeiroPagamentoEm || null,
         selecaoPendente: dados.selecaoPrimeiroPagamentoPendente || null,
-      });
+        assinaturaFamilia: dados.assinaturaFamilia || atual.assinaturaFamilia || null,
+      }));
     }
   };
   const [msgEditarFilho, setMsgEditarFilho] = useState("");
@@ -5204,14 +5208,16 @@ export default function PaisPage({ userPai, timer }) {
     );
   }
 
-  const planoFilhoAtual = planoAtivoCliente(filho);
+  const resumoFamilia = resumoAssinaturaFamilia(filhos);
+  const planoFamiliaAtual = resumoFamilia.plano;
   const familiaTemCartao = filhos.some((f) => {
     const plano = planoAtivoCliente(f);
     return plano.tipo === "cartao" || plano.cartaoAgendado;
   });
   const avisoRenovacao = avisoRenovacaoPix({
-    plano: planoFilhoAtual,
+    plano: planoFamiliaAtual,
     nome: filho?.nome,
+    nomes: resumoFamilia.nomesAtivos,
     familiaTemCartao,
   });
   const sessoesValidasCarencia = (sessoesQuiz || []).filter((x) => Number.isFinite(Number(x.percentual)));
@@ -5835,7 +5841,7 @@ export default function PaisPage({ userPai, timer }) {
         )}
 
         {/* Banner trial encerrado (diasRestantes 0 = acesso da criança já bloqueado) */}
-        {diasTrial === 0 && !planoFilhoAtual.cartaoAgendado && (
+        {diasTrial === 0 && !planoFamiliaAtual.cartaoAgendado && !planoFamiliaAtual.ativo && (
           <div
             style={{
               background: "#FAEEDA",
@@ -8788,10 +8794,10 @@ export default function PaisPage({ userPai, timer }) {
         {/* Já assinante: mostra o status em vez da oferta (evita assinar duas vezes).
             Pix na última semana, sem cartão ativo/agendado, volta a
             mostrar a oferta para renovar sem interrupção. */}
-        {secao === "assinar" && ((cartaoAgendadoFamilia && !primeiroPagamentoConhecido) || (planoFilhoAtual.ativo && !avisoCarencia &&
-        !planoFilhoAtual.cancelada && !avisoRenovacao &&
-        !(planoFilhoAtual.tipo === "pix" && !planoFilhoAtual.cartaoAgendado)) ||
-        (!planoFilhoAtual.ativo && planoFilhoAtual.cartaoAgendado)) ? (
+        {secao === "assinar" && ((cartaoAgendadoFamilia && !primeiroPagamentoConhecido) || (planoFamiliaAtual.ativo && !avisoCarencia &&
+        !planoFamiliaAtual.cancelada && !avisoRenovacao &&
+        !(planoFamiliaAtual.tipo === "pix" && !planoFamiliaAtual.cartaoAgendado)) ||
+        (!planoFamiliaAtual.ativo && planoFamiliaAtual.cartaoAgendado)) ? (
           <>
           <div
             style={{
@@ -8805,18 +8811,34 @@ export default function PaisPage({ userPai, timer }) {
           >
             <div style={{ fontSize: "2.6rem", marginBottom: 6 }}>✅</div>
             <p style={{ fontSize: "1.1rem", fontWeight: 800, color: c.texto, margin: "0 0 6px" }}>
-              {planoFilhoAtual.ativo ? "Assinatura ativa" : "Cartão agendado"}
+              {planoFamiliaAtual.ativo ? "Assinatura ativa" : "Cartão agendado"}
             </p>
-            <p style={{ fontSize: "0.88rem", color: c.textoSub, margin: "0 0 12px", lineHeight: 1.6 }}>
-              {planoFilhoAtual.ativo
-                ? `${filho?.nome?.split(" ")[0] || "Seu filho"} tem acesso completo ao EduPlay.`
-                : `O cartão já está agendado para ${planoFilhoAtual.primeiraCobrancaEm?.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }) || "a data combinada"}. Não é preciso assinar de novo.`}
-              {planoFilhoAtual.cartaoAgendado
-                ? ` ${textoAssinaturaAgendada(planoFilhoAtual, diasTrial)}`
-                : planoFilhoAtual.tipo === "pix"
-                  ? ` Seu acesso pago via Pix vale por mais ${planoFilhoAtual.diasRestantes} ${planoFilhoAtual.diasRestantes === 1 ? "dia" : "dias"} — renove antes de acabar. Se renovar agora, os dias restantes são somados.`
-                  : " A renovação é automática no cartão."}
+            <p style={{ fontSize: "0.88rem", color: c.textoSub, margin: "0 0 8px", lineHeight: 1.6 }}>
+              {planoFamiliaAtual.ativo
+                ? resumoFamilia.textoAcesso
+                : `O cartão já está agendado para ${planoFamiliaAtual.primeiraCobrancaEm?.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }) || "a data combinada"}. Não é preciso assinar de novo.`}
             </p>
+            <p style={{ fontSize: "0.88rem", color: c.texto, fontWeight: 800, margin: "0 0 8px", lineHeight: 1.6 }}>
+              {resumoFamilia.textoPrecoAtual}
+            </p>
+            <p style={{ fontSize: "0.82rem", color: c.textoSub, margin: "0 0 12px", lineHeight: 1.6 }}>
+              {estadoEscolhaServidor.assinaturaFamilia?.ajusteCartaoConfirmado &&
+               estadoEscolhaServidor.assinaturaFamilia?.qtdFilhosAtivos === resumoFamilia.qtdFilhos
+                ? `Próxima cobrança no cartão programada para R$ ${estadoEscolhaServidor.assinaturaFamilia.valorProximaCobrancaCartao}/${estadoEscolhaServidor.assinaturaFamilia.periodo === "anual" ? "ano" : "mês"} para ${rotuloFilhos(resumoFamilia.qtdFilhos)}, sem cobrança proporcional agora.`
+                : planoFamiliaAtual.cartaoAgendado
+                  ? textoAssinaturaAgendada(planoFamiliaAtual, diasTrial)
+                  : resumoFamilia.textoRenovacao}
+              {resumoFamilia.nomesInativos.length > 0
+                ? ` ${nomesLista(resumoFamilia.nomesInativos)} ${resumoFamilia.nomesInativos.length === 1 ? "está guardado" : "estão guardados"}, fora do preço e sem acesso, com perfil e progresso preservados.`
+                : ""}
+            </p>
+            <div style={{ display: "flex", flexDirection: "column", gap: 4, margin: "0 0 12px" }}>
+              {resumoFamilia.tabela.map((item) => (
+                <p key={item.qtdFilhos} style={{ fontSize: "0.78rem", color: item.qtdFilhos === resumoFamilia.qtdFilhos ? c.texto : c.textoSub, fontWeight: item.qtdFilhos === resumoFamilia.qtdFilhos ? 900 : 700, margin: 0, lineHeight: 1.5 }}>
+                  {item.texto}{item.qtdFilhos === resumoFamilia.qtdFilhos ? " · sua família hoje" : ""}
+                </p>
+              ))}
+            </div>
             <p style={{ fontSize: "0.78rem", color: c.textoSub, margin: 0 }}>
               Para cancelar ou pedir reembolso, use o formulário logo
               abaixo. Cancelando, não há nova cobrança e o acesso continua
@@ -8839,6 +8861,7 @@ export default function PaisPage({ userPai, timer }) {
                 cartaoAgendado
                 periodoAgendado={periodoCartaoAgendado}
                 primeiraCobrancaAgendada={primeiraCobrancaAgendada}
+                planoFamiliaAtual={planoFamiliaAtual}
               />
             </div>
           )}
@@ -8868,7 +8891,7 @@ export default function PaisPage({ userPai, timer }) {
                   padding: "4px 14px",
                 }}
               >
-                {!primeiroPagamentoConhecido && qtdFilhosAtivos > 1 ? `🚀 plano família — escolha 1, 2 ou 3 filhos · ${tabelaPrecosTexto()}` : `🚀 plano família — R$${precoFamilia(qtdFilhosAtivos)}/mês para ${rotuloFilhos(qtdFilhosAtivos)}`}
+                {`🚀 plano família — ${!primeiroPagamentoConhecido && qtdFilhosAtivos > 1 ? "escolha 1, 2 ou 3 filhos · " : ""}${tabelaPrecosTexto()}`}
               </div>
             </div>
 
@@ -8914,6 +8937,7 @@ export default function PaisPage({ userPai, timer }) {
               filhosAtivos={filhosAtivos}
               primeiroPagamentoEm={primeiroPagamentoConhecido}
               selecaoPendente={estadoEscolhaServidor.selecaoPendente}
+              planoFamiliaAtual={planoFamiliaAtual}
             />
 
             {/* Frases rotativas */}
@@ -9034,6 +9058,13 @@ export default function PaisPage({ userPai, timer }) {
               >
                 {textoPorDia(qtdFilhosAtivos)} · anual {precoTexto(qtdFilhosAtivos, "anual")}
               </p>
+              <div style={{ display: "flex", flexDirection: "column", gap: 4, margin: "0 0 12px" }}>
+                {resumoFamilia.tabela.map((item) => (
+                  <p key={item.qtdFilhos} style={{ fontSize: "0.78rem", color: item.qtdFilhos === qtdFilhosAtivos ? c.texto : c.textoSub, fontWeight: item.qtdFilhos === qtdFilhosAtivos ? 900 : 700, margin: 0, lineHeight: 1.5 }}>
+                    {item.texto}{item.qtdFilhos === qtdFilhosAtivos ? " · sua família hoje" : ""}
+                  </p>
+                ))}
+              </div>
               <div
                 style={{
                   display: "flex",
@@ -9222,7 +9253,7 @@ export default function PaisPage({ userPai, timer }) {
               }}
             >
               🔒 Pagamento seguro via Mercado Pago • Cancele quando quiser •
-              {!primeiroPagamentoConhecido && qtdFilhosAtivos > 1 ? `plano família ${tabelaPrecosTexto()}` : `plano família ${precoTexto(qtdFilhosAtivos)} para ${rotuloFilhos(qtdFilhosAtivos)}`}
+              {`plano família ${tabelaPrecosTexto()}`}
             </p>
 
             {/* Contato */}
