@@ -102,3 +102,21 @@ test("caixa de mensagens e card flutuante no painel do responsável", () => {
   const rules = ler("firestore.rules");
   assert.match(rules, /responsaveis\/\{uid\}\/mensagens\/\{mensagemId\}/);
 });
+
+test("cancelar programada: confirmação na tela, sem diálogo nativo", () => {
+  const admin = ler("src/components/AdminFamilias.jsx");
+  assert.match(admin, /confirmarCancelamentoId/);
+  assert.match(admin, /Confirmar cancelamento/);
+  assert.doesNotMatch(admin, /window\.confirm\("Cancelar esta mensagem/);
+  assert.match(admin, /sem notificação no celular \(mensagem na caixa\)/);
+  assert.match(estadoRecebimento({ id: "f", tipo: "familia", status: "ativo", consentimentoMensagens: true, pushAtivado: true, aparelhosPush: 1 }).texto,
+    /Tenta notificar 1 aparelho\(s\) registrado\(s\)/);
+});
+
+test("incentivo por push também fica na caixa, com ID determinístico", () => {
+  const servidor = ler("functions/index.js");
+  assert.match(servidor, /guardarIncentivoNaCaixaPainel\(respDoc\.ref, decisao\.chave/);
+  assert.match(servidor, /guardarIncentivoNaCaixaPainel\(respDoc\.ref, chaveReserva/);
+  assert.match(servidor, /guardarIncentivoNaCaixaPainel\(respRef, chave/);
+  assert.match(servidor, /if \(snap\.exists\) return/);
+});

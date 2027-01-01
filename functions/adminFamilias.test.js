@@ -489,3 +489,45 @@ test('fila manual: personalização só com dados reais e resumo sem e-mail', ()
   assert.equal(resumo.modoTeste, true)
   assert.equal('adminEmail' in resumo, false)
 })
+
+test('cancelamento programada: ID legado aceito, estados idempotentes', () => {
+  const { idMensagemManualValido, decidirCancelamentoMensagem } = require('./adminFamilias')
+  assert.equal(idMensagemManualValido('msg_0123456789abcdef0123456789abcdef'), true)
+  assert.equal(idMensagemManualValido('id-legado-da-fila'), true)
+  assert.equal(idMensagemManualValido(''), false)
+  assert.equal(idMensagemManualValido('a/b'), false)
+  assert.deepEqual(decidirCancelamentoMensagem('aguardando'), { ok: true, status: 'cancelada' })
+  assert.deepEqual(decidirCancelamentoMensagem('processando'), { ok: true, status: 'cancelando' })
+  assert.equal(decidirCancelamentoMensagem('cancelando').jaCancelando, true)
+  assert.equal(decidirCancelamentoMensagem('cancelada').jaCancelada, true)
+  assert.equal(decidirCancelamentoMensagem('concluida').ok, false)
+})
+
+test('manual Luzinete simulada: push morto limpa aparelho, caixa entrega, sem falha total', async () => {
+  const { processarEnvioMensagemManual, contadoresResultadoMensagem } = require('./adminFamilias')
+  const token = 'token-registrado-antigo-com-mais-de-vinte-caracteres'
+  const familia = {
+    id: 'luzinete-simulada', tipo: 'familia', status: 'ativo',
+    responsavel: 'Luzinete Oliveira', consentimentoMensagens: true, pushAtivado: true,
+  }
+  const removidos = []
+  const [resultado] = await processarEnvioMensagemManual({
+    familias: [familia],
+    tokensPorFamilia: new Map([[familia.id, [token]]]),
+    validacao: { titulo: 'Oi', corpo: 'Mensagem de teste', card: { id: 'boas-vindas' }, destino: '/pais' },
+    visual: { url: '/pais', image: null, icon: 'i', badge: 'b', tag: 't', acaoTitulo: 'Ver' },
+    guardarMensagemPainel: async () => 'msg-teste',
+    limparTokensMortos: async (_familia, mortos) => { removidos.push(...mortos); return mortos.length },
+    enviar: async () => ({
+      successCount: 0, failureCount: 1,
+      responses: [{ success: false, error: { code: 'messaging/registration-token-not-registered', message: 'gone' } }],
+    }),
+  })
+  assert.equal(resultado.guardadoPainel, true)
+  assert.equal(resultado.tokensMortosRemovidos, 1)
+  assert.deepEqual(removidos, [token])
+  assert.deepEqual(contadoresResultadoMensagem(resultado), {
+    celular: 0, caixaPainel: 1, falhas: 0, pushFalhas: 1, ignoradas: 0,
+  })
+  assert.match(resultado.motivoTexto, /ficou guardada na caixa do painel/)
+})
