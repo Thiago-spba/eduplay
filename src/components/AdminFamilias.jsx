@@ -1093,7 +1093,9 @@ export default function AdminFamilias({ c }) {
               processando: "Enviando em lotes agora",
               cancelando: "Cancelando o restante da fila",
               cancelada: "Cancelada",
-              concluida: "Concluída",
+              concluida: job.legado
+                ? "Concluída (envio antigo, já feito na época — não está na fila)"
+                : "Concluída",
             }[job.status] || job.status;
             const podeCancelar = ["aguardando", "processando"].includes(job.status);
             return (

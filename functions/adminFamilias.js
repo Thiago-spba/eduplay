@@ -839,8 +839,35 @@ function contadoresResultadoMensagem(resultado = {}) {
   }
 }
 
+// Registro antigo (Admin anterior à fila em lotes): a mensagem era
+// enviada na hora e o documento guardava só `resultados`, sem status
+// nem contadores. Sem reconciliar, o resumo inventava "aguardando" e
+// 0 processadas para sempre — parecia fila travada, mas já tinha sido
+// entregue. Reconciliar aqui é só leitura: nada é reenviado, e o
+// scheduler nem enxerga esses documentos (ele filtra por status).
+function ehJobLegadoMensagem(job = {}) {
+  return !job.status && Array.isArray(job.resultados)
+}
+
+function contadoresJobLegadoMensagem(resultados = []) {
+  const contadores = {
+    selecionadas: resultados.length, processadas: resultados.length,
+    celular: 0, caixaPainel: 0, falhas: 0, pushFalhas: 0, ignoradas: 0,
+  }
+  for (const resultado of resultados) {
+    const delta = contadoresResultadoMensagem(resultado || {})
+    for (const chave of ['celular', 'caixaPainel', 'falhas', 'pushFalhas', 'ignoradas']) {
+      contadores[chave] += delta[chave]
+    }
+  }
+  return contadores
+}
+
 function resumirJobMensagem(job = {}) {
-  const contadores = job.contadores || {}
+  const legado = ehJobLegadoMensagem(job)
+  const contadores = legado
+    ? contadoresJobLegadoMensagem(job.resultados)
+    : (job.contadores || {})
   return {
     id: job.id || null,
     titulo: texto(job.titulo, 90),
@@ -853,11 +880,12 @@ function resumirJobMensagem(job = {}) {
     temaId: job.temaId || null,
     fraseId: job.fraseId || null,
     modoTeste: job.modoTeste === true,
-    status: job.status || 'aguardando',
+    legado,
+    status: legado ? 'concluida' : (job.status || 'aguardando'),
     agendadoPara: iso(job.agendadoPara),
     criadoEm: iso(job.criadoEm),
     iniciadoEm: iso(job.iniciadoEm),
-    concluidoEm: iso(job.concluidoEm),
+    concluidoEm: iso(job.concluidoEm) || (legado ? iso(job.criadoEm) : null),
     canceladoEm: iso(job.canceladoEm),
     contadores: {
       selecionadas: Math.max(0, Math.trunc(numero(contadores.selecionadas))),
@@ -900,5 +928,6 @@ module.exports = {
   idMensagemManualValido,
   decidirCancelamentoMensagem,
   contadoresResultadoMensagem,
+  ehJobLegadoMensagem,
   resumirJobMensagem,
 }
