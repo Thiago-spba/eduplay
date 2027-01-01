@@ -12,6 +12,8 @@ const {
   emailCheckoutCartao, contarFilhosAtivos, cancelamentoMPConcluido,
   avaliarDivergenciaPreapproval, decidirAjusteValorCartao,
   resolverPreapprovalAtualFamilia, diagnosticarAjusteCartao,
+  chaveProcessadoMP, chavesAliasProcessadoMP, coletarPreapprovalIds,
+  chaveIdempotenciaCheckout, jaProcessado,
 } = require('./pagamentos')
 const { normQuiz, validarQuiz, problemaDoExtra, problemaQualidadeQuiz, revisarMissaoIA, comoFazerEntregaResposta } = require('./validador')
 const { ordenarVideosPorSerie } = require('./videos')
@@ -1830,8 +1832,14 @@ exports.gerarAudio = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [GOOGL
         await consumirTetoGlobal('tts', TETO_TTS_DIA)
       }
       if (jaExiste) {
-        const audioUrl = `https://storage.googleapis.com/${bucket.name}/${nomeArquivo}`
-        return { ok: true, audioUrl, cache: true }
+        // Nunca URL pública: versões antigas chamavam makePublic() e o
+        // áudio (texto da missão) ficava aberto para quem adivinhasse
+        // o hash. Revoga o acesso público do cache antigo e devolve o
+        // áudio só nesta resposta autenticada, como o assistente.
+        await file.makePrivate().catch((err) =>
+          console.error('[gerarAudio] makePrivate falhou:', err.message))
+        const [bufferCache] = await file.download()
+        return { ok: true, audioBase64: bufferCache.toString('base64'), cache: true }
       }
 
       const response = await fetch(
@@ -1848,12 +1856,11 @@ exports.gerarAudio = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [GOOGL
       )
       if (!response.ok) throw new HttpsError('internal', 'Erro ao gerar áudio.')
       const data = await response.json()
-      // Salva no Storage e retorna URL publica
+      // Cache privado no Storage; o cliente recebe o áudio nesta
+      // resposta autenticada (sem URL pública/assinada para vazar).
       const buffer = Buffer.from(data.audioContent, 'base64')
-      await file.save(buffer, { contentType: 'audio/mpeg', metadata: { cacheControl: 'public, max-age=3600' } })
-      await file.makePublic()
-      const audioUrl = `https://storage.googleapis.com/${bucket.name}/${nomeArquivo}`
-      return { ok: true, audioUrl }
+      await file.save(buffer, { contentType: 'audio/mpeg', metadata: { cacheControl: 'private, max-age=3600' } })
+      return { ok: true, audioBase64: data.audioContent }
     } catch (err) {
       throw new HttpsError('internal', 'Falha ao gerar áudio.')
     }
@@ -1884,6 +1891,8 @@ exports.gerarAudioAssistente = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secre
         await consumirTetoGlobal('tts', TETO_TTS_DIA)
       }
       if (jaExisteAssist) {
+        await fileAssist.makePrivate().catch((err) =>
+          console.error('[gerarAudioAssistente] makePrivate falhou:', err.message))
         const [bufferCache] = await fileAssist.download()
         return { ok: true, audioBase64: bufferCache.toString('base64'), cache: true }
       }
@@ -1904,7 +1913,7 @@ exports.gerarAudioAssistente = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secre
       const data = await response.json()
       // Salva no cache pra proxima vez, sem mudar o que a tela recebe de volta
       const bufferAssist = Buffer.from(data.audioContent, 'base64')
-      await fileAssist.save(bufferAssist, { contentType: 'audio/mpeg', metadata: { cacheControl: 'public, max-age=3600' } })
+      await fileAssist.save(bufferAssist, { contentType: 'audio/mpeg', metadata: { cacheControl: 'private, max-age=3600' } })
       return { ok: true, audioBase64: data.audioContent }
     } catch {
       throw new HttpsError('internal', 'Erro ao gerar áudio.')
@@ -3222,11 +3231,33 @@ function nomeCheckout(request, nomeResponsavel) {
 // para o Mercado Pago como external_reference.
 async function criarReferenciaCheckout({ codigoAcesso, parentId, tipo }) {
   const referencia = `eduplay_${crypto.randomBytes(18).toString('hex')}`
+  // Só o hash do código: a credencial da criança não fica em claro em
+  // mais uma coleção. O webhook resolve o hash entre os filhos do
+  // responsável (resolverCodigoDaReferencia).
   await db.collection('referenciasCheckout').doc(referencia).set({
-    codigoAcesso, parentId, tipo,
+    codigoHash: hashCodigo(codigoAcesso.trim()), parentId, tipo,
     criadoEm: admin.firestore.FieldValue.serverTimestamp(),
   })
   return referencia
+}
+// Resolve uma referência opaca para o código da criança. Referências
+// antigas guardavam o código em claro (aceitas); novas guardam só o
+// hash, conferido contra os filhos do responsável dono.
+async function resolverCodigoDaReferencia(referencia) {
+  const refSnap = await db.collection('referenciasCheckout').doc(referencia).get()
+  if (!refSnap.exists) return { existe: false, codigo: '', parentId: null }
+  const dados = refSnap.data()
+  const parentId = dados.parentId || null
+  if (dados.codigoAcesso) {
+    return { existe: true, codigo: dados.codigoAcesso, parentId }
+  }
+  if (dados.codigoHash && parentId) {
+    const filhos = await db.collection('criancas')
+      .where('parentId', '==', parentId).get()
+    const achado = filhos.docs.find(d => hashCodigo(d.id) === dados.codigoHash)
+    return { existe: true, codigo: achado ? achado.id : '', parentId }
+  }
+  return { existe: true, codigo: '', parentId }
 }
 // Toda chamada ao Mercado Pago com timeout: sem isso, uma resposta
 // pendurada segurava a função até o limite e o responsável sem retorno.
@@ -3550,7 +3581,7 @@ function prepararSelecaoCheckout({ familia, periodo, filhosSelecionadosIds, codi
 exports.criarAssinatura = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [MP_ACCESS_TOKEN], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
-    const { codigoAcesso, emailResponsavel, nomeResponsavel, periodo: periodoBruto, filhosSelecionadosIds } = request.data || {}
+    const { codigoAcesso, emailResponsavel, nomeResponsavel, periodo: periodoBruto, filhosSelecionadosIds, tentativaId } = request.data || {}
     const periodo = validarPeriodoCheckout(periodoBruto)
     const anual = periodo === 'anual'
     let emailFinal
@@ -3598,6 +3629,13 @@ exports.criarAssinatura = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [
         headers: {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${MP_ACCESS_TOKEN.value()}`,
+          // Mesma tentativa = mesma chave: retry não cria segunda
+          // assinatura pendente no MP.
+          'X-Idempotency-Key': chaveIdempotenciaCheckout({
+            tipo: 'preapproval', parentId: request.auth.uid,
+            codigoHash: hashCodigo(codigoAcesso.trim()), periodo, valor,
+            selecaoHashes: selecao.mantidosHashes, tentativa: tentativaId,
+          }),
         },
         body: JSON.stringify({
           reason: `EduPlay — Plano Família ${anual ? 'Anual' : 'Mensal'} (${qtdFilhos} ${qtdFilhos === 1 ? 'filho' : 'filhos'})`,
@@ -3660,7 +3698,7 @@ exports.criarAssinatura = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [
 exports.criarPagamentoPix = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [MP_ACCESS_TOKEN], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
-    const { codigoAcesso, emailResponsavel, nomeResponsavel, periodo: periodoBruto, filhosSelecionadosIds } = request.data || {}
+    const { codigoAcesso, emailResponsavel, nomeResponsavel, periodo: periodoBruto, filhosSelecionadosIds, tentativaId } = request.data || {}
     const periodo = validarPeriodoCheckout(periodoBruto)
     const anual = periodo === 'anual'
     const emailFinal = emailCheckout(request, emailResponsavel)
@@ -3701,9 +3739,14 @@ exports.criarPagamentoPix = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets:
         headers: {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${MP_ACCESS_TOKEN.value()}`,
-          // Hash em vez do código: a chave de idempotência não precisa
-          // carregar a credencial da criança.
-          'X-Idempotency-Key': `pix-${hashCodigo(codigoAcesso.trim()).slice(0, 24)}-${Date.now()}`,
+          // Chave estável da tentativa (antes era Date.now(): retry
+          // após timeout criava um segundo QR pagável). Hash em vez
+          // do código: a chave não carrega a credencial da criança.
+          'X-Idempotency-Key': chaveIdempotenciaCheckout({
+            tipo: 'pix', parentId: request.auth.uid,
+            codigoHash: hashCodigo(codigoAcesso.trim()), periodo, valor,
+            selecaoHashes: selecao.mantidosHashes, tentativa: tentativaId,
+          }),
         },
         body: JSON.stringify({
           transaction_amount: valor,
@@ -3990,15 +4033,15 @@ async function aplicarEventoMP({ tipo, recurso }) {
   let codigo = referencia
   let parentIdReferencia = null
   if (referencia.startsWith('eduplay_')) {
-    const refSnap = await db.collection('referenciasCheckout').doc(referencia).get()
-    if (!refSnap.exists) {
+    const resolvida = await resolverCodigoDaReferencia(referencia)
+    if (!resolvida.existe) {
       await registrarPagamentoRevisao({ tipo, id: recurso.id, motivo: 'sem_vinculo_referencia', recurso })
       const erro = new Error('evento_sem_vinculo_ainda:sem_vinculo_referencia')
       erro.repetivel = true
       throw erro
     }
-    codigo = refSnap.data().codigoAcesso || ''
-    parentIdReferencia = refSnap.data().parentId || null
+    codigo = resolvida.codigo
+    parentIdReferencia = resolvida.parentId
   }
   // Cobrança recorrente: vínculo pela referência opaca da assinatura
   // (buscada no MP pelo preapproval_id), não só pelo ID gravado. Payment
@@ -4012,7 +4055,11 @@ async function aplicarEventoMP({ tipo, recurso }) {
         if (busca.ok) {
           const dadosBusca = await busca.json().catch(() => ({}))
           const achada = (dadosBusca.results || [])[0]
-          if (achada?.preapproval_id) recurso = { ...recurso, preapproval_id: achada.preapproval_id }
+          if (achada?.preapproval_id) {
+            // autorizadoId = alias da mesma transação no outro tópico,
+            // para a idempotência canônica enxergar os dois IDs.
+            recurso = { ...recurso, preapproval_id: achada.preapproval_id, autorizadoId: achada.id }
+          }
         }
       } catch (err) {
         console.error('[webhookMP] busca authorized_payments falhou:', err.message)
@@ -4023,16 +4070,16 @@ async function aplicarEventoMP({ tipo, recurso }) {
       const refAssinatura = typeof assinatura?.external_reference === 'string'
         ? assinatura.external_reference.trim() : ''
       if (refAssinatura.startsWith('eduplay_')) {
-        const refSnap = await db.collection('referenciasCheckout').doc(refAssinatura).get()
-        if (refSnap.exists) {
-          codigo = refSnap.data().codigoAcesso || ''
-          parentIdReferencia = refSnap.data().parentId || null
+        const resolvida = await resolverCodigoDaReferencia(refAssinatura)
+        if (resolvida.existe && resolvida.codigo) {
+          codigo = resolvida.codigo
+          parentIdReferencia = resolvida.parentId
         }
       }
     }
   }
   if (!codigo && tipo === 'cobranca' && recurso.preapproval_id) {
-    for (const campo of ['mpPreapprovalAtualId', 'mpPreapprovalPendenteId']) {
+    for (const campo of ['mpPreapprovalAtualId', 'mpPreapprovalPendenteId', 'mpPreapprovalId']) {
       const respQuery = await db.collection('responsaveis')
         .where(campo, '==', recurso.preapproval_id).limit(1).get()
       if (respQuery.empty) continue
@@ -4056,7 +4103,13 @@ async function aplicarEventoMP({ tipo, recurso }) {
     tipo === 'cobranca' && recurso.preapproval_id
       ? `preapproval_${recurso.preapproval_id}`
       : `${tipo}_${recurso.id}`)
-  const processadoRef = db.collection('pagamentosProcessados').doc(`${tipo}_${recurso.id}`)
+  // Idempotência canônica: cobrança de cartão é chaveada pelo payment
+  // id nos dois tópicos (payment x subscription_authorized_payment);
+  // o id autorizado é alias legado conferido/gravado junto.
+  const processadoRef = db.collection('pagamentosProcessados')
+    .doc(chaveProcessadoMP(tipo, recurso))
+  const processadoAliasRefs = chavesAliasProcessadoMP(tipo, recurso)
+    .map(chave => db.collection('pagamentosProcessados').doc(chave))
   const criancaSnap0 = await criancaRef.get()
   if (!criancaSnap0.exists) {
     await registrarPagamentoRevisao({ tipo, id: recurso.id, motivo: 'crianca_inexistente', recurso })
@@ -4152,10 +4205,11 @@ async function aplicarEventoMP({ tipo, recurso }) {
   try {
   const resultadoTransacao = await db.runTransaction(async (tx) => {
 
-    const [criancaSnap, pendenteSnap, processadoSnap, respSnap, irmaosSnap] = await Promise.all([
+    const [criancaSnap, pendenteSnap, processadoSnap, respSnap, irmaosSnap, ...processadoAliasSnaps] = await Promise.all([
       tx.get(criancaRef), tx.get(pendenteRef), tx.get(processadoRef),
       respRef ? tx.get(respRef) : Promise.resolve(null),
       irmaosQuery ? tx.get(irmaosQuery) : Promise.resolve(null),
+      ...processadoAliasRefs.map(ref => tx.get(ref)),
     ])
     if (!criancaSnap.exists) return 'crianca_inexistente'
     const dadosCrianca = criancaSnap.data()
@@ -4173,8 +4227,18 @@ async function aplicarEventoMP({ tipo, recurso }) {
         ? idIgual(recurso.id, ids.preapprovalAtual) || idIgual(recurso.id, ids.preapprovalPendente)
         : idIgual(recurso.preapproval_id, ids.preapprovalAtual) ||
           idIgual(recurso.preapproval_id, ids.preapprovalPendente))
-    const statusProcessado = processadoSnap.exists
-      ? processadoSnap.data().ultimoStatus : null
+    const recursoChave = tipo === 'cobranca'
+      ? { status: recurso.payment?.status || recurso.status,
+          status_detail: recurso.payment?.status_detail || recurso.status_detail,
+          transaction_amount_refunded: recurso.payment?.transaction_amount_refunded }
+      : recurso
+    // Registro em qualquer alias da mesma transação conta: se algum
+    // já processou este estado, é replay — não credita de novo.
+    const statusCandidatos = [processadoSnap, ...processadoAliasSnaps]
+      .filter(s => s?.exists).map(s => s.data().ultimoStatus)
+    const statusProcessado =
+      statusCandidatos.find(s => jaProcessado(s, recursoChave)) ??
+      statusCandidatos[0] ?? null
     const valorEsperado = pendenteValido && pendente.valorEsperado != null
       ? pendente.valorEsperado : null
     const primeiraCobrancaEsperada = pendenteValido
@@ -4264,19 +4328,20 @@ async function aplicarEventoMP({ tipo, recurso }) {
       erro.repetivel = true
       throw erro
     }
-    const recursoChave = tipo === 'cobranca'
-      ? { status: recurso.payment?.status || recurso.status,
-          status_detail: recurso.payment?.status_detail || recurso.status_detail,
-          transaction_amount_refunded: recurso.payment?.transaction_amount_refunded }
-      : recurso
-    tx.set(processadoRef, {
+    const registroProcessado = {
       tipo,
       ultimoStatus: chaveEventoMP(recursoChave),
       codigoHash: hashCodigo(codigo),
       resultado: decisao.acao,
       motivo: decisao.motivo,
       processadoEm: admin.firestore.FieldValue.serverTimestamp(),
-    }, { merge: true })
+    }
+    tx.set(processadoRef, registroProcessado, { merge: true })
+    // Alias legado gravado junto: o outro tópico encontra o registro
+    // mesmo se um dia voltar a chavear pelo id dele.
+    for (const aliasRef of processadoAliasRefs) {
+      tx.set(aliasRef, registroProcessado, { merge: true })
+    }
 
     if (alertaCancelamentoAssinatura && !cartaoCanceladoPorPix) {
       tx.set(criancaRef, {
@@ -4419,9 +4484,17 @@ async function aplicarEventoMP({ tipo, recurso }) {
     }
     return `${decisao.acao}:${decisao.motivo}`
   })
-  await db.collection('pagamentosRevisao').doc(`${tipo}_${recurso.id}`)
-    .set({ status: 'resolvido', resolvidoEm: admin.firestore.FieldValue.serverTimestamp() }, { merge: true })
-    .catch(() => {})
+  // Resolve a fila em qualquer chave conhecida da transação
+  // (canônica, alias autorizado e id do tópico que chegou).
+  const chavesRevisao = [...new Set([
+    chaveProcessadoMP(tipo, recurso),
+    ...chavesAliasProcessadoMP(tipo, recurso),
+    `${tipo}_${recurso.id}`,
+  ])]
+  await Promise.all(chavesRevisao.map(chave =>
+    db.collection('pagamentosRevisao').doc(chave)
+      .set({ status: 'resolvido', resolvidoEm: admin.firestore.FieldValue.serverTimestamp() }, { merge: true })
+      .catch(() => {})))
   return resultadoTransacao
   } catch (err) {
     if (err?.repetivel) {
@@ -4725,10 +4798,11 @@ exports.desativarContaResponsavel = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, 
     ])
     if (!respSnap.exists) throw new HttpsError('not-found', 'Conta não encontrada.')
     const dadosResp = respSnap.data()
-    const ids = [dadosResp.mpPreapprovalAtualId, dadosResp.mpPreapprovalPendenteId]
-      .filter(Boolean)
+    // Inclui legado (responsável e crianças): cancelar só o atual
+    // deixava assinatura antiga cobrando conta desativada.
+    const ids = coletarPreapprovalIds(dadosResp, criancasSnap.docs.map(d => d.data()))
     let assinaturaCancelada = false
-    for (const id of [...new Set(ids.map(String))]) {
+    for (const id of ids) {
       const ok = await cancelarPreapprovalMP(id).catch(() => false)
       if (!ok) {
         throw new HttpsError('failed-precondition',
@@ -4743,6 +4817,7 @@ exports.desativarContaResponsavel = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, 
       desativadoEm: admin.firestore.FieldValue.serverTimestamp(),
       mpPreapprovalAtualId: null,
       mpPreapprovalPendenteId: null,
+      mpPreapprovalId: null,
       atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
     }, { merge: true })
     criancasSnap.docs.forEach(d => {
@@ -5820,8 +5895,8 @@ exports.alterarStatusFamiliaAdmin = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, 
     if (!respSnap.exists && criancasSnap.empty) throw new HttpsError('not-found', 'Família não encontrada.')
     const responsavel = respSnap.exists ? respSnap.data() : {}
     if (acao === 'desativar' || acao === 'excluir') {
-      const ids = [responsavel.mpPreapprovalAtualId, responsavel.mpPreapprovalPendenteId].filter(Boolean)
-      for (const id of [...new Set(ids.map(String))]) {
+      const ids = coletarPreapprovalIds(responsavel, criancasSnap.docs.map(d => d.data()))
+      for (const id of ids) {
         const ok = await cancelarPreapprovalMP(id).catch(() => false)
         if (!ok) {
           throw new HttpsError('failed-precondition',
@@ -5836,7 +5911,7 @@ exports.alterarStatusFamiliaAdmin = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, 
         status,
         ...(acao === 'ativar'
           ? { reativadoEm: admin.firestore.FieldValue.serverTimestamp(), desativadoEm: null }
-          : { desativadoEm: admin.firestore.FieldValue.serverTimestamp(), mpPreapprovalAtualId: null, mpPreapprovalPendenteId: null, pushTokens: [] }),
+          : { desativadoEm: admin.firestore.FieldValue.serverTimestamp(), mpPreapprovalAtualId: null, mpPreapprovalPendenteId: null, mpPreapprovalId: null, pushTokens: [] }),
         atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
       }, { merge: true })
       criancasSnap.docs.forEach(d => batch.set(d.ref, {
@@ -5851,21 +5926,66 @@ exports.alterarStatusFamiliaAdmin = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, 
       // antifraude já existente, sem e-mail em claro nesta tela.
       const refs = []
       for (const crianca of criancasSnap.docs) {
+        // pinCriancas/diagnosticos são chaveados pelo HASH do código
+        // (definirPinParental/solicitarDiagnostico) — apagar pelo
+        // código em claro não apagava nada e deixava PIN/diagnóstico
+        // órfãos. Apaga hash e, por segurança, a chave legada em claro.
         refs.push(crianca.ref, db.collection('progresso').doc(crianca.id),
-          db.collection('pinCriancas').doc(crianca.id), db.collection('diagnosticos').doc(crianca.id))
+          db.collection('pinCriancas').doc(hashCodigo(crianca.id)),
+          db.collection('pinCriancas').doc(crianca.id),
+          db.collection('diagnosticos').doc(hashCodigo(crianca.id)),
+          db.collection('diagnosticos').doc(crianca.id),
+          db.collection('missoes').doc(crianca.id))
         const missoes = await db.collection('missoes').doc(crianca.id).collection('geradas').get()
         missoes.docs.forEach(d => refs.push(d.ref))
         const sessoes = await db.collection('quizSessions').where('codigoAcesso', '==', crianca.id).get()
         sessoes.docs.forEach(d => refs.push(d.ref))
+        const filaRevisao = await db.collection('revisaoFila')
+          .where('codigoAcesso', '==', crianca.id).get()
+        filaRevisao.docs.forEach(d => refs.push(d.ref))
+        const referenciasLegadas = await db.collection('referenciasCheckout')
+          .where('codigoAcesso', '==', crianca.id).get()
+        referenciasLegadas.docs.forEach(d => refs.push(d.ref))
       }
       const resumos = await db.collection('resumos').doc(familiaId).collection('itens').get()
       resumos.docs.forEach(d => refs.push(d.ref))
+      refs.push(db.collection('resumos').doc(familiaId),
+        db.collection('checkoutCriacao').doc(familiaId),
+        db.collection('demos').doc(familiaId))
+      const mensagensPainel = await respRef.collection('mensagens').get()
+      mensagensPainel.docs.forEach(d => refs.push(d.ref))
+      for (const colecao of ['referenciasCheckout', 'checkoutPendentes']) {
+        const snap = await db.collection(colecao)
+          .where('parentId', '==', familiaId).get()
+        snap.docs.forEach(d => refs.push(d.ref))
+      }
       if (responsavel.email) {
         const interessados = await db.collection('interessadosDemo')
           .where('email', '==', String(responsavel.email).trim().toLowerCase()).get()
         interessados.docs.forEach(d => refs.push(d.ref))
       }
       await apagarDocsAdmin(refs)
+      // Financeiro/auditoria ficam por retenção, mas pseudonimizados:
+      // sem nome/e-mail/motivo/questionário da família excluída.
+      const financeiras = await db.collection('adminSolicitacoesFinanceiras')
+        .where('familiaId', '==', familiaId).get()
+      for (const docFinanceiro of financeiras.docs) {
+        await docFinanceiro.ref.set({
+          responsavelNome: null, responsavelEmail: null, solicitante: null,
+          motivo: null, questionario: null, garantiaSnapshot: null,
+          pseudonimizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+        }, { merge: true })
+      }
+      // Fotos legadas no Storage (premios/avatares com prefixo do uid).
+      try {
+        const bucket = admin.storage().bucket()
+        for (const prefixo of [`premios/${familiaId}_`, `avatares/${familiaId}_`]) {
+          const [arquivos] = await bucket.getFiles({ prefix: prefixo })
+          await Promise.all(arquivos.map(a => a.delete().catch(() => {})))
+        }
+      } catch (err) {
+        console.error('[excluirFamilia] limpeza Storage falhou:', err.message)
+      }
       await respRef.set({
         status: 'excluido',
         excluidoEm: admin.firestore.FieldValue.serverTimestamp(),
@@ -6580,7 +6700,19 @@ exports.solicitarCancelamentoReembolso = onCall({ enforceAppCheck: EXIGIR_APP_CH
     const email = emailVerificadoDoToken(request) || responsavel.email || ''
     const solicitante = String(responsavel.nomeResponsavel || responsavel.nome || request.auth.token.name || email || 'Responsável').slice(0, 160)
     const agora = new Date()
-    const ref = await db.collection('adminSolicitacoesFinanceiras').add({
+    // Criação atômica anti-duplicata: duas abas/cliques simultâneos
+    // não abrem dois pedidos do mesmo tipo (a conferência inicial
+    // fora da transação era só leitura).
+    const ref = db.collection('adminSolicitacoesFinanceiras').doc()
+    const resultadoCriacao = await db.runTransaction(async (tx) => {
+      const abertos = await tx.get(db.collection('adminSolicitacoesFinanceiras')
+        .where('familiaId', '==', familiaId)
+        .where('status', 'in', ['pendente', 'executando', 'falhou']))
+      const existenteTx = abertos.docs.find(d => d.data().tipo === validacao.tipo)
+      if (existenteTx) {
+        return { id: existenteTx.id, jaExistia: true, status: existenteTx.data().status }
+      }
+      tx.create(ref, {
       familiaId,
       origem: 'responsavel',
       responsavelNome: solicitante,
@@ -6598,8 +6730,10 @@ exports.solicitarCancelamentoReembolso = onCall({ enforceAppCheck: EXIGIR_APP_CH
       status: 'pendente',
       criadoEm: admin.firestore.FieldValue.serverTimestamp(),
       prazoEm: admin.firestore.Timestamp.fromDate(new Date(agora.getTime() + 7 * 86400000)),
+      })
+      return { id: ref.id, jaExistia: false, status: 'pendente' }
     })
-    return { ok: true, id: ref.id, status: 'pendente' }
+    return { ok: true, ...resultadoCriacao }
   }
 )
 exports.listarMeusPedidosFinanceiros = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 60 },
@@ -6629,17 +6763,22 @@ exports.recusarSolicitacaoFinanceiraAdmin = onCall({ enforceAppCheck: EXIGIR_APP
     if (request.data?.confirmacao !== 'RECUSAR') throw new HttpsError('failed-precondition', 'Digite RECUSAR para confirmar.')
     if (motivoRecusa.length < 5) throw new HttpsError('invalid-argument', 'Informe o motivo da recusa para a auditoria.')
     const ref = db.collection('adminSolicitacoesFinanceiras').doc(id)
-    const snap = await ref.get()
-    if (!snap.exists) throw new HttpsError('not-found', 'Solicitação não encontrada.')
-    const solicitacao = snap.data()
-    if (!['pendente', 'falhou'].includes(solicitacao.status)) {
-      throw new HttpsError('failed-precondition', 'Esta solicitação já foi processada.')
-    }
-    await ref.set({
-      status: 'recusado', motivoRecusa,
-      recusadoPor: request.auth.token.email,
-      recusadoEm: admin.firestore.FieldValue.serverTimestamp(),
-    }, { merge: true })
+    // Claim atômico: recusar e executar disputam o mesmo documento;
+    // só um vence (antes leitura+escrita separadas deixavam os dois).
+    const solicitacao = await db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref)
+      if (!snap.exists) throw new HttpsError('not-found', 'Solicitação não encontrada.')
+      const atual = snap.data()
+      if (!['pendente', 'falhou'].includes(atual.status)) {
+        throw new HttpsError('failed-precondition', 'Esta solicitação já foi processada.')
+      }
+      tx.set(ref, {
+        status: 'recusado', motivoRecusa,
+        recusadoPor: request.auth.token.email,
+        recusadoEm: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true })
+      return atual
+    })
     await registrarAuditoriaAdmin(request, `financeiro_${solicitacao.tipo}_recusado`, solicitacao.familiaId, {
       solicitacaoId: id, motivoRecusa,
     })
@@ -6675,86 +6814,135 @@ exports.executarSolicitacaoFinanceiraAdmin = onCall({ enforceAppCheck: EXIGIR_AP
       throw new HttpsError('failed-precondition', 'Digite EXECUTAR para confirmar a ação financeira.')
     }
     const ref = db.collection('adminSolicitacoesFinanceiras').doc(id)
-    const snap = await ref.get()
-    if (!snap.exists) throw new HttpsError('not-found', 'Solicitação não encontrada.')
-    const solicitacao = snap.data()
-    const executandoPreso = solicitacao.status === 'executando' &&
-      solicitacao.aprovadoEm?.toMillis && Date.now() - solicitacao.aprovadoEm.toMillis() > 15 * 60000
-    if (!['pendente', 'falhou'].includes(solicitacao.status) && !executandoPreso) {
-      throw new HttpsError('failed-precondition', 'Esta solicitação já foi processada.')
-    }
+    // Claim atômico com token: dois cliques/admins não executam o
+    // mesmo pedido (antes leitura e marcação eram separadas). O
+    // estorno já tinha chave de idempotência no MP, mas cancelamento
+    // e o registro final podiam correr em dobro/conflitar.
+    const claimToken = crypto.randomBytes(12).toString('hex')
+    const solicitacao = await db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref)
+      if (!snap.exists) throw new HttpsError('not-found', 'Solicitação não encontrada.')
+      const atual = snap.data()
+      const executandoPreso = atual.status === 'executando' &&
+        atual.aprovadoEm?.toMillis && Date.now() - atual.aprovadoEm.toMillis() > 15 * 60000
+      if (!['pendente', 'falhou'].includes(atual.status) && !executandoPreso) {
+        throw new HttpsError('failed-precondition', 'Esta solicitação já foi processada.')
+      }
+      tx.set(ref, {
+        status: 'executando',
+        claimToken,
+        aprovadoPor: request.auth.token.email,
+        aprovadoEm: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true })
+      return atual
+    })
     const respRef = db.collection('responsaveis').doc(solicitacao.familiaId)
-    const respSnap = await respRef.get()
-    if (!respSnap.exists) throw new HttpsError('not-found', 'Família não encontrada.')
+    const [respSnap, criancasSnapFin] = await Promise.all([
+      respRef.get(),
+      db.collection('criancas').where('parentId', '==', solicitacao.familiaId).get(),
+    ])
+    if (!respSnap.exists) {
+      await ref.set({
+        status: 'falhou', erro: 'Família não encontrada.',
+        executadoEm: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true })
+      throw new HttpsError('not-found', 'Família não encontrada.')
+    }
     const responsavel = respSnap.data()
-    await ref.set({
-      status: 'executando',
-      aprovadoPor: request.auth.token.email,
-      aprovadoEm: admin.firestore.FieldValue.serverTimestamp(),
-    }, { merge: true })
+    const criancasFin = criancasSnapFin.docs.map(d => d.data())
+    const preapprovalIdsFin = coletarPreapprovalIds(responsavel, criancasFin)
+    // Só quem detém o claim fecha o pedido: se outra execução assumiu
+    // um 'executando' preso, esta não sobrescreve o resultado dela.
+    const fecharClaim = async (campos) => db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref)
+      if (!snap.exists || snap.data().claimToken !== claimToken) return false
+      tx.set(ref, campos, { merge: true })
+      return true
+    })
     try {
       let resultadoMP = null
       if (solicitacao.tipo === 'cancelamento') {
-        const ids = [responsavel.mpPreapprovalAtualId, responsavel.mpPreapprovalPendenteId].filter(Boolean)
+        // Inclui preapproval legado (responsável/crianças).
+        const ids = preapprovalIdsFin
         if (!ids.length) {
           // Pix não renova sozinho: cancelar registra a decisão e o
           // acesso segue até o fim do período já pago, sem estorno.
           resultadoMP = { acao: 'pix_sem_renovacao_automatica' }
         } else {
-        for (const preapprovalId of [...new Set(ids.map(String))]) {
+        for (const preapprovalId of ids) {
           const ok = await cancelarPreapprovalMP(preapprovalId)
           if (!ok) throw new Error('Mercado Pago não confirmou o cancelamento.')
-          const atual = await buscarPreapprovalMP(preapprovalId).catch(() => null)
-          if (atual) await aplicarEventoMP({ tipo: 'preapproval', recurso: atual }).catch(() => {})
+          // Falha ao sincronizar o estado local NÃO é silenciosa:
+          // pedido vira 'falhou' e pode ser reexecutado (cancelar de
+          // novo no MP é idempotente).
+          const atual = await buscarPreapprovalMP(preapprovalId)
+          if (atual) await aplicarEventoMP({ tipo: 'preapproval', recurso: atual })
         }
         resultadoMP = { acao: 'assinatura_cancelada' }
         }
       } else {
-        let pagamentoId = solicitacao.metodo === 'pix'
-          ? responsavel.pixPaymentAtualId || responsavel.pixPaymentId
-          : null
-        if (!pagamentoId && solicitacao.metodo !== 'pix' && responsavel.mpPreapprovalAtualId) {
-          const busca = await fetchMP(
-            `https://api.mercadopago.com/authorized_payments/search?preapproval_id=${encodeURIComponent(responsavel.mpPreapprovalAtualId)}`,
-            { headers: headersMP() })
-          const dadosBusca = busca.ok ? await busca.json().catch(() => ({})) : {}
-          const cobrancas = (dadosBusca.results || [])
-            .filter(c => c?.payment?.id && ['approved'].includes(c.payment.status))
-            .sort((a, b) => String(b.debit_date || '').localeCompare(String(a.debit_date || '')))
-          pagamentoId = cobrancas[0]?.payment?.id || null
+        const pixLegadoId = responsavel.pixPaymentAtualId || responsavel.pixPaymentId ||
+          criancasFin.find(c => c.pixPaymentId)?.pixPaymentId || null
+        let pagamentoId = solicitacao.metodo === 'pix' ? pixLegadoId : null
+        if (!pagamentoId && solicitacao.metodo !== 'pix') {
+          // Procura a última cobrança aprovada em qualquer
+          // preapproval conhecido, incluindo legado.
+          for (const preapprovalId of preapprovalIdsFin) {
+            const busca = await fetchMP(
+              `https://api.mercadopago.com/authorized_payments/search?preapproval_id=${encodeURIComponent(preapprovalId)}`,
+              { headers: headersMP() })
+            if (!busca.ok) throw new Error(`Mercado Pago não respondeu à busca de cobranças (${busca.status}).`)
+            const dadosBusca = await busca.json().catch(() => ({}))
+            const cobrancas = (dadosBusca.results || [])
+              .filter(c => c?.payment?.id && ['approved'].includes(c.payment.status))
+              .sort((a, b) => String(b.debit_date || '').localeCompare(String(a.debit_date || '')))
+            pagamentoId = cobrancas[0]?.payment?.id || null
+            if (pagamentoId) break
+          }
         }
-        if (!pagamentoId) pagamentoId = responsavel.pixPaymentAtualId || responsavel.pixPaymentId
+        if (!pagamentoId) pagamentoId = pixLegadoId
         if (!pagamentoId) throw new Error('Nenhum pagamento encontrado para estornar.')
+        // Chave estável por pedido: reexecutar após falha não estorna
+        // duas vezes no MP.
         resultadoMP = await estornarPagamentoMP(pagamentoId, solicitacao.valor, `eduplay-admin-${id}`)
-        const pagamento = await buscarPagamentoMP(pagamentoId).catch(() => null)
-        if (pagamento) await aplicarEventoMP({ tipo: 'pix', recurso: pagamento }).catch(() => {})
-        if (responsavel.mpPreapprovalAtualId) {
-          await cancelarPreapprovalMP(responsavel.mpPreapprovalAtualId).catch(() => false)
+        // Sincronização local e cancelamento da assinatura: falha aqui
+        // marca o pedido 'falhou' (reexecutável), nunca 'executado'
+        // com assinatura ainda cobrando ou acesso não derrubado.
+        const pagamento = await buscarPagamentoMP(pagamentoId)
+        if (!pagamento) throw new Error('Estorno feito no Mercado Pago, mas não consegui reler o pagamento para sincronizar o acesso. Reexecute o pedido.')
+        const ehPixPagamento = pagamento.payment_method_id === 'pix' ||
+          pagamento.payment_type_id === 'bank_transfer'
+        await aplicarEventoMP({ tipo: ehPixPagamento ? 'pix' : 'cobranca', recurso: pagamento })
+        for (const preapprovalId of preapprovalIdsFin) {
+          const okCancelamento = await cancelarPreapprovalMP(preapprovalId)
+          if (!okCancelamento) {
+            throw new Error('Estorno feito, mas o Mercado Pago não confirmou o cancelamento da assinatura. Reexecute o pedido para tentar de novo.')
+          }
         }
         resultadoMP = { acao: 'estorno_solicitado_mp', status: resultadoMP.status || null }
       }
-      await ref.set({
+      await fecharClaim({
         status: 'executado',
         executadoPor: request.auth.token.email,
         executadoEm: admin.firestore.FieldValue.serverTimestamp(),
         resultadoMP,
         erro: null,
-      }, { merge: true })
+      })
       await registrarAuditoriaAdmin(request, `financeiro_${solicitacao.tipo}_executado`, solicitacao.familiaId, {
         solicitacaoId: id, valor: solicitacao.valor, metodo: solicitacao.metodo,
       })
       await db.collection('responsaveis').doc(solicitacao.familiaId).collection('mensagens').add({
         titulo: 'Seu pedido foi concluído', corpo: `Seu pedido de ${solicitacao.tipo === 'estorno' ? 'reembolso' : 'cancelamento'} foi executado. Confira em Assinar, em Meus pedidos.`,
         lidaEm: null, criadoEm: admin.firestore.FieldValue.serverTimestamp(), origem: 'financeiro',
-      }).catch(() => {})
+      }).catch((err) => console.error('[financeiro] mensagem ao responsável falhou:', err.message))
       return { ok: true, id, resultadoMP }
     } catch (err) {
-      await ref.set({
+      await fecharClaim({
         status: 'falhou',
         executadoPor: request.auth.token.email,
         executadoEm: admin.firestore.FieldValue.serverTimestamp(),
         erro: String(err.message || err).slice(0, 500),
-      }, { merge: true })
+      })
       await registrarAuditoriaAdmin(request, `financeiro_${solicitacao.tipo}_falhou`, solicitacao.familiaId, {
         solicitacaoId: id, erro: String(err.message || err).slice(0, 300),
       })

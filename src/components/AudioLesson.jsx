@@ -303,7 +303,13 @@ function ModoOuvir({ texto, c, velIdx, setVelIdx, audioAtivo, setAudioAtivo }) {
             getFunctions(undefined, "us-central1"),
             "gerarAudio",
           )({ texto: blocos[idx], codigoAcesso: localStorage.getItem("eduplay_codigo_acesso") });
-          audioUrl = r.data.audioUrl;
+          // Servidor devolve o áudio na resposta autenticada (nunca
+          // URL pública). audioUrl fica só como compatibilidade com
+          // função antiga durante a publicação.
+          audioUrl = r.data.audioBase64
+            ? `data:audio/mpeg;base64,${r.data.audioBase64}`
+            : r.data.audioUrl;
+          if (!audioUrl) throw new Error("audio_vazio");
           cacheRef.current[idx] = audioUrl;
         }
         setCarregando(false);
