@@ -41,11 +41,12 @@ function Fireworks() {
   return <canvas ref={canvasRef} style={{ position:'absolute', top:0, left:0, width:'100%', height:'100%', borderRadius:'20px', pointerEvents:'none', zIndex:0 }} />;
 }
 
-export default function ModalPremiacao({ isOpen, fechar, premioTexto, premioImagemUrl, premioFreq, e }) {
+export default function ModalPremiacao({ isOpen, fechar, premioTexto, premioImagemUrl, premioFreq, modo = "individual", metaDias = 32, e }) {
   if (!isOpen) return null;
-  const freq = premioFreq || "Semanal";
-  const freqTexto = freq === "Semanal" ? "desta semana" : freq === "Quinzenal" ? "desta quinzena" : freq === "Bimestral" ? "deste bimestre" : "deste mês";
-  const msg = "Oi! Cumpri todas as missões " + freqTexto + " no EduPlay e atingi a meta do prêmio combinado: " + premioTexto + "! Pode me parabenizar?";
+  const familia = modo === "familia";
+  const msg = familia
+    ? "Oi! Nossa família cumpriu a constância combinada neste bimestre no EduPlay e conquistou o prêmio da família: " + premioTexto + "! Pode comemorar com a gente?"
+    : "Oi! Cumpri minha constância de estudos neste bimestre no EduPlay e conquistei o prêmio combinado: " + premioTexto + "! Pode me parabenizar?";
   const link = "https://api.whatsapp.com/send?text=" + encodeURIComponent(msg);
   return (
     <div style={{ position:"fixed", top:0, left:0, width:"100%", height:"100%", background:"rgba(0,0,0,0.88)", zIndex:9999, display:"flex", alignItems:"center", justifyContent:"center", padding:"16px", boxSizing:"border-box" }}>
@@ -57,7 +58,7 @@ export default function ModalPremiacao({ isOpen, fechar, premioTexto, premioImag
             Meta atingida! 🎉
           </h2>
           <p style={{ color: e ? "#A7F3A0" : "#166534", fontWeight:700, fontSize:"clamp(0.8rem,3vw,0.92rem)", marginBottom:"16px", textAlign:"center" }}>
-            Você concluiu todas as missões <strong style={{ color:"#FFD700" }}>{freqTexto}</strong> e conquistou seu prêmio!
+            {familia ? "Vocês estudaram com constância neste bimestre e conquistaram o prêmio da família!" : "Você estudou com constância neste bimestre e conquistou seu prêmio!"}
           </p>
           {premioImagemUrl && (
             <div style={{ marginBottom:"14px", borderRadius:"12px", overflow:"hidden", border:"3px solid #FFD70066", width:"100%" }}>
@@ -73,7 +74,7 @@ export default function ModalPremiacao({ isOpen, fechar, premioTexto, premioImag
             <p style={{ margin:0, fontSize:"0.7rem", color:"#FFD700", textTransform:"uppercase", fontWeight:800, letterSpacing:2 }}>Seu Prêmio Conquistado</p>
             <p style={{ margin:"6px 0 0", fontSize:"clamp(0.88rem,3.5vw,1rem)", color: e ? "#F8FAFC" : "#0F172A", fontWeight:800 }}>{premioTexto}</p>
             <p style={{ margin:"4px 0 0", fontSize:"clamp(0.7rem,2.5vw,0.78rem)", color: e ? "#A7F3A0" : "#166534", fontWeight:600 }}>
-              Meta {freqTexto} cumprida! Mostre ao responsável para combinar a entrega do prêmio. 😄
+              Constância de {metaDias} dias de estudo cumprida. Mostre ao responsável para combinar a entrega do prêmio. 😄
             </p>
           </div>
           <a href={link} target="_blank" rel="noreferrer"

@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import {
   ehDiaLetivoISO, estadoDescanso, proximoResumo, continuarNasFerias, feriasValemISO,
 } from "./datas.js";
-import { progressoPremio, textoPremioValido } from "./premiacao.js";
+import { progressoConstancia, textoPremioValido } from "./premiacao.js";
 import { fotoExibivel, LIMITE_DATA_URL_FOTO, LIMITE_DATA_URL_PREMIO } from "./fotoUpload.js";
 
 const ler = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
@@ -61,30 +61,35 @@ test("férias opcionais valem em todo o caminho (painel, criança, servidor, reg
   assert.match(rules, /d\.feriasContinuarMissoes is bool/);
 });
 
-test("premiação: progresso do período conta só missões do período", () => {
+test("premiação: constância conta dias com missão concluída, não total gerado", () => {
   const missoes = [
-    { data: "2026-12-21", feita: true },
-    { data: "2026-12-22", feita: true },
+    { data: "2026-12-21", feitaEm: "2026-12-21T12:00:00-03:00", feita: true },
+    { data: "2026-12-21", feitaEm: "2026-12-21T18:00:00-03:00", feita: true },
+    { data: "2026-12-22", feitaEm: "2026-12-22T12:00:00-03:00", feita: true },
     { data: "2026-12-23", feita: false },
-    { data: "2026-12-14", feita: false }, // semana anterior: fora
   ];
-  const p = progressoPremio("Semanal", "2026-12-23", missoes);
-  assert.equal(p.total, 3);
-  assert.equal(p.feitas, 2);
-  assert.equal(p.faltam, 1);
-  assert.equal(progressoPremio("Semanal", "2026-12-23", []).total, 0);
+  const p = progressoConstancia({
+    hojeISO: "2026-12-23", missoes, metaDias: 24,
+    ehDiaElegivel: () => true, vigenteDesde: "2026-11-01",
+  });
+  assert.equal(p.diasEstudo, 2);
+  assert.equal(p.metaEfetiva, 24);
+  assert.equal(p.faltam, 22);
 });
 
-test("premiação: texto vazio não é prêmio e espelho na criança não é opcional", () => {
-  assert.equal(textoPremioValido("Semanal| "), false);
+test("premiação: texto vazio não é prêmio; Config e criança usam constância", () => {
+  assert.equal(textoPremioValido("Bimestral| "), false);
   assert.equal(textoPremioValido(""), false);
-  assert.equal(textoPremioValido("Semanal| Noite da pizza"), true);
-  const pais = ler("../pages/PaisPage.jsx");
-  assert.match(pais, /Escreva qual será o prêmio antes de salvar/);
-  assert.doesNotMatch(pais, /Espelhamento do premio falhou/);
+  assert.equal(textoPremioValido("Bimestral| Sorvete"), true);
+  const config = ler("../components/PremiacaoConfig.jsx");
+  assert.match(config, /Premiação por constância/);
+  assert.match(config, /Prêmio por filho/);
+  assert.match(config, /Prêmio da família/);
+  assert.doesNotMatch(config, /100% das missões geradas/);
   const home = ler("../pages/HomePage.jsx");
-  assert.match(home, /Prêmio combinado/);
-  assert.match(home, /progressoPremio\(premioConfig\.freq/);
+  assert.match(home, /dias de estudo neste bimestre/);
+  assert.match(home, /obterPremiacaoCrianca/);
+  assert.doesNotMatch(home, /progressoPremio/);
 });
 
 test("foto da criança: guardada no perfil, sem Storage, exibível nos dois formatos", () => {

@@ -27,8 +27,12 @@ const {
   camposInativacaoGuardado, validarReativacaoGuardado,
 } = require('./escolhaFilhos')
 const { exigirAppCheck } = require('./appcheck')
+const {
+  normalizarConfigPremiacao, configLegadaPremiacao, validarConfigPremiacao,
+  avaliarPremiacao, historicoDaAvaliacao, chaveCelebracao, itemParaFilho,
+} = require('./premiacao')
 const { iaIndisponivel } = require('./iaIndisponivel')
-const { estadoDescanso, ehFeriadoNacionalISO, ehSextaSP, hojeISO_SP, segundaDaSemanaISO, proximaSegundaISO, bimestreEfetivo, ehFeriasEscolaresISO, continuarNasFerias, serieEfetiva, serieAutomatica, serieManualValida, anoLetivoAtual, ancoraSerieAutomatica, dadosVoltarAutomatico } = require('./calendario')
+const { estadoDescanso, ehFeriadoNacionalISO, ehDiaLetivoISO, ehSextaSP, hojeISO_SP, segundaDaSemanaISO, proximaSegundaISO, bimestreEfetivo, ehFeriasEscolaresISO, continuarNasFerias, serieEfetiva, serieAutomatica, serieManualValida, anoLetivoAtual, ancoraSerieAutomatica, dadosVoltarAutomatico } = require('./calendario')
 const { escolherPontoFraco, temaRevisao, relatorioDiagnostico } = require('./pontosFracos')
 const { periodosDosResumos, periodoAnteriorDe, montarResumo, normalizarFrequencias } = require('./resumo')
 const { tokensPushValidos, consentimentoMensagensAtivo, decidirPush, montarMensagemPush, montarMensagemRepeticao, decidirAvisoRenovacaoPix, montarMensagemRenovacaoPix, decidirAvisoCarenciaCartao, montarMensagemCarenciaCartao, ajustarForaDoSono, montarApresentacaoPush, tokenMorto, HORARIOS_PUSH, ADIAR_PUSH_HORAS, validarPedidoAdiar } = require('./push')
@@ -1139,6 +1143,311 @@ exports.voltarSerieAutomatico = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, regi
   }
 )
 
+
+// ── Premiação opcional por constância bimestral ─────────────────────
+// O responsável escolhe prêmio por filho ou da família, meta de dias
+// de estudo (24/32/40) ou nenhum prêmio. O servidor valida a família,
+// espelha só o combinado de cada criança e calcula a constância pelas
+// missões concluídas. Criança não altera prêmio/meta; no modo família
+// ela recebe apenas o próprio progresso e o estado agregado, sem
+// ranking nem progresso detalhado dos irmãos.
+async function carregarFamiliaPremiacao(uid) {
+  const [respSnap, filhosSnap] = await Promise.all([
+    db.collection('responsaveis').doc(uid).get(),
+    db.collection('criancas').where('parentId', '==', uid).get(),
+  ])
+  const responsavel = respSnap.exists ? respSnap.data() : {}
+  const filhos = filhosSnap.docs.map(d => ({ id: d.id, ...d.data() }))
+  let config = normalizarConfigPremiacao(responsavel.premiacaoConfig)
+  let migrado = false
+  if (!config) {
+    config = configLegadaPremiacao(responsavel, filhos, hojeSP())
+    migrado = !!config
+  }
+  return { responsavel, filhos, config, migrado }
+}
+
+function espelhoPremiacaoFilho(config, filho) {
+  const item = filho.status !== 'inativo' ? itemParaFilho(config, filho.id) : null
+  if (!config?.ativa || !item) {
+    return { premiacao: null, premio: '', premioImagemUrl: null }
+  }
+  return {
+    premiacao: {
+      versao: 2,
+      ativa: true,
+      modo: config.modo,
+      texto: item.texto,
+      imagemUrl: item.imagemUrl || null,
+      metaDias: item.metaDias,
+      vigenteDesde: item.vigenteDesde || config.vigenteDesde || null,
+    },
+    // Legado mantido coerente para telas antigas/cache: sempre bimestral.
+    premio: `Bimestral| ${item.texto}`,
+    premioImagemUrl: item.imagemUrl || null,
+  }
+}
+
+async function gravarPremiacao(uid, config, filhos, { excluir = false, historico = null } = {}) {
+  const batch = db.batch()
+  const respRef = db.collection('responsaveis').doc(uid)
+  const itemResumo = config?.ativa
+    ? (config.modo === 'familia' ? config.familia : Object.values(config.individuais || {})[0])
+    : null
+  batch.set(respRef, {
+    premiacaoConfig: excluir ? null : config,
+    premio: excluir || !itemResumo ? '' : `Bimestral| ${itemResumo.texto}`,
+    premioImagemUrl: excluir ? null : (itemResumo?.imagemUrl || null),
+    ...(historico ? { premiacaoHistorico: historico } : {}),
+    atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+  }, { merge: true })
+  for (const filho of filhos) {
+    batch.set(db.collection('criancas').doc(filho.id), {
+      ...espelhoPremiacaoFilho(excluir ? null : config, filho),
+      atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true })
+  }
+  await batch.commit()
+}
+
+async function dadosPremiacaoFilhos(filhos) {
+  return Promise.all(filhos.map(async (filho) => {
+    const [missoesSnap, progressoSnap] = await Promise.all([
+      db.collection('missoes').doc(filho.id).collection('geradas')
+        .where('feita', '==', true)
+        .select('feita', 'feitaEm', 'data', 'criadaEm', 'criadoEm')
+        .get(),
+      db.collection('progresso').doc(filho.id).get(),
+    ])
+    const progresso = progressoSnap.exists ? progressoSnap.data() : {}
+    return {
+      ...filho,
+      missoes: missoesSnap.docs.map(d => d.data()),
+      diasAtivos: Array.isArray(progresso.diasAtivos) ? progresso.diasAtivos : [],
+      diasSemOportunidade: Array.isArray(filho.premiacaoDiasSemOportunidade)
+        ? filho.premiacaoDiasSemOportunidade : [],
+      premioPeriodosVistos: Array.isArray(progresso.premioPeriodosVistos)
+        ? progresso.premioPeriodosVistos : [],
+    }
+  }))
+}
+
+function resumoProgressoPremiacao(avaliado) {
+  if (!avaliado?.progresso) return null
+  const p = avaliado.progresso
+  return {
+    diasEstudo: p.diasEstudo,
+    metaEscolhida: p.metaEscolhida,
+    metaEfetiva: p.metaEfetiva,
+    metaAjustada: p.metaAjustada,
+    faltam: p.faltam,
+    atingiu: p.atingiu,
+    metaAlcancadaAntesDoFim: p.metaAlcancadaAntesDoFim,
+    celebracaoLiberada: p.celebracaoLiberada,
+    periodo: p.periodo,
+  }
+}
+
+async function avaliarFamiliaPremiacao(uid) {
+  const { responsavel, filhos, config, migrado } = await carregarFamiliaPremiacao(uid)
+  const filhosDados = await dadosPremiacaoFilhos(filhos)
+  const avaliacao = avaliarPremiacao({
+    config,
+    filhos: filhosDados,
+    hojeISO: hojeSP(),
+    ehDiaElegivelPorFilho: (filho, dia) => ehDiaLetivoISO(dia, {
+      continuarNasFerias: continuarNasFerias(filho),
+    }),
+  })
+  const historicoAtual = Array.isArray(responsavel.premiacaoHistorico)
+    ? responsavel.premiacaoHistorico : []
+  const novos = historicoDaAvaliacao(avaliacao, hojeSP())
+    .filter(item => !historicoAtual.some(h => h.chave === item.chave))
+    // Trocar individual/família no meio do bimestre não cria uma
+    // segunda conquista do mesmo período em outro modo.
+    .filter(item => !historicoAtual.some(h =>
+      h.periodoInicio === item.periodoInicio && h.modo !== item.modo))
+  const historico = [...historicoAtual, ...novos].slice(-60)
+  if (migrado || novos.length) {
+    await gravarPremiacao(uid, config, filhos, { historico })
+  }
+  return { responsavel, filhos, filhosDados, config, avaliacao, historico }
+}
+
+function respostaPremiacaoResponsavel({ filhos, config, avaliacao, historico }) {
+  return {
+    ok: true,
+    config,
+    filhos: filhos.map(filho => ({
+      id: filho.id,
+      nome: filho.nome || '',
+      status: filho.status || 'ativo',
+      atual: resumoProgressoPremiacao(avaliacao.atual.porFilho[filho.id]),
+      anterior: resumoProgressoPremiacao(avaliacao.anterior.porFilho[filho.id]),
+    })),
+    familiaAtual: avaliacao.atual.familia,
+    familiaAnterior: avaliacao.anterior.familia,
+    periodoAtual: avaliacao.atual.periodo,
+    periodoAnterior: avaliacao.anterior.periodo,
+    historico,
+  }
+}
+
+exports.obterPremiacaoResponsavel = onCall(
+  { enforceAppCheck: EXIGIR_APP_CHECK, region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
+    if (ehAnonimo(request)) throw new HttpsError('permission-denied', 'Acesso restrito ao responsável.')
+    return respostaPremiacaoResponsavel(await avaliarFamiliaPremiacao(request.auth.uid))
+  },
+)
+
+exports.salvarPremiacaoResponsavel = onCall(
+  { enforceAppCheck: EXIGIR_APP_CHECK, region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
+    if (ehAnonimo(request)) throw new HttpsError('permission-denied', 'Acesso restrito ao responsável.')
+    const uid = request.auth.uid
+    const { filhos, config: anterior } = await carregarFamiliaPremiacao(uid)
+    if (request.data?.excluir === true) {
+      await gravarPremiacao(uid, null, filhos, { excluir: true })
+      return respostaPremiacaoResponsavel(await avaliarFamiliaPremiacao(uid))
+    }
+    const validacao = validarConfigPremiacao(request.data?.config, filhos)
+    if (!validacao.ok) throw new HttpsError('invalid-argument', validacao.erro)
+    const config = validacao.config
+    const hoje = hojeSP()
+    const preservarVigencia = (item, itemAnterior) => {
+      if (!item) return null
+      const mesmaMeta = itemAnterior && itemAnterior.metaDias === item.metaDias
+      return {
+        ...item,
+        vigenteDesde: item.vigenteDesde || (mesmaMeta
+          ? (itemAnterior.vigenteDesde || anterior?.vigenteDesde || hoje)
+          : (anterior?.ativa ? (anterior.vigenteDesde || hoje) : hoje)),
+      }
+    }
+    config.familia = preservarVigencia(config.familia,
+      anterior?.modo === 'familia' ? anterior.familia : null)
+    for (const [id, item] of Object.entries(config.individuais)) {
+      config.individuais[id] = preservarVigencia(item,
+        anterior?.modo === 'individual' ? anterior.individuais?.[id] : null)
+    }
+    config.vigenteDesde = config.vigenteDesde ||
+      (anterior?.ativa ? (anterior.vigenteDesde || hoje) : hoje)
+    config.atualizadoEm = new Date().toISOString()
+    await gravarPremiacao(uid, config, filhos)
+    return respostaPremiacaoResponsavel(await avaliarFamiliaPremiacao(uid))
+  },
+)
+
+async function exigirCriancaPremiacao(request, codigoAcesso) {
+  if (!codigoAcesso || typeof codigoAcesso !== 'string' || codigoAcesso.includes('/') || !codigoAcesso.trim()) {
+    throw new HttpsError('invalid-argument', 'Código de acesso obrigatório.')
+  }
+  const codigo = codigoAcesso.trim()
+  const snap = await db.collection('criancas').doc(codigo).get()
+  if (!snap.exists) throw new HttpsError('not-found', 'Perfil não encontrado.')
+  const dados = snap.data()
+  if (dados.status === 'inativo') throw new HttpsError('permission-denied', 'Perfil inativo.')
+  const ehDono = dados.parentId === request.auth.uid
+  const liberacao = dados.acessoLiberado?.expiraEm
+  const liberacaoVigente = liberacao &&
+    (liberacao.toDate ? liberacao.toDate() : new Date(liberacao)) > new Date()
+  if (!ehDono && !liberacaoVigente) {
+    throw new HttpsError('permission-denied', 'Acesso não liberado pelo responsável.')
+  }
+  return { codigo, dados }
+}
+
+function celebracaoParaCrianca(config, avaliacao, filhoDados) {
+  if (!config?.ativa) return null
+  const vistos = new Set(filhoDados.premioPeriodosVistos || [])
+  for (const avaliado of [avaliacao.anterior, avaliacao.atual]) {
+    const chave = chaveCelebracao(config, avaliado.periodo, filhoDados.id)
+    // Uma celebração por criança/bimestre, mesmo se o modo mudar.
+    const jaViuPeriodo = [...vistos].some(v => v.includes(`-${avaliado.periodo.chave}`))
+    if (!chave || vistos.has(chave) || jaViuPeriodo) continue
+    const liberada = config.modo === 'familia'
+      ? avaliado.familia?.celebracaoLiberada
+      : avaliado.porFilho[filhoDados.id]?.progresso?.celebracaoLiberada
+    if (liberada) return { chave, periodo: avaliado.periodo }
+  }
+  return null
+}
+
+exports.obterPremiacaoCrianca = onCall(
+  { enforceAppCheck: EXIGIR_APP_CHECK, region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
+    const { codigo, dados } = await exigirCriancaPremiacao(request, request.data?.codigoAcesso)
+    const familia = await avaliarFamiliaPremiacao(dados.parentId)
+    const filhoDados = familia.filhosDados.find(f => f.id === codigo)
+    const item = itemParaFilho(familia.config, codigo)
+    if (!familia.config?.ativa || !item) return { ok: true, ativa: false }
+    return {
+      ok: true,
+      ativa: true,
+      modo: familia.config.modo,
+      texto: item.texto,
+      imagemUrl: item.imagemUrl || null,
+      metaDias: item.metaDias,
+      atual: resumoProgressoPremiacao(familia.avaliacao.atual.porFilho[codigo]),
+      anterior: resumoProgressoPremiacao(familia.avaliacao.anterior.porFilho[codigo]),
+      familiaAtual: familia.avaliacao.atual.familia,
+      familiaAnterior: familia.avaliacao.anterior.familia,
+      celebracao: celebracaoParaCrianca(familia.config, familia.avaliacao, filhoDados),
+    }
+  },
+)
+
+exports.registrarPremioVistoServidor = onCall(
+  { enforceAppCheck: EXIGIR_APP_CHECK, region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 30 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
+    const { codigo, dados } = await exigirCriancaPremiacao(request, request.data?.codigoAcesso)
+    const chave = request.data?.chave
+    if (!chave || typeof chave !== 'string' || chave.length > 120) {
+      throw new HttpsError('invalid-argument', 'Celebração inválida.')
+    }
+    const familia = await avaliarFamiliaPremiacao(dados.parentId)
+    const filhoDados = familia.filhosDados.find(f => f.id === codigo)
+    const celebracao = celebracaoParaCrianca(familia.config, familia.avaliacao, filhoDados)
+    if (!celebracao || celebracao.chave !== chave) {
+      throw new HttpsError('failed-precondition', 'Celebração não liberada para este perfil.')
+    }
+    const progressoRef = db.collection('progresso').doc(codigo)
+    await db.runTransaction(async (tx) => {
+      const snap = await tx.get(progressoRef)
+      const progresso = snap.exists ? snap.data() : {}
+      const vistos = Array.isArray(progresso.premioPeriodosVistos) ? progresso.premioPeriodosVistos : []
+      if (!vistos.includes(chave)) {
+        tx.set(progressoRef, {
+          premioPeriodosVistos: [...vistos, chave].slice(-60),
+          atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+        }, { merge: true })
+      }
+    })
+    return { ok: true }
+  },
+)
+
+async function registrarDiaSemOportunidadePremiacao(codigoAcesso) {
+  if (!codigoAcesso || typeof codigoAcesso !== 'string' || codigoAcesso.includes('/')) return
+  const codigo = codigoAcesso.trim()
+  try {
+    const pendentes = await db.collection('missoes').doc(codigo).collection('geradas')
+      .where('feita', '==', false).limit(1).get()
+    if (!pendentes.empty) return // havia missão disponível para estudar
+    await db.collection('criancas').doc(codigo).set({
+      premiacaoDiasSemOportunidade: admin.firestore.FieldValue.arrayUnion(hojeSP()),
+      atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true })
+  } catch (err) {
+    console.warn('[premiacao] falha ao registrar dia sem oportunidade:', err.message)
+  }
+}
+
 // ═══════════════════════════════════════════════════════════════════════
 // gerarMissao
 // ═══════════════════════════════════════════════════════════════════════
@@ -1444,7 +1753,7 @@ REGRAS INVIOLÁVEIS:
         resposta = msg.content[0].text
       } catch (err) {
         console.error(`[gerarMissao] erro Anthropic (tentativa ${tentativa}):`, err.message)
-        if (iaIndisponivel(err)) { await devolverContadores(contadoresMissao); throw new HttpsError('unavailable', 'IA_INDISPONIVEL') }
+        if (iaIndisponivel(err)) { await devolverContadores(contadoresMissao); if (codigoAcesso && !isDemo) await registrarDiaSemOportunidadePremiacao(codigoAcesso); throw new HttpsError('unavailable', 'IA_INDISPONIVEL') }
         ultimoProblema = 'falha de comunicacao com a IA'
         continue
       }
@@ -4695,6 +5004,9 @@ async function processarLoteAutoMissoes() {
               console.error(`[auto] erro gerando ${disciplina}:`, String(err.message || '').split(criancaId).join(refMascarada(criancaId)))
               falharamAgora.add(disciplina)
             }
+          }
+          if (geradasAgora === 0 && qtdHoje === 0) {
+            await registrarDiaSemOportunidadePremiacao(criancaId)
           }
           } catch (err) {
             console.error('[auto] erro na crianca', refMascarada(crianca.id), err.message)

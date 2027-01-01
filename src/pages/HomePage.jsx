@@ -13,7 +13,10 @@ getCrianca, getResponsavel,
   statusDiaSP,
   xpBonusDaSemana, registrarPremioVisto} from "../services/db";
 import ModalPremiacao from '../components/ModalPremiacao';
-import { metaPremioAtingida, progressoPremio } from "../utils/premiacao";
+import { progressoConstancia, periodoBimestre, periodoAnterior, chaveCelebracao } from "../utils/premiacao";
+import { ehDiaLetivoISO } from "../utils/datas";
+import { httpsCallable } from "firebase/functions";
+import { functions } from "../services/firebaseFunctions";
 import FimDeSemana from '../components/FimDeSemana';
 import DiagnosticoCrianca from '../components/DiagnosticoCrianca';
 import DesafioRelampago, { escolherDesafio } from '../components/DesafioRelampago';
@@ -133,18 +136,56 @@ export default function HomePage({ playerName }) {
         // 1. PRIORIDADE: Renderiza as missões imediatamente, independente de falhas secundárias
         setMissoes(missoesFB);
 
-        // 2. Tenta buscar o prêmio de forma isolada e silenciosa
+        // 2. Premiação por constância: servidor calcula o combinado
+        // individual/família sem expor progresso detalhado dos irmãos.
         try {
-          // Premio agora e lido direto do doc da crianca (espelhado pelo painel do pai)
           const criancaFB = await getCrianca(codigoAcesso);
           if (criancaFB) setPerfilCrianca({ fotoUrl: criancaFB.fotoUrl, avatar: criancaFB.avatar, autoMissoes: criancaFB.autoMissoes, autoPausadaPorInatividade: criancaFB.autoPausadaPorInatividade, missoesPausadas: criancaFB.missoesPausadas, diagnosticoStatus: criancaFB.diagnostico?.status || null, feriasContinuarMissoes: criancaFB.feriasContinuarMissoes === true });
-          if (criancaFB && typeof criancaFB.premio === "string" && criancaFB.premio.length > 0) {
-            const [freqBruta, ...resto] = criancaFB.premio.split("|");
-            setPremioConfig({
-              texto: (resto.length ? resto.join("|") : freqBruta).trim() || "Prêmio surpresa",
-              imagemUrl: typeof criancaFB.premioImagemUrl === "string" ? criancaFB.premioImagemUrl : null,
-              freq: resto.length ? freqBruta.trim() || "Semanal" : "Semanal"
-            });
+          try {
+            const res = await httpsCallable(functions, "obterPremiacaoCrianca")({ codigoAcesso });
+            if (res.data?.ativa) setPremioConfig(res.data);
+          } catch (_) {
+            // Fallback local pelo espelho do próprio perfil: mostra o
+            // próprio progresso; festa da família só com confirmação
+            // do servidor, para não celebrar sem todos terem atingido.
+            const espelho = criancaFB?.premiacao;
+            if (espelho?.ativa && espelho.texto) {
+              const hojeISO = new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+              const elegivel = (dia) => ehDiaLetivoISO(dia, {
+                continuarNasFerias: criancaFB.feriasContinuarMissoes === true,
+              });
+              const atual = progressoConstancia({
+                hojeISO, missoes: Object.values(missoesFB).flat(),
+                diasAtivos: progressoFB?.diasAtivos || [], metaDias: espelho.metaDias,
+                ehDiaElegivel: elegivel, vigenteDesde: espelho.vigenteDesde,
+                diasSemOportunidade: criancaFB.premiacaoDiasSemOportunidade || [],
+              });
+              const anterior = progressoConstancia({
+                hojeISO, periodo: periodoAnterior(periodoBimestre(hojeISO)),
+                missoes: Object.values(missoesFB).flat(),
+                diasAtivos: progressoFB?.diasAtivos || [], metaDias: espelho.metaDias,
+                ehDiaElegivel: elegivel, vigenteDesde: espelho.vigenteDesde,
+                diasSemOportunidade: criancaFB.premiacaoDiasSemOportunidade || [],
+              });
+              const vistos = progressoFB?.premioPeriodosVistos || [];
+              let celebracao = null;
+              if (espelho.modo === "individual") {
+                for (const prog of [anterior, atual]) {
+                  const chave = chaveCelebracao(
+                    { modo: "individual" }, prog.periodo, codigoAcesso,
+                  );
+                  if (prog.celebracaoLiberada && !vistos.some((v) => String(v).includes(`-${prog.periodo.chave}`))) {
+                    celebracao = { chave, periodo: prog.periodo };
+                    break;
+                  }
+                }
+              }
+              setPremioConfig({
+                ativa: true, modo: espelho.modo, texto: espelho.texto,
+                imagemUrl: espelho.imagemUrl || null, metaDias: espelho.metaDias,
+                atual, anterior, celebracao,
+              });
+            }
           }
         } catch (errSeguranca) {
           console.warn("Aviso: leitura do prêmio indisponível.", errSeguranca.message);
@@ -232,36 +273,36 @@ export default function HomePage({ playerName }) {
   if (diasSeguidos >= 3)
     badges.push({ icone: "🔥", label: `${diasSeguidos} dias seguidos` });
 
-  // ── Premiação: festa só ao atingir a meta do período combinado ──
-  // (semanal/quinzenal/mensal/bimestral), no fim do período, 1x por período.
-  // Registro duplo: Firestore (progresso.premioPeriodosVistos, vale em
-  // qualquer aparelho) + localStorage (segura mesmo se a rede falhar).
+  // ── Premiação por constância: festa uma vez por bimestre ──
+  // O servidor confirma individual/família e registra a conquista.
+  // O registro local inclui o código da criança: irmãos no mesmo
+  // aparelho não escondem a festa um do outro.
   useEffect(() => {
-    if (!missoes || Object.keys(missoes).length === 0 || !premioConfig || mostrarFesta) return;
-    const hojeSP = new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
-    const vistosLocal = (() => {
-      try { return JSON.parse(localStorage.getItem("premioPeriodosVistos") || "[]"); }
-      catch { return []; }
-    })();
-    const vistos = [...(progresso?.premioPeriodosVistos || []), ...(Array.isArray(vistosLocal) ? vistosLocal : [])];
-    const periodo = metaPremioAtingida(premioConfig.freq, hojeSP, Object.values(missoes).flat(), vistos);
-    if (periodo) {
-      setPeriodoFesta(periodo.chave);
-      setMostrarFesta(true);
-    }
-  }, [missoes, premioConfig, progresso, mostrarFesta]);
+    if (!premioConfig?.celebracao?.chave || mostrarFesta || !codigoAcesso) return;
+    const chaveLocal = `${codigoAcesso}:${premioConfig.celebracao.chave}`;
+    let vistosLocal = [];
+    try { vistosLocal = JSON.parse(localStorage.getItem("premioPeriodosVistos") || "[]"); }
+    catch { vistosLocal = []; }
+    if (Array.isArray(vistosLocal) && vistosLocal.includes(chaveLocal)) return;
+    if ((progresso?.premioPeriodosVistos || []).includes(premioConfig.celebracao.chave)) return;
+    setPeriodoFesta(premioConfig.celebracao.chave);
+    setMostrarFesta(true);
+  }, [premioConfig, progresso, mostrarFesta, codigoAcesso]);
 
   const fecharFesta = () => {
     setMostrarFesta(false);
-    if (!periodoFesta) return;
+    if (!periodoFesta || !codigoAcesso) return;
     try {
       const vistos = JSON.parse(localStorage.getItem("premioPeriodosVistos") || "[]");
       const lista = Array.isArray(vistos) ? vistos : [];
-      if (!lista.includes(periodoFesta)) {
-        localStorage.setItem("premioPeriodosVistos", JSON.stringify([...lista, periodoFesta].slice(-60)));
+      const chaveLocal = `${codigoAcesso}:${periodoFesta}`;
+      if (!lista.includes(chaveLocal)) {
+        localStorage.setItem("premioPeriodosVistos", JSON.stringify([...lista, chaveLocal].slice(-120)));
       }
-    } catch { /* localStorage indisponível: fica o registro do Firestore */ }
-    if (codigoAcesso) registrarPremioVisto(codigoAcesso, periodoFesta).catch(() => {});
+    } catch { /* localStorage indisponível: fica o registro do servidor */ }
+    httpsCallable(functions, "registrarPremioVistoServidor")({
+      codigoAcesso, chave: periodoFesta,
+    }).catch(() => registrarPremioVisto(codigoAcesso, periodoFesta).catch(() => {}));
     setPeriodoFesta(null);
   };
 
@@ -863,36 +904,43 @@ export default function HomePage({ playerName }) {
         </>)}
 
 
-        {/* Prêmio combinado: a criança vê o prêmio e o quanto falta */}
-        {premioConfig && (() => {
-          const prog = progressoPremio(premioConfig.freq, hojeSPData, Object.values(missoes).flat());
-          const rotulo = premioConfig.freq === "Quinzenal" ? "desta quinzena"
-            : premioConfig.freq === "Mensal" ? "deste mês"
-            : premioConfig.freq === "Bimestral" ? "deste bimestre" : "desta semana";
+        {/* Prêmio por constância: esforço em dias diferentes, sem perfeição */}
+        {premioConfig?.ativa && (() => {
+          const prog = premioConfig.atual;
+          const familia = premioConfig.modo === "familia";
+          const familiaAtual = premioConfig.familiaAtual;
           return (
-            <div style={{ background: c.card, border: "2px solid #FFD70088", borderRadius: 16, padding: "14px 16px", marginTop: 16, display: "flex", gap: 12, alignItems: "center", boxSizing: "border-box" }}>
+            <div style={{ background: c.card, border: "2px solid #FFD70088", borderRadius: 16, padding: "14px 16px", marginTop: 16, display: "flex", gap: 12, alignItems: "center", boxSizing: "border-box", minWidth: 0 }}>
               {premioConfig.imagemUrl ? (
                 <img src={premioConfig.imagemUrl} alt="Prêmio combinado" style={{ width: 56, height: 56, borderRadius: 12, objectFit: "cover", flexShrink: 0 }} onError={(ev) => { ev.target.style.display = "none"; }} />
               ) : (
                 <span style={{ fontSize: "1.8rem", flexShrink: 0 }} aria-hidden="true">🎁</span>
               )}
               <div style={{ flex: 1, minWidth: 0 }}>
-                <p style={{ margin: 0, fontSize: "0.72rem", fontWeight: 900, letterSpacing: 1, textTransform: "uppercase", color: c.textoSub }}>
-                  Prêmio combinado {rotulo}
+                <p style={{ margin: 0, fontSize: "0.72rem", fontWeight: 900, letterSpacing: 1, textTransform: "uppercase", color: c.textoSub, lineHeight: 1.4 }}>
+                  {familia ? "Prêmio da família deste bimestre" : "Seu prêmio deste bimestre"}
                 </p>
-                <p style={{ margin: "2px 0 4px", fontSize: "0.95rem", fontWeight: 800, color: c.texto, lineHeight: 1.35 }}>
+                <p style={{ margin: "2px 0 4px", fontSize: "0.95rem", fontWeight: 800, color: c.texto, lineHeight: 1.35, overflowWrap: "anywhere" }}>
                   {premioConfig.texto}
                 </p>
-                <p style={{ margin: 0, fontSize: "0.8rem", fontWeight: 700, color: c.textoSub, lineHeight: 1.45 }}>
-                  {prog.total === 0
-                    ? "Complete todas as missões do período para conquistar."
-                    : prog.faltam === 0
-                      ? `Você completou as ${prog.total} missões do período! 🎉`
-                      : `${prog.feitas} de ${prog.total} missões feitas — faltam ${prog.faltam} para conquistar.`}
+                <p style={{ margin: 0, fontSize: "0.8rem", fontWeight: 700, color: c.textoSub, lineHeight: 1.5 }}>
+                  {prog
+                    ? prog.atingiu
+                      ? `${prog.diasEstudo} de ${prog.metaEfetiva} dias de estudo — meta alcançada! A celebração aparece no fim do bimestre.`
+                      : `${prog.diasEstudo} de ${prog.metaEfetiva} dias de estudo neste bimestre — faltam ${prog.faltam} dia(s). Um dia conta com pelo menos 1 missão concluída.`
+                    : "Estude em dias diferentes para avançar na constância combinada."}
+                  {prog?.metaAjustada
+                    ? ` A meta foi ajustada de ${prog.metaEscolhida} para ${prog.metaEfetiva} dias porque férias ou falha do sistema reduziram os dias possíveis.`
+                    : ""}
+                  {familia && familiaAtual
+                    ? familiaAtual.atingiu
+                      ? " Todos da família já alcançaram a constância combinada."
+                      : " Quando todos da família alcançarem, o prêmio libera para todos juntos."
+                    : ""}
                 </p>
-                {prog.total > 0 && (
-                  <div style={{ height: 8, borderRadius: 999, background: c.borda, marginTop: 8, overflow: "hidden" }} role="progressbar" aria-valuenow={prog.feitas} aria-valuemin={0} aria-valuemax={prog.total} aria-label="Progresso do prêmio">
-                    <div style={{ height: "100%", width: `${Math.round((prog.feitas / prog.total) * 100)}%`, background: "#FFB830", borderRadius: 999 }} />
+                {prog && prog.metaEfetiva > 0 && (
+                  <div style={{ height: 8, borderRadius: 999, background: c.borda, marginTop: 8, overflow: "hidden" }} role="progressbar" aria-valuenow={Math.min(prog.diasEstudo, prog.metaEfetiva)} aria-valuemin={0} aria-valuemax={prog.metaEfetiva} aria-label="Progresso da constância do prêmio">
+                    <div style={{ height: "100%", width: `${Math.min(100, Math.round((prog.diasEstudo / prog.metaEfetiva) * 100))}%`, background: "#FFB830", borderRadius: 999 }} />
                   </div>
                 )}
               </div>
@@ -906,7 +954,8 @@ export default function HomePage({ playerName }) {
           fechar={fecharFesta} 
           premioTexto={premioConfig?.texto} 
           premioImagemUrl={premioConfig?.imagemUrl}
-          premioFreq={premioConfig?.freq}
+          modo={premioConfig?.modo}
+          metaDias={premioConfig?.metaDias}
           e={e} 
         />
       </main>

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert";
 import { pontosExplicacao, pontosBaseMissao, notaFinalMissao, mensagemResultado, tituloExplicacao } from "./notaMissao.js";
-import { periodoPremio, metaPremioAtingida } from "./premiacao.js";
+import { periodoBimestre, progressoConstancia } from "./premiacao.js";
 
 // ── Nota 0–5: Quiz 2 + atividade 1 + explicação 2 (proposta aprovada) ──
 
@@ -94,62 +94,35 @@ test("mensagemResultado: tudo bom parabeniza completo; explicação mediana não
   assert.doesNotMatch(msg.titulo + msg.sub, /ótima compreensão/);
 });
 
-// ── Premiação só no fim do período ──
-// 2026-12-23 é quarta; semana: seg 21 a sex 25 (dom 27)
-const missoesSemana = (feitasAte) =>
-  ["2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24", "2026-12-25"].map((data) => ({
-    data,
-    feita: data <= feitasAte,
-  }));
-
-test("periodoPremio semanal: segunda a sexta", () => {
-  const p = periodoPremio("Semanal", "2026-12-23");
-  assert.equal(p.inicio, "2026-12-21");
-  assert.equal(p.fimUtil, "2026-12-25");
-  assert.equal(p.chave, "semanal-2026-12-21");
+// ── Premiação por constância no bimestre ──
+const diasEstudo = (inicio, qtd) => Array.from({ length: qtd }, (_, i) => {
+  const d = new Date(`${inicio}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + i);
+  return d.toISOString().slice(0, 10);
 });
 
-test("premiação semanal não dispara no meio da semana", () => {
-  // quarta, missões até hoje feitas, mas a semana não acabou
-  assert.equal(metaPremioAtingida("Semanal", "2026-12-23", missoesSemana("2026-12-23")), null);
+test("bimestre calendário e meta alcançada antes do fim sem festa antecipada", () => {
+  const periodo = periodoBimestre("2026-12-23");
+  assert.equal(periodo.inicio, "2026-11-01");
+  assert.equal(periodo.fimCalendario, "2026-12-31");
+  const p = progressoConstancia({
+    hojeISO: "2026-12-23", diasAtivos: diasEstudo("2026-11-02", 24),
+    metaDias: 24, ehDiaElegivel: () => true, vigenteDesde: "2026-11-01",
+  });
+  assert.equal(p.atingiu, true);
+  assert.equal(p.metaAlcancadaAntesDoFim, true);
+  assert.equal(p.celebracaoLiberada, false);
 });
 
-test("premiação semanal dispara na sexta com tudo feito, 1x por período", () => {
-  const p = metaPremioAtingida("Semanal", "2026-12-25", missoesSemana("2026-12-25"));
-  assert.equal(p.chave, "semanal-2026-12-21");
-  // já vista: não repete no sábado nem na segunda (graça)
-  assert.equal(metaPremioAtingida("Semanal", "2026-12-26", missoesSemana("2026-12-25"), [p.chave]), null);
-  assert.equal(metaPremioAtingida("Semanal", "2026-12-28", missoesSemana("2026-12-25"), [p.chave]), null);
-});
-
-test("premiação semanal: graça na segunda se não abriu no fim de semana", () => {
-  const p = metaPremioAtingida("Semanal", "2026-12-28", missoesSemana("2026-12-25"));
-  assert.equal(p.chave, "semanal-2026-12-21");
-});
-
-test("premiação não dispara com missão do período pendente", () => {
-  assert.equal(metaPremioAtingida("Semanal", "2026-12-25", missoesSemana("2026-12-24")), null);
-});
-
-test("premiação mensal só no fim do mês", () => {
-  const missoes = [{ data: "2026-12-23", feita: true }];
-  assert.equal(metaPremioAtingida("Mensal", "2026-12-23", missoes), null);
-  // 31/12/2026 é quinta
-  assert.equal(metaPremioAtingida("Mensal", "2026-12-31", missoes).chave, "mensal-2026-12");
-});
-
-test("premiação quinzenal e bimestral: chaves e fim útil", () => {
-  assert.equal(periodoPremio("Quinzenal", "2026-12-10").fimUtil, "2026-12-15");
-  assert.equal(periodoPremio("Quinzenal", "2026-12-20").chave, "quinzenal-2026-12-2");
-  const b = periodoPremio("Bimestral", "2026-12-23");
-  assert.equal(b.inicio, "2026-11-01");
-  assert.equal(b.chave, "bimestral-2026-11");
-  assert.equal(b.fimUtil, "2026-12-31");
-});
-
-test("premiação: período antigo fora da graça não dispara atrasado", () => {
-  // semana de 21/12 toda feita, mas só abriu em 11/01: graça vencida
-  assert.equal(metaPremioAtingida("Semanal", "2027-01-11", missoesSemana("2026-12-25")), null);
+test("celebração libera no fim e na tolerância de 7 dias, não depois", () => {
+  const base = {
+    diasAtivos: diasEstudo("2026-11-02", 24), metaDias: 24,
+    ehDiaElegivel: () => true, vigenteDesde: "2026-11-01",
+    periodo: periodoBimestre("2026-12-31"),
+  };
+  assert.equal(progressoConstancia({ ...base, hojeISO: "2026-12-31" }).celebracaoLiberada, true);
+  assert.equal(progressoConstancia({ ...base, hojeISO: "2027-01-07" }).celebracaoLiberada, true);
+  assert.equal(progressoConstancia({ ...base, hojeISO: "2027-01-08" }).celebracaoLiberada, false);
 });
 
 test("tituloExplicacao: elogio só com nota que sustenta o elogio", () => {

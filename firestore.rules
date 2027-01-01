@@ -499,6 +499,9 @@ service cloud.firestore {
           'resumo', 'topicos', 'roteiroPodcast', 'video', 'atividades',
           'feita', 'criadoEm'
         ]) &&
+        (!('data' in request.resource.data) ||
+          (request.resource.data.data is string &&
+           request.resource.data.data.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))) &&
         request.resource.data.disciplina in
           ['historia', 'geografia', 'matematica', 'ciencias', 'portugues'] &&
         texto(request.resource.data.serie, 16) &&
