@@ -570,3 +570,55 @@ test('reconciliação: cartão atual já ativo não cancela por Pix posterior', 
   assert.notEqual(d.cancelarAssinatura, true)
   assert.equal(d.acao, 'ativar_cartao')
 })
+
+const { decidirAjusteValorCartao } = require('./pagamentos')
+
+test('ajuste cartão: segundo filho R$20→R$35 e terceiro R$35→R$50', () => {
+  assert.deepEqual(
+    decidirAjusteValorCartao({
+      qtdFilhosAtivos: 2, periodo: 'mensal', qtdsContratadas: [1],
+    }),
+    {
+      qtdFilhos: 2, periodo: 'mensal', valorAlvo: 35,
+      qtdContratada: 1, qtdsContratadas: [1], precisaAjuste: true,
+      motivo: 'quantidade_familia_mudou',
+    },
+  )
+  const terceiro = decidirAjusteValorCartao({
+    qtdFilhosAtivos: 3, periodo: 'anual', qtdsContratadas: [2, 2],
+  })
+  assert.equal(terceiro.valorAlvo, 450)
+  assert.equal(terceiro.precisaAjuste, true)
+})
+
+test('ajuste cartão: quantidade contratada ausente exige PUT idempotente', () => {
+  const ausente = decidirAjusteValorCartao({
+    qtdFilhosAtivos: 2, periodo: 'mensal', qtdsContratadas: [0, null],
+  })
+  assert.equal(ausente.qtdContratada, null)
+  assert.equal(ausente.valorAlvo, 35)
+  assert.equal(ausente.precisaAjuste, true)
+  assert.equal(ausente.motivo, 'quantidade_contratada_desconhecida')
+
+  const divergente = decidirAjusteValorCartao({
+    qtdFilhosAtivos: 2, periodo: 'mensal', qtdsContratadas: [1, 2],
+  })
+  assert.equal(divergente.qtdContratada, null)
+  assert.equal(divergente.precisaAjuste, true)
+
+  const jaCerto = decidirAjusteValorCartao({
+    qtdFilhosAtivos: 2, periodo: 'mensal', qtdsContratadas: [2, 2],
+  })
+  assert.equal(jaCerto.precisaAjuste, false)
+  assert.equal(jaCerto.motivo, 'ja_ajustado')
+})
+
+test('ajuste cartão: valor MP divergente exige ajuste mesmo com qtd gravada certa', () => {
+  const d = decidirAjusteValorCartao({
+    qtdFilhosAtivos: 2, periodo: 'mensal', qtdsContratadas: [2, 2],
+    valorContratado: 20, moedaContratada: 'BRL',
+  })
+  assert.equal(d.precisaAjuste, true)
+  assert.equal(d.motivo, 'valor_contratado_divergente')
+  assert.equal(d.valorAlvo, 35)
+})

@@ -200,6 +200,54 @@ const planoDoValor = (valor, moeda) =>
   moeda === MOEDA_PLANO ? PLANOS[Number(valor)] || null : null
 const valorMoedaOk = (valor, moeda) => !!planoDoValor(valor, moeda)
 
+// Ajuste do valor recorrente quando a família muda de tamanho.
+// Quantidade contratada ausente/zero NÃO pode significar "já está
+// certo": nesse caso o servidor faz um PUT idempotente com o valor
+// alvo e só grava a quantidade como contratada depois do sucesso.
+// Se houver valores divergentes entre irmãos, também ajusta.
+function decidirAjusteValorCartao({
+  qtdFilhosAtivos,
+  periodo = 'mensal',
+  qtdsContratadas = [],
+  valorContratado = null,
+  moedaContratada = MOEDA_PLANO,
+} = {}) {
+  const qtd = Math.max(1, Math.floor(Number(qtdFilhosAtivos)) || 1)
+  const periodoEfetivo = periodo === 'anual' ? 'anual' : 'mensal'
+  const qtds = [...new Set((Array.isArray(qtdsContratadas)
+    ? qtdsContratadas : [qtdsContratadas])
+    .map((valor) => Math.floor(Number(valor)))
+    .filter((valor) => Number.isFinite(valor) && valor > 0))]
+  const planoContratado = planoDoValor(valorContratado, moedaContratada)
+  const qtdContratada = qtds.length === 1
+    ? qtds[0]
+    : qtds.length === 0 && planoContratado
+      ? planoContratado.qtdFilhos
+      : null
+  const valorAlvo = precoFamilia(qtd, periodoEfetivo)
+  const valorContratadoNumero = Number(valorContratado)
+  const valorDivergente = valorContratado != null &&
+    (!Number.isFinite(valorContratadoNumero) ||
+      valorContratadoNumero !== valorAlvo || moedaContratada !== MOEDA_PLANO)
+  const precisaAjuste = qtdContratada === null || qtdContratada !== qtd ||
+    qtds.some((valor) => valor !== qtd) || valorDivergente
+  return {
+    qtdFilhos: qtd,
+    periodo: periodoEfetivo,
+    valorAlvo,
+    qtdContratada,
+    qtdsContratadas: qtds,
+    precisaAjuste,
+    motivo: !precisaAjuste
+      ? 'ja_ajustado'
+      : qtdContratada === null
+        ? 'quantidade_contratada_desconhecida'
+        : valorDivergente && qtdContratada === qtd
+          ? 'valor_contratado_divergente'
+          : 'quantidade_familia_mudou',
+  }
+}
+
 // ── Histórico de Pix empilhado ───────────────────────────────────────
 // Fica no documento do responsável (servidor), nunca no da criança.
 // Cada segmento guarda base/fim/dias para estorno de qualquer compra
@@ -790,4 +838,5 @@ module.exports = {
   contarFilhosAtivos,
   cancelamentoMPConcluido,
   avaliarDivergenciaPreapproval,
+  decidirAjusteValorCartao,
 }
