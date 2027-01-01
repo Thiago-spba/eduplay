@@ -3333,6 +3333,7 @@ export default function PaisPage({ userPai, timer }) {
   // Excluir filho: discreto e com obstáculos (questionário, nome
   // digitado, confirmação) — decisão Thiago 30/12/2026.
   const [excluirFilhoId, setExcluirFilhoId] = useState("");
+  const [excluirEtapaFreio, setExcluirEtapaFreio] = useState(false);
   const [excluirMotivo, setExcluirMotivo] = useState("");
   const [excluirMotivoTexto, setExcluirMotivoTexto] = useState("");
   const [excluirNomeDigitado, setExcluirNomeDigitado] = useState("");
@@ -5204,7 +5205,15 @@ export default function PaisPage({ userPai, timer }) {
             <div style={{ marginTop: 12 }}>
               {!excluirFilhoId ? (
                 <button
-                  onClick={() => setExcluirFilhoId(filhosAtivos[filhosAtivos.length - 1]?.id || "")}
+                  onClick={() => {
+                    setExcluirFilhoId(filhosAtivos[filhosAtivos.length - 1]?.id || "");
+                    setExcluirEtapaFreio(true);
+                    setExcluirMotivo("");
+                    setExcluirMotivoTexto("");
+                    setExcluirNomeDigitado("");
+                    setExcluirEntendeu(false);
+                    setErroExcluirFilho("");
+                  }}
                   style={{ background: "none", border: "none", padding: 0, color: c.textoSub, fontWeight: 700, fontSize: "0.75rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", textDecoration: "underline" }}
                 >
                   Remover o perfil de um filho
@@ -5215,6 +5224,60 @@ export default function PaisPage({ userPai, timer }) {
                 const podeExcluir = excluirMotivo && excluirMotivoTexto.trim().length >= 20 &&
                   excluirNomeDigitado.trim().toLowerCase() === nomeAlvo.trim().toLowerCase() &&
                   excluirEntendeu && !excluindoFilho;
+                const mensagemMotivacional = {
+                  preco: `A gente sabe que nem sempre sobra. Mas educação é um investimento que volta em oportunidade: base forte hoje pode abrir portas amanhã para ${nomeAlvo}.`,
+                  nao_usa_mais: `Às vezes a criança desanima por um tempo. Manter o perfil preserva o que ${nomeAlvo} já conquistou e deixa a porta aberta para retomar.`,
+                  mudou_escola: `A rotina muda, mas aprender continua. Poucos minutos por dia podem manter ${nomeAlvo} avançando mesmo nas semanas corridas.`,
+                  criado_por_engano: "Se este perfil foi criado por engano ou só para teste, continue apenas se tiver certeza de que não há progresso importante nele.",
+                  outro: `Antes de apagar, pense no caminho que ${nomeAlvo} já fez. Esse progresso levou tempo para construir e não volta depois da remoção.`,
+                }[excluirMotivo];
+                if (excluirEtapaFreio) {
+                  return (
+                    <div style={{ border: `1.5px solid ${c.borda}`, borderRadius: 14, padding: 16, display: "flex", flexDirection: "column", gap: 12, boxSizing: "border-box" }}>
+                      <p style={{ margin: 0, fontSize: "0.72rem", fontWeight: 900, letterSpacing: "0.04em", color: c.accent }}>
+                        ANTES DE REMOVER
+                      </p>
+                      <p style={{ margin: 0, fontSize: "1.05rem", fontWeight: 900, lineHeight: 1.3, color: c.texto }}>
+                        Você vai apagar a caminhada de {nomeAlvo}
+                      </p>
+                      <label style={{ fontSize: "0.78rem", fontWeight: 700, color: c.texto }}>
+                        Qual perfil você pensou em remover?
+                        <select value={excluirFilhoId} onChange={(ev) => setExcluirFilhoId(ev.target.value)}
+                          style={{ display: "block", width: "100%", marginTop: 4, padding: 10, borderRadius: 10, border: `1.5px solid ${c.borda}`, background: c.card, color: c.texto, fontFamily: "'Nunito', sans-serif", boxSizing: "border-box" }}>
+                          {filhosAtivos.map((f) => (
+                            <option key={f.id} value={f.id}>{f.nome}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <p style={{ margin: 0, fontSize: "0.82rem", color: c.textoSub, lineHeight: 1.55 }}>
+                        As missões feitas, o progresso, as medalhas e o histórico de {nomeAlvo} serão apagados de vez. Não dá para recuperar depois.
+                      </p>
+                      <div style={{ border: `1px solid ${c.borda}`, borderRadius: 12, padding: 14, background: c.card }}>
+                        <p style={{ margin: "0 0 8px", fontSize: "0.86rem", fontWeight: 900, color: c.texto }}>
+                          Sabemos que a realidade brasileira não é fácil.
+                        </p>
+                        <p style={{ margin: "0 0 8px", fontSize: "0.82rem", color: c.textoSub, lineHeight: 1.55 }}>
+                          Mesmo quando o dinheiro está curto, investir na educação de {nomeAlvo} é cuidar do futuro de {nomeAlvo}. Cada missão feita hoje ajuda a construir base, disciplina e confiança para os próximos anos.
+                        </p>
+                        <p style={{ margin: 0, fontSize: "0.82rem", color: c.textoSub, lineHeight: 1.55 }}>
+                          Remover o perfil apaga esse acompanhamento. Manter é continuar dando a {nomeAlvo} uma chance de avançar um pouco a cada dia.
+                        </p>
+                      </div>
+                      <button
+                        onClick={() => { setExcluirFilhoId(""); setExcluirEtapaFreio(false); setErroExcluirFilho(""); }}
+                        style={{ width: "100%", padding: "13px 16px", borderRadius: 999, border: "none", background: c.accent, color: "#fff", fontWeight: 900, fontSize: "0.92rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", boxSizing: "border-box", whiteSpace: "normal" }}
+                      >
+                        Manter o perfil de {nomeAlvo}
+                      </button>
+                      <button
+                        onClick={() => setExcluirEtapaFreio(false)}
+                        style={{ width: "100%", padding: "11px 16px", borderRadius: 999, border: `1.5px solid ${c.borda}`, background: "transparent", color: c.textoSub, fontWeight: 800, fontSize: "0.82rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif", boxSizing: "border-box", whiteSpace: "normal" }}
+                      >
+                        Continuar para remover
+                      </button>
+                    </div>
+                  );
+                }
                 return (
                   <div style={{ border: `1.5px solid ${c.borda}`, borderRadius: 12, padding: 12, display: "flex", flexDirection: "column", gap: 10 }}>
                     <p style={{ margin: 0, fontSize: "0.85rem", fontWeight: 800, color: c.texto }}>
@@ -5262,6 +5325,13 @@ export default function PaisPage({ userPai, timer }) {
                       <input type="checkbox" checked={excluirEntendeu} onChange={(ev) => setExcluirEntendeu(ev.target.checked)} />
                       Entendi que apaga acesso, missões e progresso de {nomeAlvo}, sem volta, e que o teste grátis não volta.
                     </label>
+                    {mensagemMotivacional && (
+                      <div style={{ border: `1px solid ${c.borda}`, borderRadius: 12, padding: 12, background: c.card }}>
+                        <p style={{ margin: 0, fontSize: "0.82rem", color: c.texto, lineHeight: 1.55 }}>
+                          {mensagemMotivacional}
+                        </p>
+                      </div>
+                    )}
                     {erroExcluirFilho && <p role="alert" style={{ margin: 0, fontSize: "0.8rem", fontWeight: 700, color: "#DC2626" }}>{erroExcluirFilho}</p>}
                     <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                       <button
@@ -5297,7 +5367,7 @@ export default function PaisPage({ userPai, timer }) {
                         {excluindoFilho ? "Removendo perfil…" : `Remover o perfil de ${nomeAlvo} definitivamente`}
                       </button>
                       <button
-                        onClick={() => { setExcluirFilhoId(""); setErroExcluirFilho(""); }}
+                        onClick={() => { setExcluirFilhoId(""); setExcluirEtapaFreio(false); setErroExcluirFilho(""); }}
                         style={{ padding: "10px 14px", borderRadius: 10, border: `1.5px solid ${c.borda}`, background: "transparent", color: c.texto, fontWeight: 800, fontSize: "0.82rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif" }}
                       >
                         Voltar, não remover
