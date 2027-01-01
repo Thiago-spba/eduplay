@@ -25,6 +25,25 @@ test("remover perfil de filho: obstáculos na tela e no servidor, trial não apa
   assert.doesNotMatch(trecho, /testesGratisUsados|testesGratisAparelhos|trialInicio/);
 });
 
+test("remover perfil: freio persuasivo sem IA e mensagens por motivo", () => {
+  assert.match(pais, /excluirEtapaFreio/);
+  assert.match(pais, /ANTES DE REMOVER/);
+  assert.match(pais, /Você vai apagar a caminhada de \{nomeAlvo\}/);
+  assert.match(pais, /Sabemos que a realidade brasileira não é fácil/);
+  assert.match(pais, /investir na educação de \{nomeAlvo\} é cuidar do futuro de \{nomeAlvo\}/);
+  assert.match(pais, /Manter o perfil de \{nomeAlvo\}/);
+  assert.match(pais, /Continuar para remover/);
+  assert.match(pais, /educação é um investimento que volta em oportunidade/);
+  assert.match(pais, /Às vezes a criança desanima por um tempo/);
+  assert.match(pais, /A rotina muda, mas aprender continua/);
+  assert.match(pais, /criado por engano ou só para teste/);
+  assert.match(pais, /pense no caminho que \$\{nomeAlvo\} já fez/);
+  assert.match(pais, /mensagemMotivacional/);
+  assert.match(pais, /Conte com suas palavras \(mínimo 20 letras\)/);
+  assert.match(pais, /Digite o nome da criança para confirmar/);
+  assert.match(pais, /Entendi que apaga acesso, missões e progresso/);
+});
+
 test("criança nova sem espelho: gerar missão espelha do irmão e confere de novo", () => {
   const trecho = index.slice(index.indexOf("async function exigirAcessoValido"), index.indexOf("async function exigirVagaDeMissao"));
   assert.match(trecho, /camposPlanoFamilia\(irmaos/);
