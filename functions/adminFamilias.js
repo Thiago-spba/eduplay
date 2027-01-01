@@ -3,6 +3,7 @@
 // IDs de pagamento: só o resumo necessário para acompanhar cadastro,
 // teste, plano, frequência e desenvolvimento.
 
+const { diagnosticarAjusteCartao, resolverPreapprovalAtualFamilia } = require('./pagamentos')
 const { planoValido, cartaoAtivo, cartaoAgendado, pixValido, expiracaoPix, fimTrial, diasUteisTrial, paraData } = require('./plano')
 const { serieEfetiva, bimestreEfetivo } = require('./calendario')
 const { montarApresentacaoPush, tokensPushValidos, consentimentoMensagensAtivo, tokenMorto } = require('./push')
@@ -73,6 +74,32 @@ function estadoPlanoFamilia(criancas, responsavel, agora) {
   const agendado = base.find(c => cartaoAgendado(c, agora))
   const metodo = cartao ? 'cartao' : pix ? 'pix' : agendado ? 'cartao_agendado' : null
   const pagante = !!(cartao || pix)
+
+  const filhosCartao = base.filter(c => ['ativa', 'agendada'].includes(c.assinaturaStatus))
+  const diagGravado = responsavel?.ajusteCartaoDiagnostico || null
+  const preapprovalRegistrado = !!resolverPreapprovalAtualFamilia({ responsavel, criancas })
+  const ajusteCartao = filhosCartao.length ? {
+    confirmado: diagGravado?.confirmado === true,
+    pendente: diagGravado?.confirmado !== true,
+    motivo: diagGravado?.motivo || (preapprovalRegistrado
+      ? 'aguardando_confirmacao_mp' : 'sem_preapproval_atual'),
+    textoAdmin: diagnosticarAjusteCartao({
+      temCartao: true,
+      preapprovalId: preapprovalRegistrado ? 'registrado' : null,
+      statusPreapproval: diagGravado?.statusPreapproval || null,
+      valorContratado: diagGravado?.valorContratado ?? null,
+      moedaContratada: diagGravado?.moedaContratada || 'BRL',
+      qtdFilhosAtivos: diagGravado?.qtdFilhosAtivos || Math.max(1, ativas.length),
+      periodo: diagGravado?.periodo || 'mensal',
+      erroMP: diagGravado?.motivo === 'erro_mp',
+    }).textoAdmin,
+    qtdFilhosAtivos: diagGravado?.qtdFilhosAtivos || Math.max(1, ativas.length),
+    valorAlvo: diagGravado?.valorAlvo || null,
+    periodo: diagGravado?.periodo || 'mensal',
+    temPreapprovalAtualRegistrado: preapprovalRegistrado,
+    statusPreapproval: diagGravado?.statusPreapproval || null,
+    atualizadoEm: iso(diagGravado?.atualizadoEm),
+  } : null
   return {
     pagante,
     metodo,
@@ -90,6 +117,7 @@ function estadoPlanoFamilia(criancas, responsavel, agora) {
     assinaturaCanceladaEm: iso(base.map(c => paraData(c.assinaturaCanceladaEm)).filter(Boolean).sort((a, b) => b - a)[0]),
     cartaoStatus: cartao?.assinaturaStatus || agendado?.assinaturaStatus || base[0]?.assinaturaStatus || null,
     primeiraCobrancaEm: iso(agendado?.primeiraCobrancaCartaoEm || agendado?.assinaturaCartaoInicio),
+    ajusteCartao,
   }
 }
 
@@ -120,6 +148,9 @@ function alertasFamilia({ status, plano, consentimentoDesligado, agora }) {
   const pixUltimo = plano.pixExpiraEmUltimo ? new Date(plano.pixExpiraEmUltimo) : null
   if (!plano.pagante && pixUltimo && pixUltimo <= agora) {
     alertas.push({ tipo: 'renovacao', texto: 'Não renovou: Pix venceu' })
+  }
+  if (plano.ajusteCartao?.pendente) {
+    alertas.push({ tipo: 'alteracao', texto: `Ajuste do cartão não confirmado: ${plano.ajusteCartao.textoAdmin}` })
   }
   if (consentimentoDesligado) {
     alertas.push({ tipo: 'alteracao', texto: 'Desligou as mensagens do EduPlay' })

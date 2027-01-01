@@ -350,3 +350,19 @@ test('alertas e relatório: pendente, não renovou, crianças e uso', () => {
   assert.equal(f.relatorio.usoIA.missoesFeitas, 7)
   assert.equal(filtrarFamilias([f], { filtro: 'pendentes' }).length, 1)
 })
+
+
+test('admin: ajuste cartão pendente aparece sem expor preapproval', () => {
+  const f = resumirFamilia({
+    uid: 'u-cartao', responsavel: { nomeResponsavel: 'Pai', email: 'p@x.com' },
+    criancas: [
+      { id: 'c1', nome: 'Onze', serie: '6ano', assinaturaAtiva: true, assinaturaStatus: 'ativa', plano: 'assinatura' },
+      { id: 'c2', nome: 'Riel', serie: '9ano', assinaturaAtiva: true, assinaturaStatus: 'ativa', plano: 'assinatura' },
+    ], progressos: {}, agora: AGORA,
+  })
+  assert.equal(f.plano.ajusteCartao.pendente, true)
+  assert.equal(f.plano.ajusteCartao.motivo, 'sem_preapproval_atual')
+  assert.match(f.plano.ajusteCartao.textoAdmin, /não há preapproval atual/)
+  assert.ok(f.alertas.some(a => /Ajuste do cartão não confirmado/.test(a.texto)))
+  assert.equal(JSON.stringify(f).includes('mpPreapproval'), false)
+})

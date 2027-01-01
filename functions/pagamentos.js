@@ -248,6 +248,69 @@ function decidirAjusteValorCartao({
   }
 }
 
+
+// Contas antigas podem ter o preapproval atual só no campo legado
+// mpPreapprovalId do responsável ou da criança. O sincronizador não
+// pode ignorar esse vínculo e ficar pendente para sempre; também não
+// usa o pendente como atual, porque pendente ainda não é cobrança.
+function resolverPreapprovalAtualFamilia({ responsavel = {}, criancas = [] } = {}) {
+  const candidatos = [
+    responsavel?.mpPreapprovalAtualId,
+    responsavel?.mpPreapprovalId,
+    ...(Array.isArray(criancas) ? criancas : [])
+      .filter((c) => c && c.status !== 'inativo')
+      .map((c) => c.mpPreapprovalId),
+  ]
+  const id = candidatos.find((v) => v !== undefined && v !== null && String(v).trim() !== '')
+  return id == null ? null : String(id)
+}
+
+const TEXTOS_DIAGNOSTICO_AJUSTE_CARTAO = {
+  sem_cartao: 'Sem cartão ativo/agendado nos campos da família.',
+  sem_preapproval_atual: 'Cartão aparece ativo/agendado, mas não há preapproval atual registrado para conferir no Mercado Pago.',
+  preapproval_status_invalido: 'Preapproval encontrado, mas o status no Mercado Pago não permite confirmar a próxima cobrança.',
+  valor_moeda_divergente: 'Valor ou moeda da preapproval diverge do plano da família; ajuste ainda não confirmado.',
+  aguardando_confirmacao_mp: 'Aguardando conferência/ajuste da preapproval no Mercado Pago.',
+  erro_mp: 'Mercado Pago recusou ou não respondeu à conferência/ajuste do valor.',
+  confirmado: 'Próxima cobrança confirmada no Mercado Pago.',
+}
+function diagnosticarAjusteCartao({
+  temCartao = false, preapprovalId = null, statusPreapproval = null,
+  valorContratado = null, moedaContratada = MOEDA_PLANO,
+  qtdFilhosAtivos = 1, periodo = 'mensal', erroMP = false,
+} = {}) {
+  const qtd = Math.max(1, Math.floor(Number(qtdFilhosAtivos)) || 1)
+  const periodoEfetivo = periodo === 'anual' ? 'anual' : 'mensal'
+  const valorAlvo = precoFamilia(qtd, periodoEfetivo)
+  let motivo = 'aguardando_confirmacao_mp'
+  if (!temCartao) motivo = 'sem_cartao'
+  else if (!preapprovalId) motivo = 'sem_preapproval_atual'
+  else if (erroMP) motivo = 'erro_mp'
+  else if (statusPreapproval &&
+      !['authorized', 'pending', 'paused'].includes(statusPreapproval)) {
+    motivo = 'preapproval_status_invalido'
+  } else if (statusPreapproval && valorContratado != null &&
+      (Number(valorContratado) !== valorAlvo || moedaContratada !== MOEDA_PLANO)) {
+    motivo = 'valor_moeda_divergente'
+  } else if (statusPreapproval && Number(valorContratado) === valorAlvo &&
+      moedaContratada === MOEDA_PLANO) {
+    motivo = 'confirmado'
+  }
+  return {
+    confirmado: motivo === 'confirmado',
+    pendente: temCartao && motivo !== 'confirmado',
+    motivo,
+    textoAdmin: TEXTOS_DIAGNOSTICO_AJUSTE_CARTAO[motivo],
+    qtdFilhosAtivos: qtd,
+    periodo: periodoEfetivo,
+    valorAlvo,
+    temPreapprovalAtualRegistrado: !!preapprovalId,
+    statusPreapproval: statusPreapproval || null,
+    valorContratado: valorContratado == null ? null : Number(valorContratado),
+    moedaContratada: moedaContratada || null,
+  }
+}
+
 // ── Histórico de Pix empilhado ───────────────────────────────────────
 // Fica no documento do responsável (servidor), nunca no da criança.
 // Cada segmento guarda base/fim/dias para estorno de qualquer compra
@@ -839,4 +902,7 @@ module.exports = {
   cancelamentoMPConcluido,
   avaliarDivergenciaPreapproval,
   decidirAjusteValorCartao,
+  resolverPreapprovalAtualFamilia,
+  diagnosticarAjusteCartao,
+  TEXTOS_DIAGNOSTICO_AJUSTE_CARTAO,
 }

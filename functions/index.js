@@ -11,6 +11,7 @@ const {
   refMascarada, hashCodigo, precoFamilia, primeiraCobrancaCartao,
   emailCheckoutCartao, contarFilhosAtivos, cancelamentoMPConcluido,
   avaliarDivergenciaPreapproval, decidirAjusteValorCartao,
+  resolverPreapprovalAtualFamilia, diagnosticarAjusteCartao,
 } = require('./pagamentos')
 const { normQuiz, validarQuiz, problemaDoExtra, problemaQualidadeQuiz, revisarMissaoIA, comoFazerEntregaResposta } = require('./validador')
 const { ordenarVideosPorSerie } = require('./videos')
@@ -2775,6 +2776,19 @@ async function registrarPagamentoRevisao({ tipo, id, motivo, recurso }) {
   }
 }
 
+
+async function gravarDiagnosticoAjusteCartao(uid, diagnostico) {
+  if (!uid || !diagnostico) return
+  const { textoAdmin, ...seguro } = diagnostico
+  await db.collection('responsaveis').doc(uid).set({
+    ajusteCartaoDiagnostico: {
+      ...seguro,
+      atualizadoEm: admin.firestore.FieldValue.serverTimestamp(),
+    },
+  }, { merge: true }).catch((err) =>
+    console.error('[ajusteCartao] diagnóstico não gravado:', err.message))
+}
+
 async function registrarCheckoutComRetry(args) {
   let ultimoErro = null
   for (let tentativa = 0; tentativa < 3; tentativa++) {
@@ -3203,7 +3217,7 @@ exports.atualizarSelecaoCartaoAgendado = onCall({ enforceAppCheck: EXIGIR_APP_CH
     const liberarTravaCheckout = await reivindicarCriacaoCheckout(request.auth.uid)
     try {
       const familia = await estadoPagamentoFamilia(request.auth.uid)
-      const preapprovalId = familia.responsavel.mpPreapprovalAtualId
+      const preapprovalId = resolverPreapprovalAtualFamilia(familia)
       const agendado = familia.criancas.find(c => cartaoAgendado(c, new Date()))
       if (!preapprovalId || !agendado || familia.primeiroPagamentoEm) {
         throw new HttpsError('failed-precondition',
@@ -4052,14 +4066,14 @@ async function reconciliarPagamentosMP() {
     if (responsaveis.empty) break
     for (const respDoc of responsaveis.docs) {
     const dados = respDoc.data()
-    const ids = [dados.mpPreapprovalAtualId, dados.mpPreapprovalPendenteId]
+    const ids = [dados.mpPreapprovalAtualId, dados.mpPreapprovalId, dados.mpPreapprovalPendenteId]
       .filter(Boolean)
     for (const preapprovalId of [...new Set(ids.map(String))]) {
       try {
         const assinatura = await buscarPreapprovalMP(preapprovalId)
         if (assinatura) {
           await aplicarEventoMP({ tipo: 'preapproval', recurso: assinatura })
-          if (String(preapprovalId) === String(dados.mpPreapprovalAtualId || '')) {
+          if ([dados.mpPreapprovalAtualId, dados.mpPreapprovalId].some(id => id && String(preapprovalId) === String(id))) {
             await ajustarValorCartaoFamiliaDiaria(respDoc, preapprovalId, assinatura)
           }
         }
@@ -5709,7 +5723,10 @@ exports.sincronizarTrialResponsavel = onCall({ enforceAppCheck: EXIGIR_APP_CHECK
         db.collection('responsaveis').doc(request.auth.uid).get(),
         db.collection('criancas').where('parentId', '==', request.auth.uid).get(),
       ])
-      const preapprovalId = respSnap.exists ? respSnap.data().mpPreapprovalAtualId : null
+      const preapprovalId = resolverPreapprovalAtualFamilia({
+        responsavel: respSnap.exists ? respSnap.data() : {},
+        criancas: criancasSnap.docs.map(d => d.data()),
+      })
       const ativos = criancasSnap.docs.filter(d => d.data().status !== 'inativo')
       const qtd = Math.max(1, ativos.length)
       const filhosComCartao = ativos.filter(d =>
@@ -5732,6 +5749,13 @@ exports.sincronizarTrialResponsavel = onCall({ enforceAppCheck: EXIGIR_APP_CHECK
         ajusteCartaoConfirmado: false,
         valorProximaCobrancaCartao: null,
         ajusteCartaoPendente: !!comCartao,
+        motivoAjusteCartao: comCartao && !preapprovalId ? 'sem_preapproval_atual' : null,
+      }
+      if (comCartao && !preapprovalId) {
+        await gravarDiagnosticoAjusteCartao(request.auth.uid, diagnosticarAjusteCartao({
+          temCartao: true, preapprovalId: null, qtdFilhosAtivos: qtd,
+          periodo: ajusteCartao.periodo,
+        }))
       }
       const responsavel = respSnap.exists ? respSnap.data() : {}
       const todas = criancasSnap.docs.map(d => ({ id: d.id, ...d.data() }))
@@ -5795,6 +5819,7 @@ exports.sincronizarTrialResponsavel = onCall({ enforceAppCheck: EXIGIR_APP_CHECK
           ajusteCartaoConfirmado: confirmado,
           valorProximaCobrancaCartao: confirmado ? valorSelecionado : null,
           ajusteCartaoPendente: !confirmado,
+          motivoAjusteCartao: confirmado ? null : (!preapprovalId ? 'sem_preapproval_atual' : 'aguardando_confirmacao_mp'),
         }
       }
       if (!selecaoAgendadaValendo && preapprovalId && comCartao) {
@@ -5834,7 +5859,13 @@ exports.sincronizarTrialResponsavel = onCall({ enforceAppCheck: EXIGIR_APP_CHECK
           ajusteCartaoConfirmado: true,
           valorProximaCobrancaCartao: novoValor,
           ajusteCartaoPendente: false,
+          motivoAjusteCartao: null,
         }
+        await gravarDiagnosticoAjusteCartao(request.auth.uid, diagnosticarAjusteCartao({
+          temCartao: true, preapprovalId, statusPreapproval: assinatura.status,
+          valorContratado: novoValor, moedaContratada: 'BRL',
+          qtdFilhosAtivos: qtd, periodo,
+        }))
         if (ajusteConfirmadoMP.precisaAjuste) {
           avisoPreco = `Valor da próxima cobrança no cartão ajustado para ${qtd} ${qtd === 1 ? 'filho' : 'filhos'}.`
         }
@@ -5850,8 +5881,27 @@ exports.sincronizarTrialResponsavel = onCall({ enforceAppCheck: EXIGIR_APP_CHECK
         }
       }
       avisoPreco = 'Não consegui ajustar o valor da próxima cobrança agora; a conferência diária vai tentar de novo.'
-      const respSnap = await db.collection('responsaveis').doc(request.auth.uid).get().catch(() => null)
-      const preapprovalId = respSnap?.exists ? respSnap.data().mpPreapprovalAtualId : null
+      const [respSnap, criancasErroSnap] = await Promise.all([
+        db.collection('responsaveis').doc(request.auth.uid).get().catch(() => null),
+        db.collection('criancas').where('parentId', '==', request.auth.uid).get().catch(() => null),
+      ])
+      const preapprovalId = resolverPreapprovalAtualFamilia({
+        responsavel: respSnap?.exists ? respSnap.data() : {},
+        criancas: criancasErroSnap?.docs?.map(d => d.data()) || [],
+      })
+      const estadoErro = estadoEscolha.assinaturaFamilia || {}
+      const motivoErro = !preapprovalId ? 'sem_preapproval_atual' : 'erro_mp'
+      if (estadoEscolha.assinaturaFamilia) {
+        estadoEscolha.assinaturaFamilia = {
+          ...estadoEscolha.assinaturaFamilia,
+          motivoAjusteCartao: motivoErro,
+        }
+      }
+      await gravarDiagnosticoAjusteCartao(request.auth.uid, diagnosticarAjusteCartao({
+        temCartao: true, preapprovalId, erroMP: !!preapprovalId,
+        qtdFilhosAtivos: estadoErro.qtdFilhosAtivos || 1,
+        periodo: estadoErro.periodo || 'mensal',
+      }))
       if (preapprovalId) {
         await registrarPagamentoRevisao({ tipo: 'preapproval', id: preapprovalId, motivo: 'ajuste_valor_filhos_falhou', recurso: null })
       }

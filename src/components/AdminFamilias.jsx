@@ -667,6 +667,7 @@ export default function AdminFamilias({ c }) {
                   )}
                   {f.plano?.trial?.inicio && <> · Teste: início {dataCurta(f.plano.trial.inicio)} · fim {dataCurta(f.plano.trial.fim)}{f.plano.trial.ativo ? ` · dia ${f.plano.trial.diaAtual} de 5 · faltam ${Math.max(0, 6 - f.plano.trial.diaAtual)} dia(s) útil(eis) contando hoje` : " · encerrado"}</>}
                   {f.plano?.pagante && <> · Pagante {f.plano.metodo === "pix" ? `Pix até ${dataCurta(f.plano.pixExpiraEm)}` : "cartão"}</>}
+                  {f.plano?.ajusteCartao && <><br />{f.plano.ajusteCartao.confirmado ? "✅" : "⚠️"} Ajuste do cartão: {f.plano.ajusteCartao.textoAdmin}{f.plano.ajusteCartao.valorAlvo ? ` Valor alvo R$ ${f.plano.ajusteCartao.valorAlvo}/${f.plano.ajusteCartao.periodo === "anual" ? "ano" : "mês"} para ${f.plano.ajusteCartao.qtdFilhosAtivos} filho(s).` : ""}</>}
                   {!f.plano?.pagante && !f.plano?.trial?.ativo && f.tipo === "familia" && <> · Sem plano pago vigente</>}
                 </p>
                 {f.relatorio && (
