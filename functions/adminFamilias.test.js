@@ -366,3 +366,82 @@ test('admin: ajuste cartão pendente aparece sem expor preapproval', () => {
   assert.ok(f.alertas.some(a => /Ajuste do cartão não confirmado/.test(a.texto)))
   assert.equal(JSON.stringify(f).includes('mpPreapproval'), false)
 })
+
+test('admin separa cadastro/teste da família da entrada de cada filho', () => {
+  const f = resumirFamilia({
+    uid: 'familia-antiga',
+    responsavel: {
+      nomeResponsavel: 'Thiago', email: 'thiago@exemplo.com', status: 'ativo',
+      criadoEm: ts('2026-05-15T09:00:00-03:00'),
+      trialInicio: ts('2026-05-15T09:00:00-03:00'),
+    },
+    criancas: [
+      {
+        id: 'riel', nome: 'Riel', serie: '9ano', serieAno: 2026, status: 'ativo',
+        criadoEm: ts('2026-12-30T10:00:00-03:00'),
+        acessoAte: ts('2027-01-29T09:00:00-03:00'),
+      },
+      {
+        id: 'onze', nome: 'Onze', serie: '6ano', serieAno: 2026, status: 'ativo',
+        criadoEm: ts('2026-05-15T09:00:00-03:00'),
+        assinaturaAtiva: true, assinaturaStatus: 'ativa',
+        assinaturaInicio: ts('2026-12-23T09:00:00-03:00'),
+      },
+    ],
+    agora: new Date('2026-12-31T23:36:00-03:00'),
+  })
+  assert.equal(f.cadastroFamiliaOrigem, 'responsavel')
+  assert.match(f.cadastroFamiliaEm, /^2026-05-15T12:00:00/)
+  assert.match(f.plano.trial.inicio, /^2026-05-15T12:00:00/)
+  assert.deepEqual(f.filhos.map(x => x.nome), ['Onze', 'Riel'])
+  assert.match(f.filhos[0].entradaEm, /^2026-05-15T12:00:00/)
+  assert.match(f.filhos[1].entradaEm, /^2026-12-30T13:00:00/)
+  assert.equal(f.filhos[1].acessoCodigo, 'plano_pago_familia')
+  assert.equal(f.relatorio.filhos[1].entradaEm, f.filhos[1].entradaEm)
+  assert.equal(f.relatorio.trialInicio, f.plano.trial.inicio)
+})
+
+test('filho novo durante teste herda fim da família e sem data não inventa entrada', () => {
+  const f = resumirFamilia({
+    uid: 'familia-teste',
+    responsavel: {
+      nomeResponsavel: 'Maria', email: 'maria@exemplo.com', status: 'ativo',
+      trialInicio: ts('2026-12-28T09:00:00-03:00'),
+    },
+    criancas: [
+      { id: 'a', nome: 'Ana', serie: '6ano', serieAno: 2026, status: 'ativo', criadoEm: ts('2026-12-28T09:00:00-03:00') },
+      { id: 'b', nome: 'Bia', serie: '7ano', serieAno: 2026, status: 'ativo', criadoEm: ts('2026-12-30T09:00:00-03:00') },
+      { id: 'c', nome: 'Caio', serie: '8ano', serieAno: 2026, status: 'ativo' },
+    ],
+    agora: new Date('2026-12-30T15:00:00-03:00'),
+  })
+  assert.equal(f.cadastroFamiliaOrigem, 'primeiro_filho')
+  assert.equal(f.plano.trial.ativo, true)
+  assert.equal(f.filhos.find(x => x.nome === 'Bia').acessoCodigo, 'teste_gratis_familia')
+  const caio = f.filhos.find(x => x.nome === 'Caio')
+  assert.equal(caio.entradaEm, null)
+  assert.equal(caio.entradaRegistrada, false)
+  assert.equal(f.filhos.at(-1).nome, 'Caio')
+})
+
+test('admin marca guardado fora do acesso sem apagar data de entrada', () => {
+  const f = resumirFamilia({
+    uid: 'familia-tres',
+    responsavel: {
+      nomeResponsavel: 'João', email: 'joao@exemplo.com', status: 'ativo',
+      criadoEm: ts('2026-11-01T09:00:00-03:00'),
+      trialInicio: ts('2026-11-01T09:00:00-03:00'),
+    },
+    criancas: [
+      { id: 'a', nome: 'Ana', serie: '6ano', status: 'ativo', criadoEm: ts('2026-11-01T09:00:00-03:00'), assinaturaAtiva: true, assinaturaStatus: 'ativa', assinaturaInicio: ts('2026-11-10T09:00:00-03:00') },
+      { id: 'b', nome: 'Bia', serie: '7ano', status: 'ativo', criadoEm: ts('2026-11-02T09:00:00-03:00'), acessoAte: ts('2027-01-10T09:00:00-03:00') },
+      { id: 'c', nome: 'Caio', serie: '8ano', status: 'inativo', inativadoMotivo: 'escolha_primeiro_pagamento', criadoEm: ts('2026-11-03T09:00:00-03:00') },
+    ],
+    agora: AGORA,
+  })
+  const caio = f.filhos.find(x => x.nome === 'Caio')
+  assert.equal(caio.guardado, true)
+  assert.equal(caio.acessoTexto, 'Perfil guardado (sem acesso)')
+  assert.match(caio.entradaEm, /^2026-11-03T12:00:00/)
+  assert.equal(f.relatorio.criancasGuardadas, 1)
+})
