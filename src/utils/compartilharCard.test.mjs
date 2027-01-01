@@ -1,7 +1,29 @@
-import { test } from "node:test";
+import { test, before } from "node:test";
 import assert from "node:assert";
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { CARDS_POR_PUBLICO, escolherCard } from "./compartilharCard.js";
+
+// Os JPGs são gerados no build (scripts/gerar-imagens.mjs) e não são
+// versionados. Num clone limpo, o teste gera pelo mesmo pipeline
+// oficial antes de conferir os arquivos reais — sem pular a checagem
+// de existência/tamanho e sem inventar imagem de reserva.
+before(() => {
+  const raiz = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+  const faltando = Object.values(CARDS_POR_PUBLICO).flat().some((caminho) => {
+    const arquivo = join(raiz, "public", caminho);
+    return !existsSync(arquivo) || statSync(arquivo).size <= 20000;
+  });
+  if (faltando) {
+    execFileSync(process.execPath, ["scripts/gerar-imagens.mjs"], {
+      cwd: raiz,
+      stdio: "inherit",
+      timeout: 180000,
+    });
+  }
+});
 
 // Cards de imagem por público (planta crescendo): cada público tem pelo
 // menos 2 imagens diferentes, os arquivos existem em public/cards e o
@@ -13,8 +35,10 @@ test("cada público tem pelo menos 2 cards diferentes e os arquivos existem", ()
     assert.equal(new Set(cards).size, cards.length, `cards repetidos em ${publico}`);
     for (const caminho of cards) {
       const arquivo = new URL(`../../public${caminho}`, import.meta.url);
-      assert.ok(existsSync(arquivo), `falta ${caminho} (rode scripts/gerar-cards-compartilhar.py)`);
+      assert.ok(existsSync(arquivo), `falta ${caminho} mesmo após scripts/gerar-imagens.mjs`);
       assert.ok(statSync(arquivo).size > 20000, `${caminho} pequeno demais`);
+      const bytes = readFileSync(arquivo);
+      assert.deepEqual([...bytes.subarray(0, 3)], [0xff, 0xd8, 0xff], `${caminho} não é JPEG`);
     }
   }
 });

@@ -20,4 +20,8 @@ public/firebase-messaging-sw.js
 
 # Gerados no build (scripts/gerar-imagens.mjs)
 public/icons/badge-96.png
+public/icons/icon-push-512.png
 public/version.json
+public/og-card-v3.jpg
+public/cards/*.jpg
+public/push/*.jpg

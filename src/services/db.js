@@ -724,6 +724,9 @@ export async function verificarTrial(codigoAcesso) {
   if (!snap.exists()) return { ativo: false, diasRestantes: 0 };
 
   const dados = snap.data() || {};
+  if (dados.status === "inativo") {
+    return { ativo: false, diasRestantes: 0, expirado: true, inativo: true };
+  }
 
   const plano = planoAtivoCliente(dados);
   if (plano.ativo) {

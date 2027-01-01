@@ -157,6 +157,8 @@ function pixValido(dados, agora = new Date()) {
 // (famílias antigas, antes da sincronização).
 function planoValido(dados, agora = new Date(), opcoes = {}) {
   if (!dados || typeof dados !== 'object') return false
+  // Perfil guardado/inativo nunca acessa, nem pelo restante do trial.
+  if (dados.status === 'inativo') return false
 
   // 1. Cartão: assinatura recorrente autorizada no Mercado Pago.
   if (cartaoAtivo(dados, agora)) return true
@@ -217,4 +219,17 @@ function planoValido(dados, agora = new Date(), opcoes = {}) {
   return diasUteisTrial(trialInicio, agora) < 5
 }
 
-module.exports = { planoValido, diasUteisTrial, fimTrial, fimTrialDaCrianca, paraData, inicioCartao, cartaoAtivo, cartaoAgendado, cartaoCanceladoComAcesso, expiracaoPix, pixValido }
+// Período efetivamente pago vigente, sem contar trial nem cartão
+// apenas agendado. Usado para reativar perfil guardado.
+function planoPagoValido(dados, agora = new Date()) {
+  if (!dados || dados.status === 'inativo') return false
+  if (cartaoAtivo(dados, agora) || cartaoCanceladoComAcesso(dados, agora)) return true
+  if (pixValido(dados, agora)) return true
+  if (['refunded', 'charged_back', 'in_mediation'].includes(dados.pixStatus)) return false
+  if (['reembolsada', 'chargeback', 'mediacao'].includes(dados.cartaoCobrancaStatus)) return false
+  const ponte = paraData(dados.acessoAte)
+  return !!ponte && ponte.getTime() > agora.getTime() &&
+    dados.assinaturaStatus !== 'agendada'
+}
+
+module.exports = { planoValido, planoPagoValido, diasUteisTrial, fimTrial, fimTrialDaCrianca, paraData, inicioCartao, cartaoAtivo, cartaoAgendado, cartaoCanceladoComAcesso, expiracaoPix, pixValido }

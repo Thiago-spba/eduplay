@@ -74,7 +74,7 @@ export function planoAtivoCliente(dados, agora = new Date()) {
     ativo: false, tipo: null, diasRestantes: null, expiraEm: null,
     cartaoAgendado: false, primeiraCobrancaEm: null, ponteTipo: null,
   };
-  if (!dados || typeof dados !== "object") return vazio;
+  if (!dados || typeof dados !== "object" || dados.status === "inativo") return vazio;
 
   const inicioCartao = inicioCartaoCliente(dados);
   const agendado = dados.assinaturaStatus === "agendada" &&
