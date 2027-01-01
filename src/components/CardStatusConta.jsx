@@ -1,27 +1,31 @@
 import { statusConta } from "../utils/statusConta";
 
 // Card de status da conta no topo do painel do responsável.
-// Três estados: teste grátis ativo, conta ativa, conta pendente.
+// Estados: teste grátis ativo, conta ativa, conta pendente e erro
+// ao conferir o teste (erro não vira "pendente": oferece retry).
 // Responsivo: largura total, quebra em telas estreitas, claro/escuro
 // pelas cores do tema (c) recebidas do painel.
 const VISUAL = {
   teste: { icone: "🌱", selo: "TESTE GRÁTIS" },
   ativa: { icone: "✅", selo: "PLANO ATIVO" },
   pendente: { icone: "⏳", selo: "SEM PLANO" },
+  erro: { icone: "⚠️", selo: "CONFERIR DE NOVO" },
 };
 
-export default function CardStatusConta({ c, escuro, planoAtivo, diasTrial, precoTexto, aoAssinar }) {
-  const s = statusConta({ planoAtivo, diasTrial });
+export default function CardStatusConta({ c, escuro, planoAtivo, diasTrial, erroTrial = false, aoTentarDeNovo, precoTexto, aoAssinar }) {
+  const s = statusConta({ planoAtivo, diasTrial, erroTrial });
   if (!s) return null;
   const v = VISUAL[s.tipo];
-  const cor = s.tipo === "pendente" ? "#D97706" : c.accent;
-  const fundo = escuro ? c.card : s.tipo === "pendente" ? "#FFFBEB" : "#ECFDF5";
+  const cor = s.tipo === "pendente" || s.tipo === "erro" ? "#D97706" : c.accent;
+  const fundo = escuro ? c.card : s.tipo === "pendente" || s.tipo === "erro" ? "#FFFBEB" : "#ECFDF5";
   const detalhe =
     s.tipo === "teste"
       ? `Restam ${s.diasRestantes} ${s.diasRestantes === 1 ? "dia útil" : "dias úteis"} de teste grátis. Depois, é só assinar para continuar.`
       : s.tipo === "ativa"
         ? "Seu plano está vigente e as missões estão liberadas."
-        : `Falta adquirir um plano para liberar as missões${precoTexto ? ` — ${precoTexto}` : ""}, no Pix ou cartão.`;
+        : s.tipo === "erro"
+          ? "A conexão falhou ao conferir. Isso não quer dizer que seu teste acabou nem que falta plano: toque em Tentar de novo."
+          : `Falta adquirir um plano para liberar as missões${precoTexto ? ` — ${precoTexto}` : ""}, no Pix ou cartão.`;
   return (
     <section
       aria-label={`Status da conta: ${s.titulo}`}
@@ -55,7 +59,7 @@ export default function CardStatusConta({ c, escuro, planoAtivo, diasTrial, prec
       </div>
       {s.tipo !== "ativa" && (
         <button
-          onClick={aoAssinar}
+          onClick={s.tipo === "erro" ? aoTentarDeNovo : aoAssinar}
           style={{
             flex: "1 1 180px", maxWidth: 280, padding: "13px 18px",
             borderRadius: 999, border: "none", background: cor,
@@ -63,7 +67,7 @@ export default function CardStatusConta({ c, escuro, planoAtivo, diasTrial, prec
             cursor: "pointer", fontFamily: "'Nunito', sans-serif",
           }}
         >
-          {s.tipo === "pendente" ? "Adquirir um plano" : "Assinar agora"}
+          {s.tipo === "erro" ? "Tentar de novo" : s.tipo === "pendente" ? "Adquirir um plano" : "Assinar agora"}
         </button>
       )}
     </section>

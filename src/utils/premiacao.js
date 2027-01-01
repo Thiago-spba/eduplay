@@ -419,3 +419,13 @@ export function historicoDaAvaliacao(avaliacao, hojeISO) {
 export function textoPremioValido(premio) {
   return textoLegadoPremio(premio).length >= 3;
 }
+
+/**
+ * Edição da premiação só com a configuração carregada do servidor.
+ * Se a carga falhou, o rascunho na tela está vazio e NÃO é a
+ * configuração real: editar/salvar/excluir a partir dele apagaria o
+ * prêmio (e a foto) já combinados. Bloqueia até carregar de novo.
+ */
+export function podeEditarPremiacao({ carregando = false, erroCarga = false, salvando = false } = {}) {
+  return !carregando && !erroCarga && !salvando;
+}

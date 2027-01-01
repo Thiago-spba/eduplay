@@ -476,7 +476,7 @@ export default function CodigoPage({ onRegister, onVoltar, mostrarDemo = true })
             textAlign: "center",
           }}
         >
-          <div style={{ fontSize: "1.8rem", marginBottom: 8 }}>🎮</div>
+          <div style={{ fontSize: "1.8rem", marginBottom: 8 }}>🌱</div>
           <h3
             style={{
               fontFamily: "'Fredoka', sans-serif",

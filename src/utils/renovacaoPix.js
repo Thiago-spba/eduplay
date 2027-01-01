@@ -29,7 +29,7 @@ export function avisoRenovacaoPix({ plano, nome, nomes = null, familiaTemCartao 
     selo,
     titulo: `Não deixe ${primeiroNome} perder o ritmo que ${plural ? "conquistaram" : "conquistou"}`,
     texto: `Você acompanhou de perto: cada missão feita virou confiança para a próxima. Seu Pix termina em ${prazo}, mas ${primeiroNome} não ${plural ? "precisam" : "precisa"} parar bem agora.`,
-    textoCartao: "Ativando no cartão, você garante a continuidade sem precisar lembrar de renovar todo mês. A primeira cobrança só entra quando o Pix acabar — nada de pagar duas vezes pelo mesmo período. E, se um dia precisar parar, cancela quando quiser, sem fidelidade.",
+    textoCartao: "Ativando no cartão, você garante a continuidade sem precisar lembrar de renovar todo mês. A primeira cobrança só entra quando o Pix acabar — nada de pagar duas vezes pelo mesmo período. E, se um dia precisar parar, o pedido de cancelamento é feito no painel, em Assinar, sem fidelidade nem multa.",
     botaoCartao: `Quero manter ${primeiroNome} no ritmo`,
     botaoPix: "Prefiro renovar no Pix",
     nota: "No Pix, os dias que ainda restam são somados. Você não perde nenhum.",

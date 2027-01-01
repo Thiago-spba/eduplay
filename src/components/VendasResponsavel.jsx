@@ -58,15 +58,14 @@ const PERGUNTAS = [
   ["Funciona no celular?", "Sim. Funciona no navegador do celular, do tablet ou do computador. Também dá para colocar um atalho na tela inicial, como um aplicativo, sem baixar de uma loja de aplicativos."],
   ["Tenho mais de um filho. E agora?", `O plano é da família para até 3 filhos ativos: ${tabelaPrecosTexto()}. Cada um recebe o próprio link, num painel só. O teste grátis é uma única vez por responsável e cobre até 3 filhos cadastrados durante os mesmos 5 dias úteis; por isso, cadastre todos nesse período. Filho adicionado depois do fim do teste entra somente com o plano pago da família, sem novo teste grátis. Antes do primeiro pagamento aprovado, quem tem 2 ou 3 filhos ativos escolhe em Assinar quem continua no plano pago (1, 2 ou 3). Quem não for mantido só é inativado depois da confirmação do pagamento — no cartão agendado durante o teste, só depois da primeira cobrança aprovada, e a escolha pode mudar até lá. Esse perfil fica guardado, fora do preço e sem acesso, com perfil, missões, progresso, foto e código preservados; não é exclusão definitiva. Depois, com plano pago vigente, ele pode ser reativado com o progresso, sem novo teste grátis e sem diferença do período já pago: o preço ajusta na próxima cobrança do cartão ou na renovação do Pix. Depois do primeiro pagamento aprovado, remover definitivamente um perfil só é possível após 1 mês pagante. Filho adicionado ou reativado depois entra no plano atual sem cobrança proporcional agora: no cartão o valor ajusta na próxima cobrança e no Pix na renovação. Filho inativo não entra no preço.`],
   ["O e-mail do Mercado Pago pode ser diferente do login?", "Sim. No cartão, informe o e-mail da conta do Mercado Pago onde o cartão será cadastrado; ele pode ser diferente do e-mail usado para entrar no EduPlay."],
-  ["Se eu cadastrar o cartão durante os 5 dias grátis, perco o teste?", "Não. O teste continua até o fim e a primeira cobrança fica agendada para depois dele, sem sobrepor os dias gratuitos. Cancelar o cartão agendado também não apaga os dias grátis restantes."],
-  ["Como cancelo?", "Você pode cancelar quando quiser, sem fidelidade e sem multa, no painel do responsável, aba Assinar, em “Cancelar plano ou pedir reembolso” (ou pelo Mercado Pago). No cartão, não há nova cobrança e o acesso continua até o fim do período já pago. No Pix, não há renovação automática: cada pagamento soma o período contratado (30 dias no mensal, 365 no anual) ao que ainda resta, e você renova somente se quiser. Se ativar o cartão durante o teste grátis, o Pix ou outro período já pago, a primeira cobrança só acontece quando esse período acabar, sem pagar duas vezes pelo mesmo tempo. Desativar a conta cancela a assinatura no cartão no Mercado Pago; dias de Pix já pagos continuam correndo durante a desativação. Pagando durante os 5 dias grátis, o período pago só começa depois do teste. Se uma cobrança no cartão for recusada, há 3 dias de carência para regularizar; depois o acesso pausa até o pagamento ser confirmado. Se você ativar os avisos no celular, lembramos no máximo duas vezes por dia (10h e 18h) durante a carência, e paramos assim que regularizar."],
+  ["Se eu cadastrar o cartão durante os 5 dias úteis grátis, perco o teste?", "Não. O teste continua até o fim e a primeira cobrança fica agendada para depois dele, sem sobrepor os dias gratuitos. Cancelar o cartão agendado também não apaga os dias grátis restantes."],
+  ["Como cancelo?", "Sem fidelidade e sem multa. O pedido de cancelamento é feito no painel do responsável, aba Assinar, em “Cancelar plano ou pedir reembolso”, respondendo algumas perguntas rápidas para a equipe entender o motivo e analisar o pedido. Aprovado o cancelamento no cartão, não há nova cobrança e o acesso continua até o fim do período já pago. No Pix, não há renovação automática: cada pagamento soma o período contratado (30 dias no mensal, 365 no anual) ao que ainda resta, e você renova somente se quiser. Se ativar o cartão durante o teste grátis, o Pix ou outro período já pago, a primeira cobrança só acontece quando esse período acabar, sem pagar duas vezes pelo mesmo tempo. Desativar a conta cancela a assinatura no cartão no Mercado Pago; dias de Pix já pagos continuam correndo durante a desativação. Pagando durante os 5 dias úteis grátis, o período pago só começa depois do teste. Se uma cobrança no cartão for recusada, há 3 dias de carência para regularizar; depois o acesso pausa até o pagamento ser confirmado. Se você ativar os avisos no celular, lembramos no máximo duas vezes por dia (10h e 18h) durante a carência, e paramos assim que regularizar."],
   ["Renovei a chave de entrada por 180 dias. Já está liberado para estudar?", "Não. A chave de entrada é só o código/link que abre o aplicativo, por segurança — ela não libera missões. Quem libera missões novas é o plano: o período grátis de 5 dias úteis ou a assinatura. Sem plano ativo, as missões novas ficam bloqueadas até assinar, mesmo com a chave válida."],
   ["Preciso dar um prêmio para meu filho estudar?", "Não. A premiação é opcional. Se você quiser, em Config dá para combinar um prêmio por filho ou um prêmio para a família toda, com meta de 24, 32 ou 40 dias de estudo no bimestre. Um dia conta quando a criança conclui pelo menos 1 missão; não exige nota perfeita nem 100% das missões. Fim de semana, feriado e férias sem missão não prejudicam. A entrega do prêmio é combinada por você, fora do EduPlay."],
-  ["Como funciona a garantia?", "Se seu filho fizer as 3 missões diárias em todos os dias úteis dos primeiros 30 dias após o primeiro pagamento e você não notar evolução, peça o reembolso em até 7 dias após o fim desse período: devolvemos o valor pago em até 10 dias úteis, pelo mesmo meio de pagamento. Condições completas nos Termos de Uso."],
+  ["Como funciona a garantia?", "Se cada filho mantido no plano fizer as 3 missões diárias em todos os dias úteis dos primeiros 30 dias corridos após o primeiro pagamento e você não notar evolução, peça o reembolso em até 7 dias corridos após o fim desse período, no painel, em Assinar: devolvemos o valor pago nesse período em até 10 dias úteis, pelo mesmo meio de pagamento. Condições completas nos Termos de Uso."],
 ];
 
 const EM_BREVE = [
-  ["📝", "Simulado ETEC e IFSP", "Para quem está no 9º ano: questões no formato das provas de entrada do ensino médio técnico, com nota para acompanhar a evolução."],
   ["🎨", "Desenhos interativos", "Figuras, mapas e linhas do tempo interativos para ajudar a visualizar o conteúdo."],
 ];
 
@@ -125,11 +124,12 @@ export default function VendasResponsavel({ tema, onComecar, onDemo }) {
           </p>
           <p style={{ margin: "0 0 10px", fontSize: "0.8rem", color: p.sub, lineHeight: 1.55 }}>Para 1 filho · Cartão ou Pix · Sem fidelidade<br />Plano família: 2 filhos {precoTexto(2)} · 3 filhos {precoTexto(3)}<br />Anual: {precoTexto(1, "anual")} (1 filho) · {precoTexto(2, "anual")} (2) · {precoTexto(3, "anual")} (3)</p>
           <div style={{ background: "#FFD70018", border: "1.5px solid #FFD70066", borderRadius: 12, padding: "8px 10px", fontSize: "0.78rem", color: p.texto, lineHeight: 1.5 }}>
-            🛡️ <strong>Garantia de 30 dias, com condições:</strong> se seu filho fizer as 3
-            missões diárias em todos os dias úteis dos primeiros 30 dias após
-            o primeiro pagamento e você não notar evolução, peça o reembolso
-            em até 7 dias após o fim desse período e devolvemos o valor pago
-            em até 10 dias úteis.{" "}
+            🛡️ <strong>Garantia de 30 dias, com condições:</strong> se cada filho
+            mantido no plano fizer as 3 missões diárias em todos os dias úteis
+            dos primeiros 30 dias corridos após o primeiro pagamento e você
+            não notar evolução, peça o reembolso em até 7 dias corridos após
+            o fim desse período e devolvemos o valor pago nesse período em
+            até 10 dias úteis.{" "}
             <a href="/termos" style={{ color: "inherit", fontWeight: 800 }}>
               Condições nos Termos de Uso
             </a>
@@ -157,7 +157,7 @@ export default function VendasResponsavel({ tema, onComecar, onDemo }) {
             color: p.verde, fontWeight: 900, fontSize: "0.95rem", cursor: "pointer", fontFamily: "'Nunito', sans-serif",
           }}
         >
-          🎮 Experimentar uma mini-missão agora — sem cadastro
+          🎯 Experimentar uma mini-missão agora — sem cadastro
         </button>
       )}
 

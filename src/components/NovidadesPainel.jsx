@@ -2,7 +2,6 @@
 const CONTATO_EMAIL = "contato@olloapp.com.br";
 
 const EM_BREVE = [
-  ["📝", "Simulado ETEC e IFSP", "Para quem está no 9º ano: provas no estilo do vestibulinho, rumo ao ensino médio técnico, com nota e evolução mês a mês."],
   ["🎨", "Desenhos interativos", "Figuras, mapas e linhas do tempo que se mexem para explicar o conteúdo."],
 ];
 

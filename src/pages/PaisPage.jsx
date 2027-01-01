@@ -20,7 +20,7 @@ import { validarArquivoFoto, mensagemErroFoto, fotoParaDataUrl } from "../utils/
 import { textoChaveEntrada, textoPlano, textoAssinaturaAgendada } from "../utils/textoAcesso";
 import { avisoRenovacaoPix } from "../utils/renovacaoPix";
 import { avisoCarenciaCartao } from "../utils/carenciaCartao";
-import { avisoTrialCadastro } from "../utils/avisoTrialCadastro";
+import { avisoTrialCadastro, fraseTrialAssinar } from "../utils/avisoTrialCadastro";
 import { nomesLista, selecaoInicialPrimeiroPagamento, alternarFilhoSelecionado, resumoSelecao } from "../utils/escolhaFilhosCliente";
 import { resumoAssinaturaFamilia } from "../utils/resumoAssinaturaFamilia";
 import { agregarHistoricoOrientacao, sugestoesOrientacao, montarTextoWhatsAppOrientacao, montarTextoWhatsAppUltimaOrientacao } from "../utils/orientacaoFamilia";
@@ -2997,7 +2997,7 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
       return;
     }
     if (metodo === "pix" && !validarEmailPagamento(emailFinal).ok) {
-      setErro("Informe um e-mail válido para continuar — o recibo e a confirmação do pagamento são enviados para ele.");
+      setErro("Informe um e-mail válido para continuar — ele é usado para gerar o Pix no Mercado Pago.");
       return;
     }
     pagandoRef.current = true;
@@ -3152,7 +3152,7 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
             alignItems: "flex-end",
           }}
         >
-          {["Cancele quando quiser", "Sem fidelidade", metodo === "pix" ? "Libera após o Pix" : pixVigenteAte ? "Sem cobrança duplicada" : "Libera após o cartão"].map(
+          {["Sem fidelidade nem multa", "Pedido de cancelamento no painel", metodo === "pix" ? "Libera após o Pix" : pixVigenteAte ? "Sem cobrança duplicada" : "Libera após o cartão"].map(
             (t) => (
               <span
                 key={t}
@@ -3283,7 +3283,7 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
           >
             {pixVencido ? "⚠️ Pix vencido — gere um novo código" : "⚡ Pix gerado — pague agora"}
           </p>
-          {pixData.qrCodeBase64 && (
+          {!pixVencido && pixData.qrCodeBase64 && (
             <img
               src={`data:image/png;base64,${pixData.qrCodeBase64}`}
               alt="QR Code Pix"
@@ -3320,7 +3320,7 @@ function CardAssinaturaCompacto({ c, e, filho, functions, userPai, qtdFilhos = 1
             {pixData.mantidosNomes?.length ? ` Continua: ${nomesLista(pixData.mantidosNomes)}.` : ""}
             {pixData.naoMantidosNomes?.length ? ` Só depois da confirmação, ${nomesLista(pixData.naoMantidosNomes)} ficará guardado, fora do preço e sem acesso, com perfil e progresso preservados.` : ""}
           </p>
-          {pixData.qrCode && (
+          {!pixVencido && pixData.qrCode && (
             <p
               style={{
                 fontSize: "0.68rem",
@@ -3630,6 +3630,9 @@ export default function PaisPage({ userPai, timer }) {
   const [diagGabaritoAberto, setDiagGabaritoAberto] = useState(false);
   const [diasTrial, setDiasTrial] = useState(null);
   const [trialCarregado, setTrialCarregado] = useState(false);
+  // Erro ao conferir o teste NÃO é conta pendente: card de erro com
+  // retry, e o painel não bloqueia como se o teste tivesse acabado.
+  const [erroTrial, setErroTrial] = useState(false);
   const [autoMissoes, setAutoMissoes] = useState(false);
   const [pixDiasRestantes, setPixDiasRestantes] = useState(null);
   const [pixExpirado, setPixExpirado] = useState(false);
@@ -3740,7 +3743,7 @@ export default function PaisPage({ userPai, timer }) {
   // diagnóstica, missões, relatório, orientação, resumos): ficam o
   // status da conta, as mensagens do EduPlay e o caminho para
   // adquirir um plano. Config também some: sem plano, nada do serviço.
-  const contaPendente = trialCarregado && (diasTrial ?? 0) === 0 &&
+  const contaPendente = trialCarregado && !erroTrial && (diasTrial ?? 0) === 0 &&
     !filhos.some((f) => { const p = planoAtivoCliente(f); return p.ativo || p.cartaoAgendado; });
   // Cancelar/reembolsar só existe para quem tem plano pago ativo ou
   // cartão agendado. Conta pendente e trial sem plano não veem a
@@ -3763,6 +3766,16 @@ export default function PaisPage({ userPai, timer }) {
   const primeiraCobrancaAgendada = filhoCartaoAgendado
     ? planoAtivoCliente(filhoCartaoAgendado).primeiraCobrancaEm : null;
   const familiaPaganteCliente = filhosAtivos.some((f) => planoAtivoCliente(f).ativo);
+  // Assinar só fala do teste conforme o estado real: disponível
+  // oferece, ativo mostra o restante, usado/pagante não reoferece.
+  const fraseTrialNaAssinatura = erroTrial ? null : fraseTrialAssinar(avisoTrialCadastro({
+    temPlanoPagoOuAgendado: familiaPaganteCliente || cartaoAgendadoFamilia,
+    cartaoAgendado: cartaoAgendadoFamilia,
+    diasTrial,
+    trialInicio: trialServidor.inicio,
+    trialJaUsado: trialServidor.jaUsado,
+    trialConhecido: trialServidor.conhecido,
+  }));
   const perfisGuardados = filhos.filter((f) =>
     f.status === "inativo" && f.inativadoMotivo === "escolha_primeiro_pagamento");
   useEffect(() => {
@@ -4005,10 +4018,15 @@ export default function PaisPage({ userPai, timer }) {
         try {
           const trial = await verificarTrial(crianca.id);
           setDiasTrial(trial.trial ? trial.diasRestantes : null);
+          setErroTrial(false);
           setTrialCarregado(true);
           if (trial.tipoPlano === "pix" && trial.diasPlanoRestantes != null)
             setPixDiasRestantes(trial.diasPlanoRestantes);
-        } catch (_) { setTrialCarregado(true); }
+        } catch (_) {
+          // Erro de leitura não afirma teste encerrado nem pendente.
+          setErroTrial(true);
+          setTrialCarregado(true);
+        }
 
         setEtapa("painel");
         gerarMensagemIA(crianca, sessoes, {
@@ -4082,6 +4100,22 @@ export default function PaisPage({ userPai, timer }) {
     };
     iniciar();
   }, [userPai, tentativaAbertura]);
+
+  const conferirTrialNovamente = async () => {
+    if (!filho?.id) return;
+    setErroTrial(false);
+    setTrialCarregado(false);
+    try {
+      const trial = await verificarTrial(filho.id);
+      setDiasTrial(trial.trial ? trial.diasRestantes : null);
+      if (trial.tipoPlano === "pix" && trial.diasPlanoRestantes != null)
+        setPixDiasRestantes(trial.diasPlanoRestantes);
+    } catch (_) {
+      setErroTrial(true);
+    } finally {
+      setTrialCarregado(true);
+    }
+  };
 
   useEffect(() => {
     if (!filho?.id) return;
@@ -5651,7 +5685,7 @@ export default function PaisPage({ userPai, timer }) {
                     </p>
                     <p style={{ margin: 0, fontSize: "0.78rem", color: c.textoSub, lineHeight: 1.55 }}>
                       Isso apaga o acesso, as missões e todo o progresso do perfil removido, sem volta.
-                      O teste grátis é do responsável: remover um perfil e criar outro não devolve os 5 dias grátis. Remover só é possível depois de 1 mês pagante.
+                      O teste grátis é do responsável: remover um perfil e criar outro não devolve os 5 dias úteis grátis. Remover só é possível depois de 1 mês pagante.
                       O preço passa a ser de {rotuloFilhos(qtdFilhosAtivos - 1)} (R$ {precoFamilia(qtdFilhosAtivos - 1)}/mês),
                       ajustado na próxima cobrança do cartão ou na renovação do Pix.
                     </p>
@@ -5747,12 +5781,14 @@ export default function PaisPage({ userPai, timer }) {
         </div>
         )}
 
-        {/* Status da conta: teste grátis ativo / conta ativa / conta pendente */}
+        {/* Status da conta: teste ativo / ativa / pendente / erro ao conferir */}
         <CardStatusConta
           c={c}
           escuro={e}
           planoAtivo={filhos.some((f) => planoAtivoCliente(f).ativo)}
           diasTrial={trialCarregado ? (diasTrial ?? 0) : null}
+          erroTrial={erroTrial}
+          aoTentarDeNovo={conferirTrialNovamente}
           precoTexto={`R$ ${precoFamilia(qtdFilhosAtivos)}/mês para ${rotuloFilhos(qtdFilhosAtivos)}`}
           aoAssinar={() => setSecao("assinar")}
         />
@@ -6078,9 +6114,10 @@ export default function PaisPage({ userPai, timer }) {
                     lineHeight: 1.5,
                   }}
                 >
-                  Tudo que ele aprendeu está salvo, esperando por ele. Migre
-                  para o cartão e garanta acesso automático todo mês — cancele
-                  no Mercado Pago quando quiser, sem burocracia.
+                  Tudo que ele aprendeu está salvo, esperando por ele. No
+                  cartão, a renovação é automática todo mês, sem fidelidade
+                  nem multa; o pedido de cancelamento é feito no painel, em
+                  Assinar.
                 </p>
               </div>
             </div>
@@ -9067,8 +9104,8 @@ export default function PaisPage({ userPai, timer }) {
                 }}
               >
                 {[
-                  "✓ Cancele quando quiser",
-                  "✓ Sem fidelidade",
+                  "✓ Sem fidelidade nem multa",
+                  "✓ Cancelamento pedido no painel, em Assinar",
                   "✓ Libera após a confirmação do pagamento",
                 ].map((t) => (
                   <span
@@ -9108,8 +9145,8 @@ export default function PaisPage({ userPai, timer }) {
               {[
                 {
                   icone: "🏫",
-                  titulo: "Professor particular no celular",
-                  sub: "Missões nos dias de aula, seguindo os assuntos da série e do bimestre.",
+                  titulo: "Missões nos dias de aula",
+                  sub: "Seguindo os assuntos da série e do bimestre, no ritmo da escola.",
                 },
                 {
                   icone: "📱",
@@ -9118,13 +9155,13 @@ export default function PaisPage({ userPai, timer }) {
                 },
                 {
                   icone: "🧠",
-                  titulo: "Orientador educacional no seu celular",
-                  sub: "Tire dúvidas sobre rotina, comportamento e aprendizado — a qualquer hora.",
+                  titulo: "Orientação Familiar no painel",
+                  sub: "Perguntas sobre rotina, comportamento e aprendizado, com resposta de inteligência artificial (IA).",
                 },
                 {
                   icone: "🏆",
-                  titulo: "Reforço para os próximos passos",
-                  sub: "Base nas matérias do 6º ao 9º ano, que também ajuda em vestibulinhos como o da ETEC.",
+                  titulo: "Reforço da base escolar",
+                  sub: "Matérias do 6º ao 9º ano. Não é simulado nem curso preparatório de vestibulinho.",
                 },
                 {
                   icone: "📊",
@@ -9212,8 +9249,8 @@ export default function PaisPage({ userPai, timer }) {
                 <strong style={{ color: "#0F6E56" }}>
                   Garantia de 30 dias
                 </strong>
-                , nas condições dos Termos de Uso — e 5 dias úteis grátis,
-                sem cartão, para testar antes de pagar.
+                , nas condições dos Termos de Uso
+                {fraseTrialNaAssinatura ? ` — ${fraseTrialNaAssinatura}` : ""}.
               </p>
             </div>
 
@@ -9245,7 +9282,7 @@ export default function PaisPage({ userPai, timer }) {
                 lineHeight: 1.5,
               }}
             >
-              🔒 Pagamento seguro via Mercado Pago • Cancele quando quiser •
+              🔒 Pagamento seguro via Mercado Pago • Sem fidelidade nem multa •
               {`plano família ${tabelaPrecosTexto()}`}
             </p>
 
