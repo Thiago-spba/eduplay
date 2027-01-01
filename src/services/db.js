@@ -499,6 +499,10 @@ export async function salvarMissao(codigoAcesso, disciplina, missao, serie = "",
     atividades: missao.atividades || {},
     ...(missao.tipoMissao ? { tipoMissao: missao.tipoMissao } : {}),
     feita: false,
+    // Data de geração (SP) também na missão manual: sem ela, a
+    // premiação por constância não enxergava a missão. A conclusão
+    // continua sendo feitaEm (serverTimestamp em marcarMissaoFeita).
+    data: fmtDataSP(),
     criadoEm: serverTimestamp(),
   });
   

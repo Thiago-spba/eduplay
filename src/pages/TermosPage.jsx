@@ -357,6 +357,37 @@ export default function TermosPage() {
           </P>
         </Section>
 
+        <Section titulo="3.1 Premiação opcional por constância">
+          <P>
+            O responsável pode, se quiser, configurar uma premiação no painel.
+            Não é obrigatório dar prêmio. A premiação pode ser individual,
+            com prêmio e meta separados por filho, ou da família, com um
+            prêmio para todos juntos. A meta é de constância no bimestre
+            calendário: 24, 32 ou 40 dias de estudo, contando um dia quando
+            a criança conclui pelo menos uma missão naquele dia. Não exige
+            nota perfeita nem concluir todas as missões geradas.
+          </P>
+          <P>
+            No prêmio da família, cada filho ativo precisa alcançar a
+            constância combinada; filho inativo/guardado não bloqueia os
+            demais. Fim de semana, feriado e férias sem missão não contam
+            contra a criança. Se férias ou falha registrada do sistema
+            reduzirem os dias possíveis abaixo da meta escolhida, a meta
+            efetiva pode ser ajustada para o máximo possível, com aviso no
+            painel e na tela da criança. A celebração aparece no fim do
+            bimestre, com tolerância de até 7 dias depois do fim do
+            calendário para concluir ou abrir a tela.
+          </P>
+          <P>
+            O EduPlay apenas registra o combinado, mostra o progresso e a
+            celebração. A escolha, compra e entrega do prêmio são
+            responsabilidade exclusiva do responsável legal, fora da
+            plataforma. A premiação não garante aprendizagem, nota ou
+            aprovação; ela é um recurso opcional de motivação pelo esforço
+            e pela constância.
+          </P>
+        </Section>
+
         {/* Seção 4 — inalterada */}
         <Section titulo="4. Propriedade intelectual" badge="Lei 9.610/1998">
           <P>

@@ -33,11 +33,15 @@ test("SubjectPage: falha ao salvar etapa avisa com tentar de novo", () => {
   assert.ok(s.includes('label: "Tentar salvar de novo"'));
 });
 
-test("PaisPage: desligar a premiação salva (e reverte se falhar)", () => {
-  const s = ler("pages/PaisPage.jsx");
-  assert.ok(s.includes("Premiação desligada e salva."));
-  assert.ok(s.includes("Não consegui salvar o desligamento da premiação."));
-  assert.ok(s.includes("setPremio(anterior)"));
+test("Premiação: desligar/excluir pelo servidor limpa todos os filhos", () => {
+  const config = ler("components/PremiacaoConfig.jsx");
+  assert.ok(config.includes("Premiação desligada e salva."));
+  assert.ok(config.includes("Excluir premiação"));
+  assert.ok(config.includes("salvarPremiacaoResponsavel"));
+  const index = ler("../functions/index.js");
+  assert.ok(index.includes("gravarPremiacao"));
+  assert.ok(index.includes("premiacao: null"));
+  assert.ok(index.includes("premio: ''"));
 });
 
 test("PaisPage: checkout bloqueado mostra link tocável; Pix tem saída", () => {

@@ -196,6 +196,11 @@ const BENEFICIOS = [
     desc: "Conteúdo do Currículo Paulista da série e do bimestre, com revisão de professores especialistas e pedagogos nos itens sinalizados.",
   },
   {
+    icone: "🎁",
+    titulo: "Constância que a família pode premiar",
+    desc: "Premiação opcional por filho ou para todos juntos: meta de dias de estudo no bimestre, sem exigir nota perfeita.",
+  },
+  {
     icone: "🏫",
     titulo: "Base para os próximos passos",
     desc: "Reforço do conteúdo do 6º ao 9º ano, que também ajuda na preparação para processos seletivos como os da ETEC e do IFSP.",

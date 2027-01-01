@@ -53,7 +53,7 @@ const VERSAO_COMPLETA = [
   "🔊 Leitura em áudio e assistente para tirar dúvidas da missão",
   "🗺️ Trilha do Saber: mundos por disciplina, pontos (XP), medalhas e dias seguidos de estudo",
   "👨‍👩‍👧 Painel do responsável com resumo de notas e evolução",
-  "⏰ Limite de tempo de uso protegido por senha (PIN) e prêmio combinado com a família",
+  "⏰ Limite de tempo de uso protegido por senha (PIN) e premiação opcional por constância, por filho ou para a família",
 ];
 
 // Quiz da IA pode vir malformado (sem opcoes, correta fora da faixa):
