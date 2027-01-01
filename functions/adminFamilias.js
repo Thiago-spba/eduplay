@@ -719,6 +719,97 @@ function registroAuditoria({ acao, adminEmail, familiaId, detalhes = {} }) {
   }
 }
 
+// ── Mensagem manual em fila (escala/cancelamento) ─────────────────
+// O Admin escolhe quem, quantidade/limite e quando. O servidor cria
+// um trabalho cancelável e processa em lotes; nunca dispara tudo de
+// uma vez no cliente. Variáveis só com dados reais da família.
+const VARIAVEIS_MENSAGEM_MANUAL = [
+  'nome', 'nomeResponsavel', 'nomeCrianca', 'nomesCriancas',
+  'missoesSemana', 'diasSemana',
+]
+function personalizarMensagemManual(modelo, dados = {}) {
+  const valores = {
+    nome: texto(dados.nome, 160) || texto(dados.nomesCriancas, 160) || texto(dados.nomeCrianca, 80) || 'seu filho',
+    nomeResponsavel: texto(dados.nomeResponsavel, 80) || 'responsável',
+    nomeCrianca: texto(dados.nomeCrianca, 80) || 'seu filho',
+    nomesCriancas: texto(dados.nomesCriancas, 160) || texto(dados.nomeCrianca, 80) || 'seus filhos',
+    missoesSemana: String(Math.max(0, Math.trunc(numero(dados.missoesSemana)))),
+    diasSemana: String(Math.max(0, Math.trunc(numero(dados.diasSemana)))),
+  }
+  return String(modelo || '').replace(
+    /\{(nome|nomeResponsavel|nomeCrianca|nomesCriancas|missoesSemana|diasSemana)\}/g,
+    (_, chave) => valores[chave])
+}
+
+function validarPedidoMensagemAdmin(dados = {}, agora = new Date()) {
+  const validacao = validarMensagemManual(dados)
+  if (!validacao.ok) return validacao
+  const filtro = ['todas', 'teste', 'pagantes', 'pendentes'].includes(dados.filtro)
+    ? dados.filtro : null
+  const familiaIds = [...new Set((Array.isArray(dados.familiaIds) ? dados.familiaIds : [])
+    .map(id => texto(id, 160)).filter(id => id && !id.includes('/')))].slice(0, 1000)
+  if (!filtro && !familiaIds.length) {
+    return { ok: false, erro: 'Escolha para quem a mensagem vai.' }
+  }
+  const limiteBruto = dados.limite == null || dados.limite === '' ? null : Number(dados.limite)
+  const limite = limiteBruto == null ? null
+    : Number.isFinite(limiteBruto) ? Math.max(1, Math.min(100000, Math.trunc(limiteBruto))) : NaN
+  if (Number.isNaN(limite)) return { ok: false, erro: 'Quantidade de famílias inválida.' }
+  let agendadoPara = null
+  if (dados.agendadoPara) {
+    agendadoPara = new Date(dados.agendadoPara)
+    if (Number.isNaN(agendadoPara.getTime()) ||
+        agendadoPara.getTime() < agora.getTime() - 60 * 1000 ||
+        agendadoPara.getTime() > agora.getTime() + 90 * 24 * 3600 * 1000) {
+      return { ok: false, erro: 'Escolha uma data e hora válidas para programar, até 90 dias.' }
+    }
+  }
+  const origemTexto = ['escrever', 'tema', 'frase', 'ia'].includes(dados.origemTexto)
+    ? dados.origemTexto : 'escrever'
+  const temaId = texto(dados.temaId, 60) || null
+  const fraseId = texto(dados.fraseId, 60) || null
+  const chaveEnvio = texto(dados.chaveEnvio, 120)
+  if (!/^[A-Za-z0-9_-]{12,120}$/.test(chaveEnvio)) {
+    return { ok: false, erro: 'Confirme a prévia novamente para enviar com segurança.' }
+  }
+  return {
+    ok: true, ...validacao, filtro, familiaIds, limite, agendadoPara,
+    origemTexto, temaId, fraseId, chaveEnvio,
+    modoTeste: dados.modoTeste === true,
+  }
+}
+
+function resumirJobMensagem(job = {}) {
+  const contadores = job.contadores || {}
+  return {
+    id: job.id || null,
+    titulo: texto(job.titulo, 90),
+    corpo: texto(job.corpo, 500),
+    cardId: job.cardId || null,
+    filtro: job.filtro || null,
+    familiaIds: Array.isArray(job.familiaIds) ? job.familiaIds.slice(0, 1000) : [],
+    limite: job.limite ?? null,
+    origemTexto: job.origemTexto || 'escrever',
+    temaId: job.temaId || null,
+    fraseId: job.fraseId || null,
+    modoTeste: job.modoTeste === true,
+    status: job.status || 'aguardando',
+    agendadoPara: iso(job.agendadoPara),
+    criadoEm: iso(job.criadoEm),
+    iniciadoEm: iso(job.iniciadoEm),
+    concluidoEm: iso(job.concluidoEm),
+    canceladoEm: iso(job.canceladoEm),
+    contadores: {
+      selecionadas: Math.max(0, Math.trunc(numero(contadores.selecionadas))),
+      processadas: Math.max(0, Math.trunc(numero(contadores.processadas))),
+      celular: Math.max(0, Math.trunc(numero(contadores.celular))),
+      caixaPainel: Math.max(0, Math.trunc(numero(contadores.caixaPainel))),
+      falhas: Math.max(0, Math.trunc(numero(contadores.falhas))),
+      ignoradas: Math.max(0, Math.trunc(numero(contadores.ignoradas))),
+    },
+  }
+}
+
 module.exports = {
   FILTROS_FAMILIAS,
   CARDS_MENSAGEM_MANUAL,
@@ -742,4 +833,8 @@ module.exports = {
   validarPedidoFinanceiroResponsavel,
   OPCOES_QUESTIONARIO_CANCELAMENTO,
   registroAuditoria,
+  VARIAVEIS_MENSAGEM_MANUAL,
+  personalizarMensagemManual,
+  validarPedidoMensagemAdmin,
+  resumirJobMensagem,
 }

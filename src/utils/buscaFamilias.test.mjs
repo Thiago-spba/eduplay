@@ -43,7 +43,7 @@ test("cards sanfona recolhidos e seleção visível todos/uma com resultado", ()
   assert.doesNotMatch(admin, /<details key=\{f\.id\}[^>]* open/);
   assert.match(admin, /toque no nome para o relatório/);
   // Seleção saiu da sanfona: passo 1 visível, Todos ou Uma família.
-  assert.match(admin, /Quem vai receber\?/);
+  assert.match(admin, /Para quem, quantas famílias e quando\?/);
   assert.match(admin, /\["todos", "Todos"\], \["teste", "Em teste"\], \["pagantes", "Pagantes"\], \["pendentes", "Pendentes"\]/);
   assert.match(admin, /Escolha a família/);
   assert.doesNotMatch(admin, /Selecionar todas visíveis/);

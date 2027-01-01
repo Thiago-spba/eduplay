@@ -11,7 +11,7 @@ test("aba Famílias só no admin e coleções negadas ao cliente", () => {
   assert.match(admin, /AdminFamilias/);
   assert.match(admin, /userPai\.email !== ADMIN_EMAIL/);
   assert.match(tela, /Só você, administrador, vê esta aba/);
-  assert.match(tela, /Sem limite diário/);
+  assert.match(tela, /Quantidade máxima de famílias/);
   assert.match(tela, /Digite EXCLUIR|EXCLUIR para confirmar/);
   assert.match(tela, /EXECUTAR/);
   for (const colecao of ["adminAuditoria", "adminMensagens", "adminMensagemLimites", "adminSolicitacoesFinanceiras"]) {

@@ -424,3 +424,101 @@ test('consentimento: explícito vence token; legado com aparelho segue ligado', 
   assert.equal(consentimentoMensagensAtivo({}), false)
   assert.deepEqual(tokensPushValidos({ pushTokens: [token, token, 'curto', 42] }), [token])
 })
+
+const {
+  TEMAS_INCENTIVO, BANCO_INCENTIVO, resolverFraseIncentivo,
+  confirmarFraseIncentivo, montarMensagemIncentivo,
+} = require('./push')
+
+test('incentivo: 5 temas x 8 frases, sem premiação/Pix/cartão nem promessa', () => {
+  assert.equal(TEMAS_INCENTIVO.length, 5)
+  assert.equal(BANCO_INCENTIVO.length, 40)
+  for (const tema of TEMAS_INCENTIVO) {
+    assert.equal(BANCO_INCENTIVO.filter(f => f.tema === tema.id).length, 8, tema.id)
+  }
+  assert.equal(new Set(BANCO_INCENTIVO.map(f => f.id)).size, 40)
+  assert.equal(new Set(BANCO_INCENTIVO.map(f => f.title + '|' + f.body)).size, 40)
+  const proibido = /prêmio|premiação|sorvete|pix|cartão|carência|garant|vai aprender|resultado|aprovad|nota (boa|alta)|culpa|vergonha/i
+  for (const frase of BANCO_INCENTIVO) {
+    assert.doesNotMatch(frase.title + ' ' + frase.body, proibido, frase.id)
+  }
+})
+
+test('incentivo: não repete até acabar o ciclo e nova ordem não começa igual', () => {
+  let estado = null
+  const vistos = []
+  for (let i = 0; i < 40; i++) {
+    const reserva = resolverFraseIncentivo({
+      estado, chave: `envio-${i}`, responsavelId: 'familia-teste', agoraMs: i,
+    })
+    assert.ok(reserva.frase)
+    vistos.push(reserva.frase.id)
+    estado = confirmarFraseIncentivo(estado, reserva.claim)
+  }
+  assert.equal(new Set(vistos).size, 40)
+  const proxima = resolverFraseIncentivo({
+    estado, chave: 'envio-40', responsavelId: 'familia-teste', agoraMs: 40,
+  })
+  assert.equal(proxima.claim.ciclo, 1)
+  assert.notEqual(proxima.frase.id, vistos[39])
+})
+
+test('incentivo: reserva idempotente, concorrência barrada e falha não avança', () => {
+  const primeira = resolverFraseIncentivo({
+    estado: null, chave: 'mesma', responsavelId: 'familia-teste', agoraMs: 1000,
+  })
+  const retry = resolverFraseIncentivo({
+    estado: null, claim: primeira.claim, chave: 'mesma',
+    responsavelId: 'familia-teste', agoraMs: 2000,
+  })
+  assert.equal(retry.frase.id, primeira.frase.id)
+  assert.equal(retry.reaproveitada, true)
+  const concorrente = resolverFraseIncentivo({
+    estado: null, claim: primeira.claim, chave: 'outra',
+    responsavelId: 'familia-teste', agoraMs: 2000,
+  })
+  assert.equal(concorrente.bloqueado, true)
+  // Sem confirmar (falha no FCM), o histórico continua vazio.
+  assert.deepEqual(confirmarFraseIncentivo(null, null),
+    { ciclo: 0, usados: [], ultimaId: null })
+  const confirmado = confirmarFraseIncentivo(null, primeira.claim)
+  const confirmadoDeNovo = confirmarFraseIncentivo(confirmado, primeira.claim)
+  assert.deepEqual(confirmadoDeNovo, confirmado)
+})
+
+test('incentivo por tema: não repete no tema e preserva outros temas', () => {
+  let estado = null
+  const vistos = []
+  for (let i = 0; i < 8; i++) {
+    const reserva = resolverFraseIncentivo({
+      estado, chave: `tema-${i}`, responsavelId: 'familia-teste',
+      temaId: 'acompanhar', agoraMs: i,
+    })
+    assert.equal(reserva.frase.tema, 'acompanhar')
+    vistos.push(reserva.frase.id)
+    estado = confirmarFraseIncentivo(estado, reserva.claim)
+  }
+  assert.equal(new Set(vistos).size, 8)
+  const outra = resolverFraseIncentivo({
+    estado, chave: 'tema-outro', responsavelId: 'familia-teste',
+    temaId: 'habito-diario', agoraMs: 99,
+  })
+  assert.equal(outra.frase.tema, 'habito-diario')
+})
+
+test('incentivo: nome/progresso reais, vários filhos sem nome errado', () => {
+  const frase = BANCO_INCENTIVO[0]
+  const um = montarMensagemIncentivo({
+    frase, nome: 'Onze', missoesSemana: 2, diasSemana: 2,
+  })
+  assert.match(um.body, /Onze fez 2 missões em 2 dias/)
+  const varios = montarMensagemIncentivo({
+    frase, nome: 'Onze', missoesSemana: 5, diasSemana: 3, variasCriancas: true,
+  })
+  assert.match(varios.body, /seus filhos fizeram 5 missões em 3 dias/)
+  assert.doesNotMatch(varios.body, /Onze/)
+  const zero = montarMensagemIncentivo({
+    frase, nome: 'Onze', missoesSemana: 0, diasSemana: 0,
+  })
+  assert.match(zero.body, /ainda não fez missão/)
+})

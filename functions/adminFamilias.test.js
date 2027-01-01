@@ -445,3 +445,47 @@ test('admin marca guardado fora do acesso sem apagar data de entrada', () => {
   assert.match(caio.entradaEm, /^2026-11-03T12:00:00/)
   assert.equal(f.relatorio.criancasGuardadas, 1)
 })
+
+test('fila manual: valida limite, agendamento, várias famílias e chave idempotente', () => {
+  const { validarPedidoMensagemAdmin } = require('./adminFamilias')
+  const agora = new Date('2027-01-01T12:00:00-03:00')
+  const ok = validarPedidoMensagemAdmin({
+    titulo: 'Olá {nomeResponsavel}',
+    corpo: '{nomeCrianca} fez {missoesSemana} missões nesta semana.',
+    familiaIds: ['familia-a', 'familia-b', 'familia-a'],
+    limite: 50,
+    agendadoPara: '2027-01-01T13:00:00-03:00',
+    origemTexto: 'escrever',
+    chaveEnvio: 'envio-teste-123456',
+  }, agora)
+  assert.equal(ok.ok, true)
+  assert.deepEqual(ok.familiaIds, ['familia-a', 'familia-b'])
+  assert.equal(ok.limite, 50)
+  assert.equal(validarPedidoMensagemAdmin({
+    titulo: 'Olá', corpo: 'Mensagem válida aqui', filtro: 'todas',
+    limite: 0, chaveEnvio: 'envio-teste-123456',
+  }, agora).limite, 1)
+  assert.equal(validarPedidoMensagemAdmin({
+    titulo: 'Olá', corpo: 'Mensagem válida aqui', filtro: 'todas',
+    agendadoPara: '2026-12-31T12:00:00-03:00', chaveEnvio: 'envio-teste-123456',
+  }, agora).ok, false)
+  assert.equal(validarPedidoMensagemAdmin({
+    titulo: 'Olá', corpo: 'Mensagem válida aqui', filtro: 'todas',
+  }, agora).ok, false)
+})
+
+test('fila manual: personalização só com dados reais e resumo sem e-mail', () => {
+  const { personalizarMensagemManual, resumirJobMensagem } = require('./adminFamilias')
+  assert.equal(
+    personalizarMensagemManual(
+      'Olá {nomeResponsavel}, {nomesCriancas} fizeram {missoesSemana} em {diasSemana} dias.',
+      { nomeResponsavel: 'Thiago', nomesCriancas: 'Onze, Riel', missoesSemana: 5, diasSemana: 3 }),
+    'Olá Thiago, Onze, Riel fizeram 5 em 3 dias.')
+  const resumo = resumirJobMensagem({
+    id: 'msg_123', titulo: 'Oi', corpo: 'Texto', status: 'aguardando',
+    adminEmail: 'admin@exemplo.com', modoTeste: true, limite: 1,
+    contadores: { selecionadas: 1, processadas: 0, celular: 0, caixaPainel: 0 },
+  })
+  assert.equal(resumo.modoTeste, true)
+  assert.equal('adminEmail' in resumo, false)
+})
