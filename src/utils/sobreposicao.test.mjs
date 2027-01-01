@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert";
-import { retangulosSobrepoem, algumSobreposto } from "./sobreposicao.js";
+import { retangulosSobrepoem, algumSobreposto, escolherPosicaoControle } from "./sobreposicao.js";
 
 // Reteste em produção: o botão Aa voltava translúcido sobre o canto
 // dos botões de ação da missão/demo. A regra nova: só aparece se
@@ -26,4 +26,20 @@ test("encostar na bordinha não é sobrepor", () => {
   assert.equal(retangulosSobrepoem(controle, encostado), false);
   const umPx = { left: 103, right: 374, top: 600, bottom: 647 };
   assert.equal(retangulosSobrepoem(controle, umPx), false);
+});
+
+test("Aa prefere vão entre cartões a ficar sobre a superfície", () => {
+  const retangulo = (baixo, largura = 47) => ({
+    left: 8, right: 8 + largura,
+    top: 800 - baixo - 47, bottom: 800 - baixo,
+  });
+  const superficies = [
+    { left: 16, right: 374, top: 430, bottom: 620 },
+    { left: 16, right: 374, top: 680, bottom: 760 },
+  ];
+  // baixo=176 => controle 577..624 (sobre cartão); baixo=124 =>
+  // 629..676 (vão entre cartões), mesmo sendo posição mais baixa.
+  assert.equal(escolherPosicaoControle({
+    candidatos: [176, 124], interativos: [], textos: [], superficies, retangulo,
+  }), 124);
 });

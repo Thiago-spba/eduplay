@@ -63,8 +63,8 @@ test("ao rolar some por completo; só volta sem botão embaixo", () => {
   // que cobre menos texto; botão/link/campo embaixo, nunca.
   assert.ok(fonte.includes("setTimeout(conferirVisibilidade, 700)"));
   assert.ok(fonte.includes("escolherPosicaoControle({"));
-  assert.ok(fonte.includes('left: "max(12px, env(safe-area-inset-left))"'));
-  assert.ok(fonte.includes('maxWidth: "calc(100vw - 24px)"'));
+  assert.ok(fonte.includes('left: "max(8px, env(safe-area-inset-left))"'));
+  assert.ok(fonte.includes('maxWidth: "calc(100vw - 16px)"'));
   assert.ok(fonte.includes(
     "'button, a, input, select, textarea, [role=\"button\"], summary'",
   ));

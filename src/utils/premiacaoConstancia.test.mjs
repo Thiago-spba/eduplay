@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert";
 import { readFileSync } from "node:fs";
 const ler = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
+import { previaProgressoPremiacao } from "./premiacao.js";
 
 test("UI premiação: opcional, individual/família, metas e linguagem sem punição", () => {
   const config = ler("../components/PremiacaoConfig.jsx");
@@ -66,4 +67,31 @@ test("marketing/legal da premiação é verdadeiro e sem promessa de aprendizage
   assert.match(termos, /Premiação opcional por constância/);
   assert.match(termos, /não garante aprendizagem, nota ou/);
   assert.match(termos, /responsabilidade exclusiva do responsável legal/);
+});
+
+test("prévia da meta usa dias reais sem alterar progresso salvo", () => {
+  const salvo = { diasEstudo: 22, metaEscolhida: 32, metaEfetiva: 32, metaAjustada: false, maximoPossivel: 44, faltam: 10, atingiu: false };
+  assert.deepEqual(
+    (({ diasEstudo, metaEscolhida, metaEfetiva, faltam, atingiu, alterada }) =>
+      ({ diasEstudo, metaEscolhida, metaEfetiva, faltam, atingiu, alterada }))(
+      previaProgressoPremiacao(salvo, 24)),
+    { diasEstudo: 22, metaEscolhida: 24, metaEfetiva: 24, faltam: 2, atingiu: false, alterada: true },
+  );
+  assert.equal(previaProgressoPremiacao(salvo, 40).faltam, 18);
+  assert.equal(previaProgressoPremiacao(salvo, 32).alterada, false);
+  assert.equal(salvo.metaEscolhida, 32);
+  const ajustada = previaProgressoPremiacao({ ...salvo, maximoPossivel: 30 }, 40);
+  assert.equal(ajustada.metaEfetiva, 30);
+  assert.equal(ajustada.metaAjustada, true);
+  const config = ler("../components/PremiacaoConfig.jsx");
+  assert.match(config, /textoProgresso\(filho\.id, draft\.familia\.metaDias\)/);
+  assert.match(config, /textoProgresso\(filhoId, item\.metaDias\)/);
+  assert.match(config, /Prévia com a meta selecionada \(ainda não salva\)/);
+  assert.match(config, /previaFamilia\(\) \|\| familiaAtual/);
+});
+
+test("histórico vazio aparece quando premiação está habilitada", () => {
+  const config = ler("../components/PremiacaoConfig.jsx");
+  assert.match(config, /draft\.ativa \|\| historico\.length > 0/);
+  assert.match(config, /Nenhum prêmio conquistado ainda\./);
 });

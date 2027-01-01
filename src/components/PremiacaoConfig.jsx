@@ -4,7 +4,7 @@ import ModalPremiacao from "./ModalPremiacao";
 import {
   validarArquivoFoto, mensagemErroFoto, fotoParaDataUrl, LIMITE_DATA_URL_PREMIO,
 } from "../utils/fotoUpload";
-import { METAS_DIAS, META_PADRAO } from "../utils/premiacao";
+import { METAS_DIAS, META_PADRAO, previaProgressoPremiacao } from "../utils/premiacao";
 
 const itemVazio = () => ({ texto: "", imagemUrl: null, metaDias: META_PADRAO, vigenteDesde: null });
 const configVazia = () => ({
@@ -206,15 +206,33 @@ export default function PremiacaoConfig({ c, e, filhos = [], functions, onResumo
     </div>
   );
 
-  const textoProgresso = (filhoId) => {
-    const p = progressos[filhoId]?.atual;
+  const previaFilho = (filhoId, metaSelecionada) =>
+    previaProgressoPremiacao(progressos[filhoId]?.atual, metaSelecionada);
+
+  const textoProgresso = (filhoId, metaSelecionada) => {
+    const p = previaFilho(filhoId, metaSelecionada);
     if (!p) return "Progresso aparece depois de salvar.";
+    const prefixo = p.alterada
+      ? "Prévia com a meta selecionada (ainda não salva): "
+      : "";
     const ajuste = p.metaAjustada
       ? ` Meta ajustada de ${p.metaEscolhida} para ${p.metaEfetiva} dias porque férias/falha do sistema reduziram os dias possíveis.`
       : "";
     return p.atingiu
-      ? `${p.diasEstudo} de ${p.metaEfetiva} dias de estudo — meta alcançada; a celebração aparece no fim do bimestre.${ajuste}`
-      : `${p.diasEstudo} de ${p.metaEfetiva} dias de estudo neste bimestre — faltam ${p.faltam} dia(s).${ajuste}`;
+      ? `${prefixo}${p.diasEstudo} de ${p.metaEfetiva} dias de estudo — meta alcançada; a celebração aparece no fim do bimestre.${ajuste}`
+      : `${prefixo}${p.diasEstudo} de ${p.metaEfetiva} dias de estudo neste bimestre — faltam ${p.faltam} dia(s).${ajuste}`;
+  };
+
+  const previaFamilia = () => {
+    const previas = filhosAtivos.map((filho) => previaFilho(filho.id, draft.familia.metaDias));
+    if (!previas.length || previas.some((p) => !p)) return null;
+    const filhosQueAtingiram = previas.filter((p) => p.atingiu).length;
+    return {
+      filhosAtivos: previas.length,
+      filhosQueAtingiram,
+      atingiu: filhosQueAtingiram === previas.length,
+      alterada: previas.some((p) => p.alterada),
+    };
   };
 
   const cardItem = (alvo, titulo, item, filhoId = null) => (
@@ -250,7 +268,7 @@ export default function PremiacaoConfig({ c, e, filhos = [], functions, onResumo
       {campoFoto(alvo, item)}
       {filhoId && (
         <p style={{ margin: "12px 0 0", fontSize: "0.82rem", fontWeight: 700, color: c.textoSub, lineHeight: 1.5 }}>
-          {textoProgresso(filhoId)}
+          {textoProgresso(filhoId, item.metaDias)}
         </p>
       )}
       <button
@@ -362,16 +380,23 @@ export default function PremiacaoConfig({ c, e, filhos = [], functions, onResumo
                     fontSize: "0.82rem", fontWeight: 700, lineHeight: 1.5,
                   }}>
                     <strong style={{ color: c.texto }}>{filho.nome?.split(" ")[0] || "Filho"}:</strong>{" "}
-                    {textoProgresso(filho.id)}
+                    {textoProgresso(filho.id, draft.familia.metaDias)}
                   </p>
                 ))}
-                {familiaAtual && (
-                  <p style={{ margin: 0, fontSize: "0.84rem", fontWeight: 800, color: c.texto, lineHeight: 1.5 }}>
-                    {familiaAtual.atingiu
-                      ? "Todos alcançaram a constância combinada. A celebração da família aparece no fim do bimestre."
-                      : `${familiaAtual.filhosQueAtingiram} de ${familiaAtual.filhosAtivos} filho(s) já alcançaram a meta. O prêmio da família libera quando todos alcançarem.`}
-                  </p>
-                )}
+                {(() => {
+                  const familiaPrevia = previaFamilia() || familiaAtual;
+                  if (!familiaPrevia) return null;
+                  const prefixo = familiaPrevia.alterada
+                    ? "Prévia com a meta selecionada (ainda não salva): "
+                    : "";
+                  return (
+                    <p style={{ margin: 0, fontSize: "0.84rem", fontWeight: 800, color: c.texto, lineHeight: 1.5 }}>
+                      {prefixo}{familiaPrevia.atingiu
+                        ? "Todos alcançaram a constância combinada. A celebração da família aparece no fim do bimestre."
+                        : `${familiaPrevia.filhosQueAtingiram} de ${familiaPrevia.filhosAtivos} filho(s) já alcançaram a meta. O prêmio da família libera quando todos alcançarem.`}
+                    </p>
+                  );
+                })()}
               </div>
             </>
           ) : (
@@ -444,11 +469,20 @@ export default function PremiacaoConfig({ c, e, filhos = [], functions, onResumo
         </p>
       )}
 
-      {historico.length > 0 && (
+      {!carregando && (draft.ativa || historico.length > 0) && (
         <div style={{ marginTop: 16 }}>
           <p style={{ margin: "0 0 8px", fontSize: "0.8rem", fontWeight: 900, color: c.texto, textTransform: "uppercase", letterSpacing: 0.8 }}>
             Prêmios conquistados
           </p>
+          {historico.length === 0 ? (
+            <p style={{
+              margin: 0, padding: "10px 12px", borderRadius: 12,
+              border: `1px solid ${c.borda}`, color: c.textoSub,
+              fontSize: "0.82rem", fontWeight: 700, lineHeight: 1.5,
+            }}>
+              Nenhum prêmio conquistado ainda.
+            </p>
+          ) : (
           <div style={{ display: "grid", gap: 8 }}>
             {[...historico].reverse().slice(0, 12).map((item) => (
               <p key={item.chave} style={{
@@ -462,6 +496,7 @@ export default function PremiacaoConfig({ c, e, filhos = [], functions, onResumo
               </p>
             ))}
           </div>
+          )}
         </div>
       )}
 

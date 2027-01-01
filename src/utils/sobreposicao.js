@@ -28,12 +28,13 @@ export function areaSobreposicao(a, b) {
 
 // Escolhe a posição vertical do Aa: botão/link/campo embaixo é
 // proibido (inclusive na largura expandida A−/A+, quando houver
-// posição assim); entre as posições permitidas, vence a que cobre
-// menos área de texto — em tela densa/fonte máxima ele não some,
-// mas também não fica sobre o título que a pessoa está lendo se
-// houver um trecho mais livre. Empate: posição mais baixa.
+// posição assim); entre as posições permitidas, vence primeiro a
+// que cobre menos superfície de cartão e depois menos área de
+// texto — em tela densa/fonte máxima ele não some, mas procura o
+// vão/borda mais livre em vez de ficar sobre o cartão. Empate:
+// posição mais baixa.
 export function escolherPosicaoControle({
-  candidatos = [], interativos = [], textos = [], retangulo,
+  candidatos = [], interativos = [], textos = [], superficies = [], retangulo,
 } = {}) {
   if (typeof retangulo !== "function") return null;
   const avaliar = (largura) => candidatos
@@ -42,13 +43,17 @@ export function escolherPosicaoControle({
       return {
         baixo,
         cobreInterativo: algumSobreposto(ret, interativos),
+        areaSuperficie: (superficies || []).reduce(
+          (total, superficie) => total + areaSobreposicao(ret, superficie), 0,
+        ),
         areaTexto: (textos || []).reduce(
           (total, texto) => total + areaSobreposicao(ret, texto), 0,
         ),
       };
     })
     .filter((item) => !item.cobreInterativo)
-    .sort((a, b) => a.areaTexto - b.areaTexto || a.baixo - b.baixo);
+    .sort((a, b) => a.areaSuperficie - b.areaSuperficie ||
+          a.areaTexto - b.areaTexto || a.baixo - b.baixo);
   // Primeiro tenta já reservando a largura expandida; se a tela for
   // densa demais para isso, garante ao menos o Aa recolhido livre
   // de interativos e com a menor cobertura de texto possível.

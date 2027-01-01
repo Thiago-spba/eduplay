@@ -1240,6 +1240,7 @@ function resumoProgressoPremiacao(avaliado) {
     metaEscolhida: p.metaEscolhida,
     metaEfetiva: p.metaEfetiva,
     metaAjustada: p.metaAjustada,
+    maximoPossivel: p.maximoPossivel,
     faltam: p.faltam,
     atingiu: p.atingiu,
     metaAlcancadaAntesDoFim: p.metaAlcancadaAntesDoFim,

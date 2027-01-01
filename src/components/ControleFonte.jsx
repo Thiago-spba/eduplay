@@ -84,10 +84,11 @@ export default function ControleFonte() {
   }, []);
 
   // Retângulo que o controle ocuparia numa posição. A margem
-  // esquerda é a mesma do estilo (12px + área segura): inteiro
-  // dentro da tela, nunca cortado na borda.
+  // esquerda é a mesma do estilo (8px + área segura): inteiro
+  // dentro da tela, nunca cortado na borda e com menos avanço
+  // sobre a borda esquerda dos cartões no celular.
   const retanguloDoControle = useCallback((baixo, largura = 47) => {
-    const esquerda = 12;
+    const esquerda = 8;
     const altura = 47;
     return {
       left: esquerda,
@@ -132,13 +133,43 @@ export default function ControleFonte() {
         }
       }
     }
-    const cantos = CANTOS.filter(
+    // Superfícies de cartões/seções encostadas na lateral: o Aa
+    // prefere um vão entre cartões (ou a borda menos coberta) a
+    // ficar sobre o cartão. Wrapper da página inteira não conta.
+    const superficies = [];
+    document.querySelectorAll("div, section, article, aside").forEach((alvo) => {
+      if (containerRef.current && containerRef.current.contains(alvo)) return;
+      const r = alvo.getBoundingClientRect();
+      if (
+        r.left < 4 || r.left > 32 || r.right < window.innerWidth - 32 ||
+        r.width < 220 || r.height < 47 || r.bottom <= 64 ||
+        r.top >= window.innerHeight || r.height > window.innerHeight * 0.92
+      ) return;
+      const estilo = window.getComputedStyle(alvo);
+      const raio = Number.parseFloat(estilo.borderTopLeftRadius) || 0;
+      const borda = Number.parseFloat(estilo.borderTopWidth) || 0;
+      const fundo = estilo.backgroundColor;
+      const fundoVisivel = fundo && fundo !== "transparent" &&
+        fundo !== "rgba(0, 0, 0, 0)";
+      if (estilo.visibility === "hidden" || estilo.display === "none") return;
+      if ((raio >= 8 || borda > 0) && fundoVisivel) superficies.push(r);
+    });
+    const cantosBase = CANTOS.filter(
       (baixo) => window.innerHeight - baixo - 47 > 64,
     );
+    // Candidatos nas bordas dos cartões: encaixam o Aa no vão
+    // logo acima/abaixo de um cartão quando ele existe.
+    const cantosBorda = superficies.flatMap((r) => [
+      Math.round(window.innerHeight - (r.top - 4)),
+      Math.round(window.innerHeight - (r.bottom + 4 + 47)),
+    ]).filter((baixo) => baixo >= CANTOS[0] &&
+      window.innerHeight - baixo - 47 > 64);
+    const cantos = [...new Set([...cantosBase, ...cantosBorda])];
     const canto = escolherPosicaoControle({
       candidatos: cantos,
       interativos,
       textos,
+      superficies,
       retangulo: retanguloDoControle,
     });
     if (canto == null) {
@@ -241,8 +272,8 @@ export default function ControleFonte() {
       aria-hidden={!visivel}
       style={{
         position: "fixed",
-        left: "max(12px, env(safe-area-inset-left))",
-        maxWidth: "calc(100vw - 24px)",
+        left: "max(8px, env(safe-area-inset-left))",
+        maxWidth: "calc(100vw - 16px)",
         bottom: `calc(${baixoPx}px + env(safe-area-inset-bottom))`,
         zIndex: 9000,
         display: "flex",
