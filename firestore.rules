@@ -430,7 +430,43 @@ service cloud.firestore {
         (!('badges' in campos) || (d.badges is list && d.badges.size() <= 100)) &&
         (!('premioPeriodosVistos' in campos) ||
           (d.premioPeriodosVistos is list && d.premioPeriodosVistos.size() <= 60)) &&
+        (!('totalDiasAtivosHistorico' in campos) ||
+          inteiroEntre(d.totalDiasAtivosHistorico, 0, 100000)) &&
         (!('atualizadoEm' in campos) || d.atualizadoEm == request.time);
+    }
+    // Contadores críticos não nascem grandes nem saltam: missão
+    // concluída soma 1, XP bônus soma no máximo 10 por escrita (5+5
+    // da missão ou 5 do desafio), listas crescem de 1 em 1. Sem isto
+    // o cliente forjava progresso inteiro dentro dos tetos antigos.
+    function progressoCriacaoValida(d) {
+      return d.get('missoesFeitas', 0) <= 1 &&
+        d.get('xpBonusTotal', 0) <= 10 &&
+        d.get('missoesEssaSemana', 0) <= 1 &&
+        d.get('diasSeguidos', 0) <= 1 &&
+        d.get('recordeDias', 0) <= 1 &&
+        d.get('totalDiasAtivosHistorico', 0) <= 1 &&
+        d.get('missoesCompletas', []).size() <= 1 &&
+        d.get('diasAtivos', []).size() <= 1;
+    }
+    function progressoTransicaoValida(antes, depois, campos) {
+      return (!('missoesFeitas' in campos) ||
+          depois.missoesFeitas == antes.get('missoesFeitas', 0) ||
+          depois.missoesFeitas == antes.get('missoesFeitas', 0) + 1) &&
+        (!('xpBonusTotal' in campos) ||
+          (depois.xpBonusTotal >= antes.get('xpBonusTotal', 0) &&
+           depois.xpBonusTotal <= antes.get('xpBonusTotal', 0) + 10)) &&
+        (!('missoesEssaSemana' in campos) ||
+          depois.missoesEssaSemana <= antes.get('missoesEssaSemana', 0) + 1) &&
+        (!('missoesCompletas' in campos) ||
+          depois.missoesCompletas.size() <=
+            antes.get('missoesCompletas', []).size() + 1) &&
+        (!('diasAtivos' in campos) ||
+          depois.diasAtivos.size() <= antes.get('diasAtivos', []).size() + 1) &&
+        (!('totalDiasAtivosHistorico' in campos) ||
+          depois.totalDiasAtivosHistorico <=
+            antes.get('totalDiasAtivosHistorico', 0) + 1 ||
+          depois.totalDiasAtivosHistorico <=
+            depois.get('diasAtivos', []).size());
     }
     match /progresso/{codigoAcesso} {
       allow read: if acessoAtivoParaCrianca(codigoAcesso);
@@ -439,17 +475,22 @@ service cloud.firestore {
           'diasAtivos', 'diasSeguidos', 'recordeDias', 'ultimoAcesso',
           'missoesCompletas', 'missoesFeitas', 'historicoPercentuais',
           'mediaGeral', 'melhorNota', 'missoesEssaSemana', 'xpBonusTotal',
-          'xpBonusLog', 'desafios', 'badges', 'premioPeriodosVistos', 'atualizadoEm'
+          'xpBonusLog', 'desafios', 'badges', 'premioPeriodosVistos',
+          'totalDiasAtivosHistorico', 'atualizadoEm'
         ]) &&
-        progressoCamposValidos(request.resource.data, request.resource.data.keys());
+        progressoCamposValidos(request.resource.data, request.resource.data.keys()) &&
+        progressoCriacaoValida(request.resource.data);
       allow update: if acessoAtivoParaCrianca(codigoAcesso) &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'diasAtivos', 'diasSeguidos', 'recordeDias', 'ultimoAcesso',
           'missoesCompletas', 'missoesFeitas', 'historicoPercentuais',
           'mediaGeral', 'melhorNota', 'missoesEssaSemana', 'xpBonusTotal',
-          'xpBonusLog', 'desafios', 'badges', 'premioPeriodosVistos', 'atualizadoEm'
+          'xpBonusLog', 'desafios', 'badges', 'premioPeriodosVistos',
+          'totalDiasAtivosHistorico', 'atualizadoEm'
         ]) &&
         progressoCamposValidos(request.resource.data,
+          request.resource.data.diff(resource.data).affectedKeys()) &&
+        progressoTransicaoValida(resource.data, request.resource.data,
           request.resource.data.diff(resource.data).affectedKeys());
       allow delete: if false;
     }
@@ -524,6 +565,17 @@ service cloud.firestore {
       allow update: if acessoAtivoParaCrianca(codigoAcesso) &&
         request.resource.data.diff(resource.data).affectedKeys()
           .hasOnly(['feita', 'feitaEm', 'etapasFeitas', 'notasEtapas', 'tentativas']) &&
+        // Conclusão só com carimbo do servidor, nunca retroativa:
+        // feitaEm forjado alimentava a garantia de 30 dias. Marcar de
+        // novo (retry) só move a data para agora, sem benefício.
+        (!('feita' in request.resource.data.diff(resource.data).affectedKeys()) ||
+          request.resource.data.feita == true) &&
+        (!('feitaEm' in request.resource.data.diff(resource.data).affectedKeys()) ||
+          (request.resource.data.feita == true &&
+           request.resource.data.feitaEm == request.time)) &&
+        (!('feita' in request.resource.data.diff(resource.data).affectedKeys()) ||
+          'feitaEm' in request.resource.data.diff(resource.data).affectedKeys() ||
+          resource.data.get('feita', false) == true) &&
         (!('etapasFeitas' in request.resource.data) || etapasFeitasValido(request.resource.data.etapasFeitas)) &&
         (!('notasEtapas' in request.resource.data) || notasEtapasValido(request.resource.data.notasEtapas)) &&
         (!('tentativas' in request.resource.data) || tentativasValido(request.resource.data.tentativas));

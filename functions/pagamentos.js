@@ -153,6 +153,82 @@ function jaProcessado(statusProcessado, recurso) {
   }
   return false
 }
+// ── Identidade canônica da cobrança de cartão ────────────────────────
+// A MESMA transação chega por dois tópicos do MP com IDs diferentes:
+// `payment` (id = payment id) e `subscription_authorized_payment`
+// (id = authorized_payment id, payment.id = payment id). Chavear a
+// idempotência pelo id do tópico creditava o período duas vezes.
+// Canônico = payment id (o doc `cobranca_<paymentId>` que o caminho
+// `payment` já gravava); o id autorizado vira alias legado conferido
+// e gravado junto, para registro antigo de qualquer caminho bloquear
+// o outro.
+function idsCobrancaCartao(recurso) {
+  const pagamentoId = recurso?.payment?.id ?? null
+  // No caminho `payment`, o id autorizado pode vir da busca em
+  // authorized_payments (autorizadoId anexado pelo servidor).
+  const autorizadoId = recurso?.payment
+    ? (recurso?.id ?? null)
+    : (recurso?.autorizadoId ?? null)
+  const canonicoId = pagamentoId ?? recurso?.id ?? null
+  const aliases = [...new Set([canonicoId, autorizadoId, recurso?.id]
+    .filter((v) => v !== undefined && v !== null && String(v) !== '')
+    .map(String))]
+  return { pagamentoId, autorizadoId, canonicoId, aliases }
+}
+// Doc de pagamentosProcessados de um evento: cobrança sempre pelo id
+// canônico; demais tipos pelo próprio id (comportamento anterior).
+function chaveProcessadoMP(tipo, recurso) {
+  const id = tipo === 'cobranca'
+    ? idsCobrancaCartao(recurso).canonicoId : recurso?.id
+  return `${tipo}_${id}`
+}
+// Docs alias (legado) da cobrança: todos os ids conhecidos menos o
+// canônico. Conferidos na transação antes de aplicar.
+function chavesAliasProcessadoMP(tipo, recurso) {
+  if (tipo !== 'cobranca') return []
+  const { canonicoId, aliases } = idsCobrancaCartao(recurso)
+  return aliases.filter((a) => a !== String(canonicoId))
+    .map((a) => `cobranca_${a}`)
+}
+// Todos os preapprovals conhecidos da família, de qualquer geração do
+// esquema: atual/pendente/legado do responsável e legado gravado nas
+// crianças. Cancelamento (admin, desativação, financeiro) precisa
+// alcançar todos — cancelar só o atual deixava assinatura legada
+// cobrando família desativada/excluída.
+function coletarPreapprovalIds(responsavel = {}, criancas = []) {
+  const candidatos = [
+    responsavel?.mpPreapprovalAtualId,
+    responsavel?.mpPreapprovalPendenteId,
+    responsavel?.mpPreapprovalId,
+    ...(Array.isArray(criancas) ? criancas : [])
+      .map((c) => c?.mpPreapprovalId),
+  ]
+  return [...new Set(candidatos
+    .filter((v) => v !== undefined && v !== null && String(v).trim() !== '')
+    .map(String))]
+}
+// Chave de idempotência de criação de checkout (Pix/cartão): estável
+// para a MESMA tentativa (retry de rede/clique repetido devolve o
+// mesmo pagamento no MP em vez de criar outro QR/assinatura) e
+// diferente quando valor/período/seleção mudam. O cliente manda um
+// token por tentativa e o mantém até o sucesso; sem token (cliente
+// antigo), janela curta de 2 min cobre o retry imediato sem prender
+// uma renovação legítima minutos depois no QR já pago/expirado.
+function chaveIdempotenciaCheckout({
+  tipo = 'pix', parentId = '', codigoHash = '', periodo = 'mensal',
+  valor = null, selecaoHashes = [], tentativa = null, agora = new Date(),
+} = {}) {
+  const token = typeof tentativa === 'string' &&
+    /^[A-Za-z0-9_-]{8,80}$/.test(tentativa.trim())
+    ? tentativa.trim()
+    : `janela-${Math.floor((paraData(agora) || new Date()).getTime() / 120000)}`
+  const base = [
+    tipo, parentId, codigoHash, periodo, valor,
+    [...(Array.isArray(selecaoHashes) ? selecaoHashes : [])].sort().join(','),
+    token,
+  ].join('|')
+  return `${tipo}-${crypto.createHash('sha256').update(base).digest('hex').slice(0, 40)}`
+}
 function somarMesesClamp(data, meses) {
   const d = new Date(data)
   const dia = d.getUTCDate()
@@ -672,6 +748,16 @@ function decidirCobrancaCartao({ cobranca, dadosCrianca, vinculado, statusProces
 
   if (status === 'approved' && detalhe !== 'partially_refunded' &&
       !(Number(pagamento.transaction_amount_refunded || 0) > 0)) {
+    // Defesa em profundidade contra a mesma transação chegando pelos
+    // dois tópicos (payment x subscription_authorized_payment) com
+    // debit_date/date_approved desencontrados por horas: cobrança já
+    // paga com débito a até 36h da última não credita outro período.
+    // Recorrência legítima é mensal/anual; retry após recusa tem
+    // status 'recusada', não 'paga', e continua passando.
+    if (dadosCrianca?.cartaoCobrancaStatus === 'paga' && ultimaCobranca &&
+        Math.abs(debito.getTime() - ultimaCobranca.getTime()) <= 36 * 3600000) {
+      return { acao: 'ignorar', motivo: 'ja_processado' }
+    }
     const meses = planoCartao.periodo === 'anual' ? 12 : 1
     // Cobrança antecipada ou Pix futuro: período comprado empilha depois
     // do que já está pago, sem sobrepor dias. Carência (recusada) não é
@@ -956,6 +1042,11 @@ module.exports = {
   decidirCobrancaCartao,
   chaveEventoMP,
   jaProcessado,
+  idsCobrancaCartao,
+  chaveProcessadoMP,
+  chavesAliasProcessadoMP,
+  coletarPreapprovalIds,
+  chaveIdempotenciaCheckout,
   somarMesesClamp,
   camposPlanoFamilia,
   CAMPOS_PLANO_FAMILIA,

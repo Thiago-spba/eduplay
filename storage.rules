@@ -40,6 +40,12 @@ service firebase.storage {
         arquivo.matches('^' + request.auth.uid + '_[0-9]+$');
     }
 
+    // Cache de TTS: privado, só o servidor (Admin SDK) lê/grava e
+    // devolve o áudio na resposta autenticada. Nunca público.
+    match /audios/{arquivo} {
+      allow read, write: if false;
+    }
+
     match /{allPaths=**} {
       allow read, write: if false;
     }
