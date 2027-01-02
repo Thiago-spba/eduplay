@@ -23,23 +23,16 @@ test("amostra guardada invalida e regenerada, nao entregue nem esquecida", () =>
   assert.ok(ia.includes("'DEMO_QUALIDADE'"));
 });
 
-test("demo: aviso de falha rola para a tela e missao invalida nao some", () => {
+test("demo pronta: sem IA, sem e-mail e falha visível", () => {
   const demo = ler("pages/DemoPage.jsx");
   assert.ok(demo.includes("avisoDemoRef.current?.scrollIntoView"));
-  assert.ok(demo.includes('throw new Error("DEMO_QUALIDADE")'));
-  // Limite do dia explica o que fazer, por modo, sem parecer quebrado.
-  assert.ok(demo.includes("seu e-mail não foi usado"));
-  assert.ok(demo.includes("Escolha outra opção ou tente esta amanhã"));
+  assert.ok(demo.includes("escolherMissaoDemoPronta"));
+  assert.ok(!demo.includes("gerarMissaoIA"));
+  assert.ok(!demo.includes('id="email-demo"'));
+  assert.ok(!demo.includes("avaliarExplicacaoDemo"));
+  assert.ok(demo.includes("Testar 5 dias grátis"));
 });
 
-test("demo: erro do e-mail aparece junto ao campo", () => {
-  const demo = ler("pages/DemoPage.jsx");
-  const campo = demo.indexOf('id="email-demo"');
-  const erro = demo.indexOf("ref={avisoEmailRef}");
-  const consentimento = demo.indexOf("Sou o responsável e aceito receber novidades");
-  assert.ok(campo > 0 && erro > campo && erro < consentimento);
-  assert.ok(demo.includes("avisosEmail[codigo]"));
-});
 
 test("enviar para responsavel sempre responde, mesmo sem compartilhamento", () => {
   const demo = ler("pages/DemoPage.jsx");

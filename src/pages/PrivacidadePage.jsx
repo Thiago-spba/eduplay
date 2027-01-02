@@ -352,12 +352,10 @@ Thiago Fernando, respons&#225;vel pelo EduPlay (eduplay.olloapp.com.br)
             respons&#225;vel legal.
           </P>
           <P>
-            Na demonstra&#231;&#227;o, o e-mail do respons&#225;vel &#233;
-            opcional: ele s&#243; &#233; pedido para gerar uma
-            mini-miss&#227;o nova e, com consentimento, fica guardado na
-            lista de interessados para receber novidades do EduPlay, junto
-            da s&#233;rie, do bimestre e da disciplina escolhidos. Para
-            pedir a remo&#231;&#227;o desse e-mail, escreva para{" "}
+            A demonstra&#231;&#227;o usa mini-miss&#245;es de exemplo prontas
+            e n&#227;o pede e-mail do respons&#225;vel. Se voc&#234; informou
+            e-mail numa vers&#227;o anterior e quer pedir a remo&#231;&#227;o,
+            escreva para{" "}
             <a href="mailto:contato@olloapp.com.br" style={{ color: cor.destaque }}>
               contato@olloapp.com.br
             </a>.

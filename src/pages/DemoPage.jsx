@@ -1,10 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTema } from "../context/ThemeContext";
-import { gerarMissaoIA } from "../services/ia";
-import { garantirSessaoCrianca } from "../services/auth";
-import EsperaMissao from "../components/EsperaMissao";
-import PopupMissoesPausa from "../components/PopupMissoesPausa";
 import { AtividadeExtra, Explique, INFO_ATIVIDADE } from "../components/AtividadesMissao";
 import VideoAula from "../components/VideoAula";
 import { notaFinalMissao, mensagemResultado } from "../utils/notaMissao";
@@ -13,8 +9,7 @@ import { mensagemParaResponsavel } from "../utils/compartilharDemo";
 import { mensagemCriancaParaColega } from "../utils/compartilhar";
 import { compartilharComCard } from "../utils/compartilharCard";
 import { precoTexto } from "../utils/precos";
-import { httpsCallable } from "firebase/functions";
-import { functions } from "../services/firebaseFunctions";
+import { BIMESTRE_DEMO_FIXO, escolherMissaoDemoPronta } from "../utils/demoMissoesProntas";
 
 // ── Constantes ──
 const DISCIPLINAS = [
@@ -32,20 +27,7 @@ const SERIES = [
   { id: "9ano", label: "9º ano" },
 ];
 
-const BIMESTRES = [
-  { id: "1bimestre", label: "1º bim.", nome: "1º bimestre" },
-  { id: "2bimestre", label: "2º bim.", nome: "2º bimestre" },
-  { id: "3bimestre", label: "3º bim.", nome: "3º bimestre" },
-  { id: "4bimestre", label: "4º bim.", nome: "4º bimestre" },
-];
-
-// Bimestre pelo calendário (jan-abr 1º, mai-jul 2º, ago-set 3º, out-dez
-// 4º): a escolha já abre no bimestre que a escola está dando, mas quem
-// testa pode trocar — a dificuldade acompanha série + bimestre.
-function bimestreAtual() {
-  const mes = new Date().getMonth() + 1;
-  return mes <= 4 ? "1bimestre" : mes <= 7 ? "2bimestre" : mes <= 9 ? "3bimestre" : "4bimestre";
-}
+const BIMESTRES = [{ id: BIMESTRE_DEMO_FIXO, label: "1º bim.", nome: "1º bimestre" }];
 
 // O que a versão completa tem além da amostra (tudo já existe no produto)
 const VERSAO_COMPLETA = [
@@ -639,13 +621,12 @@ export default function DemoPage() {
   const e = tema === "escuro";
 
   // etapas: verificando | escolha | gerando | missao | resultado | conversao | limite
-  const [etapa, setEtapa] = useState("verificando");
-  const [uid, setUid] = useState(null);
+  const [etapa, setEtapa] = useState("escolha");
   const [demoInfo, setDemoInfo] = useState({ disciplina: "", assunto: "" });
 
   const [disciplinaSel, setDisciplinaSel] = useState(null);
   const [serieSel, setSerieSel] = useState("6ano");
-  const [bimestreSel, setBimestreSel] = useState(bimestreAtual);
+  const bimestreSel = BIMESTRE_DEMO_FIXO;
   const [missao, setMissao] = useState(null);
   // Mini-missão em etapas, igual ao começo da missão de verdade:
   // leitura -> quiz -> atividade -> explique -> resultado (com vídeos)
@@ -654,13 +635,7 @@ export default function DemoPage() {
   const [notaExplique, setNotaExplique] = useState(null);
   const [resultado, setResultado] = useState(null);
   const [avisoDemo, setAvisoDemo] = useState("");
-  const [popupPausa, setPopupPausa] = useState(false);
-  const [avisoEmail, setAvisoEmail] = useState("");
   const avisoDemoRef = useRef(null);
-  const avisoEmailRef = useRef(null);
-  const [mostrarEmail, setMostrarEmail] = useState(false);
-  const [emailInteressado, setEmailInteressado] = useState("");
-  const [consentimentoNovidades, setConsentimentoNovidades] = useState(false);
 
   const c = {
     bg: e
@@ -673,115 +648,36 @@ export default function DemoPage() {
     borda: e ? "#2A3F52" : "#E0EEF5",
   };
 
-  // ── 1. Entrar sem cadastro ──
-  // A amostra guardada pode ser refeita; quem já fez não cai mais numa
-  // tela de limite. A mini-missão nova com e-mail é que é 1 por e-mail.
-  useEffect(() => {
-    const verificar = async () => {
-      try {
-        // Se já houver sessão (responsável logado), reaproveita —
-        // login anônimo derrubaria essa sessão.
-        const usuario = await garantirSessaoCrianca();
-        setUid(usuario.uid);
-      } catch (err) {
-        console.error("Erro ao entrar na demo:", err);
-      } finally {
-        setEtapa("escolha");
-      }
-    };
-    verificar();
-  }, []);
-
-  // Falha nunca em silencio nem fora da tela: ao voltar ao formulario,
-  // rola ate o aviso (antes ele podia ficar abaixo da dobra e parecia
-  // que nada tinha acontecido).
   useEffect(() => {
     if (avisoDemo) avisoDemoRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
   }, [avisoDemo]);
-  useEffect(() => {
-    if (avisoEmail) avisoEmailRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-  }, [avisoEmail]);
 
   // ── Fazer a mini-missão ──
-  // modo "amostra": guardada por série+bimestre+disciplina, sem e-mail.
-  // modo "nova_email": gerada na hora só para esta pessoa, 1 por e-mail.
-  const handleGerar = async (modo = "amostra") => {
+  // Mini-missões prontas no código: alterna entre as 2 da série+disciplina.
+  // Nenhuma geração por IA, nenhum e-mail e nenhum token na demonstração.
+  const handleGerar = () => {
     if (!disciplinaSel) return;
-    if (modo === "nova_email") {
-      if (!emailInteressado.trim()) {
-        setAvisoEmail("Digite seu e-mail para gerar a mini-missão nova.");
-        return;
-      }
-      if (!consentimentoNovidades) {
-        setAvisoEmail("Marque a caixinha abaixo do e-mail, aceitando receber novidades, para continuar.");
-        return;
-      }
-    }
-    setAvisoDemo("");
-    setAvisoEmail("");
-    setEtapa("gerando");
+    const chave = `eduplay_demo_indice_${serieSel}_${disciplinaSel}`;
+    let indice = 0;
     try {
-      const serie = serieSel;
-      const disc = DISCIPLINAS.find((d) => d.id === disciplinaSel);
-      const bim = BIMESTRES.find((b) => b.id === bimestreSel) || BIMESTRES[0];
-      const missaoGerada = await gerarMissaoIA({
-        disciplina: disciplinaSel,
-        serie,
-        bimestre: bim.id,
-        tema: `Conteúdo do ${SERIES.find((s) => s.id === serie)?.label} - ${bim.nome}`,
-        isDemo: true,
-        demoModo: modo,
-        emailInteressado: modo === "nova_email" ? emailInteressado.trim() : null,
-        consentimentoNovidades: modo === "nova_email" ? consentimentoNovidades : false,
-      });
-
-      if (!missaoGerada?.titulo || !quizDemoValido(missaoGerada?.atividades?.quiz)) {
-        throw new Error("DEMO_QUALIDADE");
-      }
-      setDemoInfo({
-        disciplina: disc.label,
-        assunto: missaoGerada.titulo || disc.label,
-      });
-      setMissao(missaoGerada);
-      setNotasDemo({ quiz: null, atividade: null });
-      setNotaExplique(null);
-      setResultado(null);
-      setPasso(missaoGerada.resumo ? "leitura" : "quiz");
-      setEtapa("missao");
-    } catch (err) {
-      console.error("Erro na demo:", err);
-      const codigo = String(err.message || "");
-      const avisosEmail = {
-        EMAIL_INVALIDO: "Esse e-mail não parece válido. Confira o endereço digitado acima e tente de novo.",
-        EMAIL_DESCARTAVEL: "Use um e-mail permanente do responsável, não um endereço temporário.",
-        EMAIL_SEM_MX: "O endereço depois do @ não parece receber e-mails. Confira o e-mail digitado e tente de novo.",
-        EMAIL_SEM_CONSENTIMENTO: "Marque a caixinha de consentimento, logo abaixo do e-mail, para continuar.",
-        EMAIL_JA_USADO: "Este e-mail já gerou uma mini-missão nova; é 1 por e-mail. Você ainda pode fazer a mini-missão de exemplo, sem e-mail, no botão acima.",
-        EMAIL_DNS_INDISPONIVEL: "Não consegui conferir esse e-mail agora. Aguarde alguns instantes e toque em gerar de novo — seu e-mail não foi usado.",
-      };
-      if (avisosEmail[codigo]) {
-        setMostrarEmail(true);
-        setAvisoEmail(avisosEmail[codigo]);
-      } else if (codigo === "DEMO_LIMITE_IP" || codigo === "DEMO_LIMITE_DIARIO") {
-        // Limite do dia: dizer o que fazer, sem parecer quebrado. Na
-        // amostra, a combinacao ainda nao guardada e que nao pode ser
-        // preparada hoje; as ja guardadas continuam abrindo.
-        setAvisoDemo(modo === "nova_email"
-          ? "Hoje já foram geradas muitas mini-missões novas nesta conexão. E-mail do responsável não foi usado: faça a mini-missão de exemplo agora, sem e-mail, ou volte amanhã para gerar a sua."
-          : "Ainda não há uma mini-missão de exemplo pronta para esta série, bimestre e disciplina, e hoje não é possível preparar outra nesta conexão. Escolha outra opção ou tente esta amanhã.");
-      } else if (codigo === "DEMO_GERANDO") {
-        setAvisoDemo("Esta amostra está sendo preparada agora para todo mundo. Aguarde alguns instantes e toque de novo.");
-      } else if (codigo === "IA_INDISPONIVEL") {
-        setPopupPausa(true);
-      } else if (codigo === "DEMO_QUALIDADE") {
-        setAvisoDemo(modo === "nova_email"
-          ? "A mini-missão gerada não ficou boa o bastante para usar, e seu e-mail não foi usado. Toque em gerar de novo ou faça a mini-missão de exemplo."
-          : "A mini-missão de exemplo não ficou boa o bastante para usar. Toque de novo ou escolha outra disciplina, série ou bimestre.");
-      } else {
-        setAvisoDemo("Não consegui preparar a mini-missão agora. Confira sua conexão e toque de novo. Se continuar, escolha outra disciplina, série ou bimestre.");
-      }
-      setEtapa("escolha");
+      indice = Number(localStorage.getItem(chave) || 0);
+      localStorage.setItem(chave, String(indice + 1));
+    } catch { indice = 0; }
+    const missaoPronta = escolherMissaoDemoPronta(serieSel, disciplinaSel, indice);
+    if (!missaoPronta?.titulo || !quizDemoValido(missaoPronta?.atividades?.quiz)) {
+      setAvisoDemo("Não consegui abrir esta mini-missão de exemplo. Escolha outra disciplina e tente de novo.");
+      return;
     }
+    const disc = DISCIPLINAS.find((d) => d.id === disciplinaSel);
+    setAvisoDemo("");
+    setDemoInfo({ disciplina: disc.label, assunto: missaoPronta.titulo });
+    setMissao(missaoPronta);
+    setNotasDemo({ quiz: null, atividade: null });
+    setNotaExplique(null);
+    setResultado(null);
+    setPasso("leitura");
+    setEtapa("missao");
+    window.scrollTo({ top: 0 });
   };
 
   // Mesma conta da missão de verdade, total 5: Quiz 2 + atividade 1 +
@@ -815,22 +711,26 @@ export default function DemoPage() {
     }
   };
 
-  // Avaliação da explicação na amostra: função própria do servidor, só
-  // para quem consumiu a demo (limite pequeno por login). Falha de rede
-  // devolve null e a explicação não conta nem a favor nem contra.
+  // Avaliação local da amostra: sem IA e sem token. Compara palavras da
+  // resposta com os pontos-chave prontos; alternativa escolhida já vem
+  // pontuada pelo componente Explique.
   const avaliarExpliqueDemo = async (texto) => {
-    try {
-      const fn = httpsCallable(functions, "avaliarExplicacaoDemo");
-      const r = await fn({
-        pergunta: missao.atividades.explique.pergunta,
-        pontosChave: missao.atividades.explique.pontosChave || [],
-        resumo: missao.resumo || "",
-        resposta: texto,
-      });
-      return r.data || null;
-    } catch {
-      return null;
+    const normalizar = (t) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const resposta = normalizar(texto);
+    if (/\bnao sei\b|\bnao consigo\b/.test(resposta)) {
+      return { nota: 1, comentario: "Você pode voltar e escolher a alternativa que entendeu do assunto, sem ficar travado.", versaoMelhorada: "" };
     }
+    const pontos = missao?.atividades?.explique?.pontosChave || [];
+    const palavras = [...new Set(pontos.join(" ").split(/\W+/).map(normalizar).filter((w) => w.length >= 5))];
+    const encontradas = palavras.filter((w) => resposta.includes(w)).length;
+    const proporcao = palavras.length ? encontradas / palavras.length : 0;
+    const nota = proporcao >= 0.45 ? 9 : proporcao >= 0.25 ? 7 : proporcao >= 0.12 ? 5 : 3;
+    const correta = missao?.atividades?.explique?.alternativas?.find((a) => a.correta)?.texto || pontos.join(". ");
+    return {
+      nota,
+      comentario: nota >= 7 ? "Você explicou a ideia principal com suas palavras." : "Sua resposta pegou parte da ideia; compare com a frase completa abaixo.",
+      versaoMelhorada: correta,
+    };
   };
 
   const concluirExplique = (exp) => {
@@ -838,48 +738,8 @@ export default function DemoPage() {
     finalizarDemo(notasDemo, exp?.nota ?? null);
   };
 
-  // Vídeos do tema na amostra: busca própria do servidor (série da
-  // reserva da demo, limite de buscas novas por login).
-  const buscarVideosDemo = async (busca) => {
-    const fn = httpsCallable(functions, "buscarVideoAulaDemo");
-    const r = await fn({ busca });
-    return r.data?.videos || [];
-  };
-
   const disc =
     DISCIPLINAS.find((d) => d.id === disciplinaSel) || DISCIPLINAS[0];
-
-  // ══ VERIFICANDO (splash mínimo) ══
-  if (etapa === "verificando") {
-    return (
-      <div
-        style={{
-          minHeight: "100dvh",
-          background: c.bg,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-        }}
-      >
-        <div style={{ textAlign: "center", fontFamily: "'Nunito', sans-serif" }}>
-          <div
-            style={{
-              fontSize: "2.5rem",
-              animation: "pulsar 1.2s ease-in-out infinite",
-            }}
-          >
-            🔬
-          </div>
-          <p role="status" style={{ color: c.textoSub, fontWeight: 700, fontSize: "0.9rem" }}>
-            Carregando a mini-missão...
-          </p>
-        </div>
-        <style>{`
-          @keyframes pulsar { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.2); } }
-        `}</style>
-      </div>
-    );
-  }
 
   // ══ LIMITE → tela de conversão ══
   if (etapa === "limite") {
@@ -898,7 +758,6 @@ export default function DemoPage() {
   if (etapa === "escolha") {
     return (
       <>
-      <PopupMissoesPausa aberto={popupPausa} fechar={() => setPopupPausa(false)} />
       <div
         style={{
           minHeight: "100dvh",
@@ -989,8 +848,8 @@ export default function DemoPage() {
                 lineHeight: 1.5,
               }}
             >
-              Escolha série, bimestre e disciplina.
-              <br />Faça a mini-missão de exemplo sem cadastro — ou peça uma mini-missão nova, gerada só para você.
+              Escolha série e disciplina.
+              <br />Mini-missão de exemplo pronta, sem cadastro e sem e-mail.
             </p>
           </div>
 
@@ -1041,50 +900,6 @@ export default function DemoPage() {
                   }}
                 >
                   {s.label}
-                </button>
-              ))}
-            </div>
-
-            <p
-              style={{
-                fontSize: "0.78rem",
-                fontWeight: 800,
-                color: c.textoSub,
-                textTransform: "uppercase",
-                letterSpacing: 1,
-                margin: "0 0 10px",
-              }}
-            >
-              Bimestre
-            </p>
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(4, 1fr)",
-                gap: 6,
-                marginBottom: 20,
-              }}
-            >
-              {BIMESTRES.map((b) => (
-                <button
-                  key={b.id}
-                  onClick={() => setBimestreSel(b.id)}
-                  aria-label={b.nome}
-                  aria-pressed={bimestreSel === b.id}
-                  style={{
-                    padding: "8px 4px",
-                    borderRadius: 10,
-                    border: `2px solid ${bimestreSel === b.id ? "#00D4AA" : c.borda}`,
-                    background: bimestreSel === b.id ? "#00D4AA15" : "transparent",
-                    color: bimestreSel === b.id ? "var(--accent)" : c.textoSub,
-                    fontWeight: 800,
-                    fontSize: "0.78rem",
-                    cursor: "pointer",
-                    fontFamily: "'Nunito', sans-serif",
-                    transition: "all 0.2s",
-                  }}
-                >
-                  {b.label}
                 </button>
               ))}
             </div>
@@ -1184,7 +999,7 @@ export default function DemoPage() {
             )}
 
             <button
-              onClick={() => handleGerar("amostra")}
+              onClick={handleGerar}
               disabled={!disciplinaSel}
               style={{
                 width: "100%",
@@ -1210,95 +1025,8 @@ export default function DemoPage() {
                 : "Selecione uma disciplina"}
             </button>
             <p style={{ fontSize: "0.78rem", color: c.textoSub, lineHeight: 1.5, margin: "10px 0 0", textAlign: "center" }}>
-              Mini-missão de exemplo da série, do bimestre e da disciplina escolhidos. Sem cadastro e sem e-mail.
+              Exemplo pronto do 1º bimestre, da série e da disciplina escolhidas. Sem cadastro e sem e-mail.
             </p>
-
-            <div style={{ borderTop: `2px solid ${c.borda}`, marginTop: 18, paddingTop: 18 }}>
-              <button
-                type="button"
-                onClick={() => setMostrarEmail((v) => !v)}
-                aria-expanded={mostrarEmail}
-                style={{
-                  width: "100%", minHeight: 52, padding: "13px 14px", borderRadius: 14,
-                  border: "2px solid #00D4AA", background: "transparent", color: c.texto,
-                  fontWeight: 900, fontSize: "0.95rem", cursor: "pointer",
-                  fontFamily: "'Nunito', sans-serif", lineHeight: 1.4,
-                }}
-              >
-                ✨ Quero uma mini-missão nova, gerada só para mim
-              </button>
-              {mostrarEmail && (
-                <div style={{ marginTop: 14 }}>
-                  <p style={{ fontSize: "0.85rem", color: c.textoSub, lineHeight: 1.55, margin: "0 0 12px" }}>
-                    Informe o e-mail do responsável e a inteligência artificial (IA) gera uma mini-missão nova
-                    na hora, na série, no bimestre e na disciplina escolhidos.
-                    É <strong style={{ color: c.texto }}>1 mini-missão nova por e-mail</strong>.
-                  </p>
-                  <label htmlFor="email-demo" style={{ display: "block", fontSize: "0.82rem", fontWeight: 800, color: c.texto, margin: "0 0 6px" }}>
-                    Seu e-mail
-                  </label>
-                  <input
-                    id="email-demo"
-                    type="email"
-                    autoComplete="email"
-                    inputMode="email"
-                    value={emailInteressado}
-                    onChange={(ev) => { setEmailInteressado(ev.target.value); setAvisoEmail(""); }}
-                    placeholder="responsavel@exemplo.com.br"
-                    style={{
-                      width: "100%", minHeight: 52, boxSizing: "border-box",
-                      padding: "12px 14px", borderRadius: 14,
-                      border: `2px solid ${c.borda}`, background: c.card2,
-                      color: c.texto, fontSize: "1rem", fontFamily: "'Nunito', sans-serif",
-                      marginBottom: 12,
-                    }}
-                  />
-                  {avisoEmail && (
-                    <p
-                      ref={avisoEmailRef}
-                      role="alert"
-                      style={{
-                        background: "#F59E0B14", border: "2px dashed #F59E0B88", borderRadius: 14,
-                        padding: "12px 14px", color: c.texto, fontSize: "0.88rem",
-                        lineHeight: 1.55, margin: "0 0 12px",
-                      }}
-                    >
-                      {avisoEmail}
-                    </p>
-                  )}
-                  <label style={{ display: "flex", gap: 10, alignItems: "flex-start", cursor: "pointer", marginBottom: 14 }}>
-                    <input
-                      type="checkbox"
-                      checked={consentimentoNovidades}
-                      onChange={(ev) => { setConsentimentoNovidades(ev.target.checked); setAvisoEmail(""); }}
-                      style={{ width: 22, height: 22, flexShrink: 0, marginTop: 1, accentColor: "#00D4AA" }}
-                    />
-                    <span style={{ fontSize: "0.85rem", color: c.texto, lineHeight: 1.55 }}>
-                      Sou o responsável e aceito receber novidades do EduPlay neste e-mail.
-                      
-                    </span>
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => handleGerar("nova_email")}
-                    disabled={!disciplinaSel || !emailInteressado.trim() || !consentimentoNovidades}
-                    style={{
-                      width: "100%", minHeight: 52, padding: "14px", borderRadius: 14, border: "none",
-                      background: !disciplinaSel || !emailInteressado.trim() || !consentimentoNovidades
-                        ? c.borda : "linear-gradient(135deg, #6B5B95, #0099FF)",
-                      color: !disciplinaSel || !emailInteressado.trim() || !consentimentoNovidades ? c.textoSub : "#fff",
-                      fontWeight: 900, fontSize: "0.98rem",
-                      cursor: !disciplinaSel || !emailInteressado.trim() || !consentimentoNovidades ? "not-allowed" : "pointer",
-                      fontFamily: "'Nunito', sans-serif", lineHeight: 1.4,
-                    }}
-                  >
-                    {!disciplinaSel
-                      ? "Escolha a disciplina para gerar"
-                      : "Gerar minha mini-missão nova →"}
-                  </button>
-                </div>
-              )}
-            </div>
           </div>
 
           <p
@@ -1311,9 +1039,7 @@ export default function DemoPage() {
           >
             📖 Leitura · 🎯 Quiz · 🕵️ Atividade · ✍️ Explique falando ou escrevendo · 🎬 Vídeos do tema
             <br />
-            🎯 Mini-missão de exemplo sem cadastro · Mini-missão nova com e-mail
-            <br />
-            Quando uma mini-missão é gerada, pode levar até 1 minuto.
+            🎯 Mini-missão de exemplo pronta, sem cadastro e sem e-mail
           </p>
         </div>
 
@@ -1323,29 +1049,6 @@ export default function DemoPage() {
         `}</style>
       </div>
       </>
-    );
-  }
-
-  // ══ GERANDO ══
-  if (etapa === "gerando") {
-    return (
-      <div
-        style={{
-          minHeight: "100dvh",
-          background: c.bg,
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          justifyContent: "center",
-          padding: "24px 20px",
-          fontFamily: "'Nunito', sans-serif",
-        }}
-      >
-        <EsperaMissao
-          c={c}
-          subtitulo="Preparando sua mini-missão: se ela precisar ser gerada agora, pode levar até 1 minuto. Não feche esta tela."
-        />
-      </div>
     );
   }
 
@@ -1575,6 +1278,8 @@ export default function DemoPage() {
           {passo === "explique" && temExplique && (
             <Explique
               pergunta={missao.atividades.explique.pergunta}
+              alternativas={missao.atividades.explique.alternativas}
+              pontosChave={missao.atividades.explique.pontosChave}
               avaliar={avaliarExpliqueDemo}
               onFinal={concluirExplique}
               cor={corDisc}
@@ -1780,7 +1485,7 @@ export default function DemoPage() {
                 marginTop: 8,
               }}
             >
-              Ver como começar os 5 dias úteis grátis →
+              Testar 5 dias grátis →
             </button>
           </div>
 
@@ -1817,7 +1522,7 @@ export default function DemoPage() {
               tema={videos.tema}
               linkFallback={linkBuscaVideos(videos.busca)}
               c={c}
-              buscar={buscarVideosDemo}
+              buscar={async () => []}
             />
           )}
 

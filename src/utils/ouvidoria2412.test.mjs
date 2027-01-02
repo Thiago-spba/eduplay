@@ -28,10 +28,13 @@ test("sessão do responsável sobrevive à tela da criança", () => {
   // Nenhuma tela da criança/demo chama signInAnonymously direto
   // (isso substituía o login do pai no mesmo aparelho).
   for (const p of ["pages/HomePage.jsx", "pages/CodigoPage.jsx", "pages/SubjectPage.jsx",
-                   "pages/AgentePage.jsx", "pages/DemoPage.jsx", "components/PlanoExpiradoCrianca.jsx"]) {
+                   "pages/AgentePage.jsx", "components/PlanoExpiradoCrianca.jsx"]) {
     assert.ok(!ler(p).includes("signInAnonymously"), p);
     assert.ok(ler(p).includes("garantirSessaoCrianca"), p);
   }
+  // Demo pronta não cria sessão nem chama servidor.
+  assert.ok(!ler("pages/DemoPage.jsx").includes("signInAnonymously"));
+  assert.ok(!ler("pages/DemoPage.jsx").includes("garantirSessaoCrianca"));
 });
 
 test("garantia de 30 dias aparece uma vez só na página do responsável", () => {

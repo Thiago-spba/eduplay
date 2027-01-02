@@ -347,7 +347,22 @@ export function AtividadeExtra({ dados: dadosBrutos, ...resto }) {
 // ── ✍️ Explique com suas palavras (passo final da missão) ──
 // Pode escrever ou falar (🎤 usa o reconhecimento de voz do próprio aparelho: sem custo).
 // avaliar(texto) -> Promise<{ nota, comentario, versaoMelhorada } | null>. Nota < 4 na 1ª vez pede para tentar de novo.
-export function Explique({ pergunta, avaliar, onFinal, cor, c }) {
+export function alternativasExpliqueValidas(alternativas, pontosChave = []) {
+  const lista = (Array.isArray(alternativas) ? alternativas : [])
+    .filter((a) => a && typeof a.texto === "string" && a.texto.trim().length >= 12)
+    .map((a) => ({ texto: a.texto.trim().slice(0, 240), correta: a.correta === true, comentario: String(a.comentario || "").slice(0, 240) }));
+  if (lista.length >= 3 && lista.filter((a) => a.correta).length === 1) return lista.slice(0, 4);
+  const pontos = (Array.isArray(pontosChave) ? pontosChave : []).filter((x) => typeof x === "string" && x.trim()).slice(0, 2);
+  if (!pontos.length) return [];
+  return [
+    { texto: pontos.join(". ") + ".", correta: true, comentario: "Essa alternativa junta as ideias principais da leitura." },
+    { texto: "É só decorar o nome do assunto, sem precisar entender como ele funciona.", correta: false, comentario: "Decorar o nome não explica a ideia principal." },
+    { texto: "Isso não tem relação com o que foi estudado na leitura da missão.", correta: false, comentario: "A explicação precisa usar o conteúdo da leitura." },
+    { texto: "Acontece sempre do mesmo jeito, sem causa e sem exemplo possível.", correta: false, comentario: "Faltou explicar a causa e dar sentido à ideia." },
+  ];
+}
+
+export function Explique({ pergunta, alternativas, pontosChave, avaliar, onFinal, cor, c }) {
   const [texto, setTexto] = useState("");
   const [enviando, setEnviando] = useState(false);
   const [avaliacao, setAvaliacao] = useState(null);
@@ -355,6 +370,9 @@ export function Explique({ pergunta, avaliar, onFinal, cor, c }) {
   const [ouvindo, setOuvindo] = useState(false);
   const [porVoz, setPorVoz] = useState(false);
   const [erroMic, setErroMic] = useState("");
+  const [mostrarAlternativas, setMostrarAlternativas] = useState(false);
+  const [alternativaSel, setAlternativaSel] = useState(null);
+  const [opcoesExplique] = useState(() => embaralhar(alternativasExpliqueValidas(alternativas, pontosChave)));
   const reconhRef = useRef(null);
   const MIN = 20;
   const pronto = texto.trim().length >= MIN;
@@ -419,8 +437,24 @@ export function Explique({ pergunta, avaliar, onFinal, cor, c }) {
     setAvaliacao({ ...r, tentativas: n });
   };
 
+  const escolherAlternativa = (alt) => {
+    if (enviando || avaliacao) return;
+    reconhRef.current?.stop();
+    setAlternativaSel(alt.texto);
+    setTexto(alt.texto);
+    setPorVoz(false);
+    setTentativas((n) => n + 1);
+    setAvaliacao({
+      nota: alt.correta ? 8 : 3,
+      comentario: alt.comentario || (alt.correta ? "Você reconheceu a ideia principal." : "Essa alternativa não corresponde à ideia principal da leitura."),
+      versaoMelhorada: "",
+      tentativas: tentativas + 1,
+      porAlternativa: true,
+    });
+  };
+
   const fraca = avaliacao && avaliacao.nota < 4;
-  const podeRefazer = fraca && avaliacao.tentativas < 2;
+  const podeRefazer = fraca && !avaliacao.porAlternativa && avaliacao.tentativas < 2;
 
   return (
     <div style={layout}>
@@ -432,6 +466,23 @@ export function Explique({ pergunta, avaliar, onFinal, cor, c }) {
         Escreva ou <strong>fale</strong> 1 ou 2 frases do seu jeito, como se explicasse para um amigo. Não vale copiar!
         Esta explicação vale na nota da missão.
       </p>
+      {opcoesExplique.length > 0 && !avaliacao && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <button
+            type="button"
+            aria-expanded={mostrarAlternativas}
+            onClick={() => setMostrarAlternativas((v) => !v)}
+            style={{ width: "100%", padding: "12px", borderRadius: 14, border: `2px solid ${cor}88`, background: "transparent", color: c.texto, fontSize: "0.92rem", fontWeight: 800, cursor: "pointer", fontFamily: "'Nunito', sans-serif", lineHeight: 1.4 }}
+          >
+            Se preferir, escolha a alternativa que você entendeu do assunto {mostrarAlternativas ? "▲" : "▼"}
+          </button>
+          {mostrarAlternativas && opcoesExplique.map((alt) => (
+            <BotaoOpcao key={alt.texto} c={c} disabled={enviando} onClick={() => escolherAlternativa(alt)} estado={alternativaSel === alt.texto ? "marcado" : null}>
+              {alt.texto}
+            </BotaoOpcao>
+          ))}
+        </div>
+      )}
       {podeRefazer && (
         <div style={{ background: "#F59E0B14", border: "2px dashed #F59E0B88", borderRadius: 14, padding: "12px 14px", color: c.texto, fontSize: "0.88rem", lineHeight: 1.6 }}>
           <strong>Quer ajuda para tentar de novo?</strong>
