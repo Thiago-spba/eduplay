@@ -9,6 +9,8 @@ import { mensagemParaResponsavel } from "../utils/compartilharDemo";
 import { mensagemCriancaParaColega } from "../utils/compartilhar";
 import { compartilharComCard } from "../utils/compartilharCard";
 import { precoTexto } from "../utils/precos";
+import { httpsCallable } from "firebase/functions";
+import { functions } from "../services/firebaseFunctions";
 import { BIMESTRE_DEMO_FIXO, escolherMissaoDemoPronta } from "../utils/demoMissoesProntas";
 
 // ── Constantes ──
@@ -736,6 +738,15 @@ export default function DemoPage() {
   const concluirExplique = (exp) => {
     setNotaExplique(exp?.nota ?? null);
     finalizarDemo(notasDemo, exp?.nota ?? null);
+  };
+
+  // Vídeo final da amostra pronta: o servidor só aceita o id de uma
+  // das 40 mini-missões fixas e devolve vídeos embutíveis com cache.
+  // Sem login, sem e-mail e sem IA/token; se falhar, fica o YouTube.
+  const buscarVideosDemo = async () => {
+    const fn = httpsCallable(functions, "buscarVideoAulaDemo");
+    const r = await fn({ missaoId: missao?.id });
+    return r.data?.videos || [];
   };
 
   const disc =
@@ -1522,7 +1533,7 @@ export default function DemoPage() {
               tema={videos.tema}
               linkFallback={linkBuscaVideos(videos.busca)}
               c={c}
-              buscar={async () => []}
+              buscar={buscarVideosDemo}
             />
           )}
 
