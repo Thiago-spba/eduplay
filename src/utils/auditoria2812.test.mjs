@@ -114,7 +114,7 @@ test("DemoPage: quiz malformado é recusado antes de montar a tela", () => {
   const s = ler("pages/DemoPage.jsx");
   assert.ok(s.includes("function quizDemoValido"));
   assert.ok(s.includes("q.opcoes.length >= 2"));
-  assert.ok(s.includes("!quizDemoValido(missaoGerada?.atividades?.quiz)"));
+  assert.ok(s.includes("!quizDemoValido(missaoPronta?.atividades?.quiz)"));
   assert.ok(s.includes("perguntas.filter(perguntaDemoValida)"));
 });
 

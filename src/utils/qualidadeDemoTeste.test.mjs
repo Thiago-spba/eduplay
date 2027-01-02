@@ -38,3 +38,13 @@ test("resultado da demo: convite e envio ao responsável antes dos vídeos", () 
 test("caixa de resumos vazia aponta o resumo diário para os dias de teste", () => {
   assert.ok(ler("components/ResumoPais.jsx").includes("nos 5 dias úteis grátis"));
 });
+
+test("explique: texto/áudio mantidos e alternativas sempre visíveis", () => {
+  const atividades = ler("components/AtividadesMissao.jsx");
+  assert.match(atividades, /Se preferir, escolha a alternativa que você entendeu do assunto/);
+  assert.match(atividades, /Fale com suas próprias palavras/);
+  assert.match(atividades, /alternativasExpliqueValidas/);
+  assert.match(ler("pages/DemoPage.jsx"), /alternativas=\{missao\.atividades\.explique\.alternativas\}/);
+  assert.match(ler("pages/SubjectPage.jsx"), /alternativas=\{moduloSelecionado\?\.atividades\?\.explique\?\.alternativas\}/);
+  assert.match(lerFunctions("index.js"), /"alternativas": \[\{"texto": "frase que explica corretamente/);
+});

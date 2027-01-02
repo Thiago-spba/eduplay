@@ -147,7 +147,7 @@ function blocoExtras(tipo) {
 ACRESCENTE dentro de "atividades" (junto de "quiz" e "forca") estes 3 campos:
 "quizReserva": [3 perguntas NOVAS sobre o mesmo conteúdo, diferentes das do "quiz", no MESMO formato e com TODAS as regras do quiz (opção 0 correta, "correta": 0, "respostaCorreta" igual à opção 0)],
 ${MODELOS_EXTRA[tipo]},
-"explique": {"pergunta": "pergunta aberta para o aluno responder com as próprias palavras em 1 ou 2 frases (max 110 chars)", "pontosChave": ["ideia essencial 1 que uma boa resposta deve conter", "ideia essencial 2"]},
+"explique": {"pergunta": "pergunta aberta para o aluno responder com as próprias palavras em 1 ou 2 frases (max 110 chars)", "pontosChave": ["ideia essencial 1 que uma boa resposta deve conter", "ideia essencial 2"], "alternativas": [{"texto": "frase que explica corretamente a ideia principal (max 180 chars)", "correta": true, "comentario": "por que essa alternativa corresponde ao assunto (max 140 chars)"}, {"texto": "frase plausível, mas errada (max 180 chars)", "correta": false, "comentario": "por que não corresponde (max 140 chars)"}, {"texto": "outra frase plausível, mas errada", "correta": false, "comentario": "por que não corresponde"}, {"texto": "outra frase plausível, mas errada", "correta": false, "comentario": "por que não corresponde"}]} — exatamente 4 alternativas, só 1 correta, tamanhos parecidos, sem entregar pelo tamanho, para quem preferir escolher em vez de escrever/falar,
 "comoFazerQuiz": ${COMO_FAZER.replace('esta atividade', 'as perguntas do quiz')}
 Tudo nesses campos precisa estar explicado no resumo, nos topicos ou no roteiroPodcast, e ser factualmente correto.
 
@@ -220,6 +220,16 @@ function limparExtras(m, origem) {
   if (ex !== undefined && !(ex && typeof ex.pergunta === 'string' && ex.pergunta.trim().length >= 10 && Array.isArray(ex.pontosChave) && ex.pontosChave.some(p => typeof p === 'string' && p.trim()))) {
     console.warn(`[${origem}] explique descartado`)
     delete at.explique
+  } else if (ex) {
+    const alternativas = (Array.isArray(ex.alternativas) ? ex.alternativas : [])
+      .filter(a => a && typeof a.texto === 'string' && a.texto.trim().length >= 12)
+      .map(a => ({ texto: a.texto.trim().slice(0, 240), correta: a.correta === true, comentario: String(a.comentario || '').slice(0, 240) }))
+    if (alternativas.length === 4 && alternativas.filter(a => a.correta).length === 1 && new Set(alternativas.map(a => normQuiz(a.texto))).size === 4) {
+      ex.alternativas = alternativas
+    } else if (ex.alternativas !== undefined) {
+      console.warn(`[${origem}] alternativas do explique descartadas`)
+      delete ex.alternativas
+    }
   }
 }
 

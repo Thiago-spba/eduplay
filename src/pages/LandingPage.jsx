@@ -544,7 +544,7 @@ export default function LandingPage({ onComecar, onResponsavel, mostrarDemo = tr
           >
             🎁 Testar uma mini-missão grátis — sem cadastro
             <span style={{ display: "block", fontSize: "0.78rem", fontWeight: 700, marginTop: 2 }}>
-              Escolha série, bimestre e disciplina · Teste completo: 5 dias úteis grátis, sem cartão · Depois, a partir de {precoTexto(1)}
+              Escolha série e disciplina · Teste completo: 5 dias úteis grátis, sem cartão · Depois, a partir de {precoTexto(1)}
             </span>
           </button>
           )}

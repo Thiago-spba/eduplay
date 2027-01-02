@@ -21,11 +21,10 @@ test("IA indisponivel vira codigo limpo no servidor e no cliente", () => {
   assert.match(fn, /iaIndisponivel/);
   assert.match(ia, /IA_INDISPONIVEL/);
 });
-test("pop-up aparece no painel e na amostra gratis", () => {
+test("pop-up aparece no painel; amostra pronta nao chama IA", () => {
   assert.match(pais, /PopupMissoesPausa/);
   assert.match(pais, /IA_INDISPONIVEL/);
-  assert.match(demo, /PopupMissoesPausa/);
-  assert.match(demo, /IA_INDISPONIVEL/);
+  assert.doesNotMatch(demo, /PopupMissoesPausa|IA_INDISPONIVEL|gerarMissaoIA/);
 });
 test("pop-up do painel fica fora das abas (missao gera em Missoes, nao em Config)", () => {
   const popupIdx = pais.indexOf("<PopupMissoesPausa");

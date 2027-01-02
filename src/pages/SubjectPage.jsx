@@ -1592,6 +1592,8 @@ export default function SubjectPage() {
         {atividade === "explique" && (
           <Explique
             pergunta={perguntaExplique}
+            alternativas={moduloSelecionado?.atividades?.explique?.alternativas}
+            pontosChave={moduloSelecionado?.atividades?.explique?.pontosChave}
             avaliar={avaliarExplicacaoIA}
             onFinal={(exp) => {
               const partes = notaParaConcluir || {};
