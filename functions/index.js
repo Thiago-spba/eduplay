@@ -17,6 +17,7 @@ const {
 } = require('./pagamentos')
 const { normQuiz, validarQuiz, problemaDoExtra, problemaQualidadeQuiz, revisarMissaoIA, comoFazerEntregaResposta } = require('./validador')
 const { ordenarVideosPorSerie } = require('./videos')
+const { videoDemoPronto } = require('./demoVideos')
 const { MAX_TOKENS_DEMO, montarPromptDemo, problemaDaMissaoDemo, chaveAmostraDemo, blocoCalibragem } = require('./demo')
 const { validarEmailDemo, estruturaVerificacaoEmailFutura } = require('./emailDemo')
 const { chaveTrialEmail, decidirRegistroTrial, chaveTrialAparelho, decidirRegistrosTrial } = require('./trialEmail')
@@ -2124,13 +2125,27 @@ exports.buscarVideoAula = onCall(
   }
 )
 
-// Mesmos vídeos na amostra grátis, ao final da mini-missão: só quem
-// consumiu a demonstração neste login, no máximo 5 buscas novas/dia por
-// login (cache não conta). A série é a guardada na reserva da demo.
+// Mesmos vídeos na amostra grátis, ao final da mini-missão.
+// Amostra pronta (40 fixas): sem login/e-mail e sem IA; o servidor só
+// aceita o id da amostra e usa a busca fechada de demoVideos.js, com
+// cache de 30 dias e limite por rede só em busca nova. Isso evita o
+// erro de lista vazia da demo sem cadastro e não vira buscador público.
+// Demo antiga com login continua aceita pela reserva consumida.
 exports.buscarVideoAulaDemo = onCall({ enforceAppCheck: EXIGIR_APP_CHECK, secrets: [GOOGLE_TTS_KEY], region: 'us-central1', cors: true, invoker: 'public', timeoutSeconds: 20 },
   async (request) => {
+    const { busca, missaoId } = request.data || {}
+    const pronta = videoDemoPronto(missaoId)
+    if (pronta) {
+      return buscarVideosTema({
+        busca: pronta.busca,
+        serieEfetiva: pronta.serie,
+        consumirLimite: async () => {
+          const ipHash = hashIpDemo(request)
+          if (ipHash) await consumirRateLimit('buscarVideoAulaDemoIp', ipHash, 15)
+        },
+      })
+    }
     if (!request.auth) throw new HttpsError('unauthenticated', 'Acesso negado.')
-    const { busca } = request.data || {}
     if (typeof busca !== 'string' || busca.trim().length < 3) throw new HttpsError('invalid-argument', 'Busca vazia.')
     const demo = await exigirDemoConsumida(request.auth.uid)
     return buscarVideosTema({

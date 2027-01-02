@@ -48,3 +48,23 @@ test("explique: texto/áudio mantidos e alternativas sempre visíveis", () => {
   assert.match(ler("pages/SubjectPage.jsx"), /alternativas=\{moduloSelecionado\?\.atividades\?\.explique\?\.alternativas\}/);
   assert.match(lerFunctions("index.js"), /"alternativas": \[\{"texto": "frase que explica corretamente/);
 });
+
+test("vídeo final da demo pronta não usa busca vazia e mantém fallback", () => {
+  const demo = ler("pages/DemoPage.jsx");
+  assert.doesNotMatch(demo, /buscar=\{async \(\) => \[\]\}/);
+  assert.match(demo, /httpsCallable\(functions, "buscarVideoAulaDemo"\)/);
+  assert.match(demo, /missaoId: missao\?\.id/);
+  assert.match(demo, /linkFallback=\{linkBuscaVideos\(videos\.busca\)\}/);
+  const idx = lerFunctions("index.js");
+  assert.match(idx, /videoDemoPronto\(missaoId\)/);
+  assert.match(idx, /busca: pronta\.busca/);
+});
+
+test("demo lista só as 5 disciplinas combinadas, sem Inglês sem amostra", () => {
+  const demo = ler("pages/DemoPage.jsx");
+  const bloco = demo.slice(demo.indexOf("const DISCIPLINAS = ["), demo.indexOf("];", demo.indexOf("const DISCIPLINAS = [")));
+  for (const id of ["historia", "geografia", "matematica", "ciencias", "portugues"]) {
+    assert.match(bloco, new RegExp(`id: "${id}"`));
+  }
+  assert.doesNotMatch(bloco, /ingles|Inglês/);
+});
